@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -321,7 +322,44 @@ def cx_is_service(members):
         return False
     if lcp.get("deploy", True) is False:
         return False
-    return bool(lcp.get("ports")) or not _is_static_cx(members, lcp)
+    # A static extension whose image was customised (its own Caddyfile, extra
+    # build steps) serves something the deployed zip does not, so it keeps
+    # its container: dropping it would change what Liferay serves.
+    return (
+        bool(lcp.get("ports"))
+        or not _is_static_cx(members, lcp)
+        or not _is_stock_static_dockerfile(members)
+    )
+
+
+#: The Dockerfile Liferay's CX build writes for every static extension,
+#: measured across ldm-cx-samples' built zips (all seven identical):
+#: ``FROM liferay/caddy:latest`` then ``COPY static/ /public_html/``.
+_STOCK_STATIC_FROM = re.compile(r"^FROM\s+liferay/caddy(?::[\w.\-]+)?(?:@\S+)?$", re.I)
+_STOCK_STATIC_COPY = re.compile(r"^COPY\s+static/?\s+/public_html/?$", re.I)
+
+
+def _is_stock_static_dockerfile(members):
+    """Whether the Dockerfile is the build's generated caddy pair. LDM-#2534.
+
+    Comments and blank lines are ignored; anything else -- another base image,
+    a Caddyfile, a RUN step -- means the image was customised. An unreadable
+    Dockerfile counts as customised, for the reason `cx_is_service` gives.
+    """
+    try:
+        text = members["Dockerfile"]()
+    except Exception:
+        return False
+    lines = [
+        " ".join(line.split())
+        for line in text.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    return (
+        len(lines) == 2
+        and bool(_STOCK_STATIC_FROM.match(lines[0]))
+        and bool(_STOCK_STATIC_COPY.match(lines[1]))
+    )
 
 
 def _is_static_cx(members, lcp):
