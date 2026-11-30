@@ -425,5 +425,76 @@ class ThePredicate(unittest.TestCase):
         self.assertFalse(metadata.cx_is_service(self.members(files)))
 
 
+#: Exactly as the CX build writes it -- no trailing newline (ldm-cx-samples).
+BUILD_CADDY_DOCKERFILE = "FROM liferay/caddy:latest\n\nCOPY static/ /public_html/"
+
+
+class ACustomisedStaticImage(unittest.TestCase):
+    """A static extension keeps its container when its image was customised.
+
+    What Liferay serves must not change: the portal serves the deployed zip's
+    `static/`, which is all a stock caddy image serves too. A customised image
+    (its own Caddyfile, extra steps) serves more than that, so dropping its
+    container would change what is served.
+    """
+
+    def is_service(self, dockerfile):
+        files = dict(THEME_FILES, Dockerfile=dockerfile)
+        return metadata.cx_is_service({k: (lambda v=v: v) for k, v in files.items()})
+
+    def test_the_build_generated_dockerfile_is_static(self):
+        self.assertFalse(self.is_service(BUILD_CADDY_DOCKERFILE))
+        self.assertFalse(self.is_service(CADDY_DOCKERFILE))
+
+    def test_comments_blank_lines_and_another_tag_are_still_stock(self):
+        self.assertFalse(
+            self.is_service(
+                "# generated\nFROM  liferay/caddy:2.8\n\n\nCOPY static /public_html\n"
+            )
+        )
+
+    def test_its_own_caddyfile_keeps_it_a_service(self):
+        self.assertTrue(
+            self.is_service(
+                BUILD_CADDY_DOCKERFILE + "\nCOPY Caddyfile /etc/caddy/Caddyfile\n"
+            )
+        )
+
+    def test_an_extra_build_step_keeps_it_a_service(self):
+        self.assertTrue(
+            self.is_service(
+                "FROM liferay/caddy:latest\nRUN apk add curl\n"
+                "COPY static/ /public_html/\n"
+            )
+        )
+
+    def test_another_base_image_keeps_it_a_service(self):
+        self.assertTrue(
+            self.is_service("FROM nginx:alpine\nCOPY static/ /usr/share/nginx/html/\n")
+        )
+
+    def test_the_built_zip_scan_expands_and_runs_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            build, ce_dir, osgi = (base / "b", base / "p/ce", base / "p/osgi")
+            for d in (build, ce_dir, osgi):
+                d.mkdir(parents=True)
+            files = dict(
+                THEME_FILES,
+                Dockerfile=CADDY_DOCKERFILE + "COPY Caddyfile /etc/caddy/Caddyfile\n",
+                Caddyfile=":80 {\n  header X-Custom yes\n}\n",
+            )
+            (build / f"{THEME}.zip").write_bytes(_zip_bytes(files))
+            found: list[dict] = []
+            with patch.object(
+                metadata, "_resolve_and_persist_cx_port", return_value="40000"
+            ):
+                metadata._process_built_cx_zips(
+                    _handler(), build, ce_dir, osgi, base / "p", None, {}, found
+                )
+            self.assertTrue(found[0]["is_service"])
+            self.assertTrue((ce_dir / THEME / "Caddyfile").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()
