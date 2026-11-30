@@ -43,7 +43,10 @@ these hold:
 - its `LCP.json` is not `kind: Job` and does not set `deploy: false`;
 - it is not static. An extension is static when its `LCP.json` declares no
   `ports` and either sets `loadBalancer.cdn: true` or declares only the types
-  `customElement`, `themeCSS`, `themeFavicon` or `themeSpritemap`.
+  `customElement`, `themeCSS`, `themeFavicon` or `themeSpritemap` -- **and**
+  its `Dockerfile` is the one the build generates for those:
+  `FROM liferay/caddy` followed by `COPY static/ /public_html/`, and nothing
+  else.
 
 That is how the build packages themes, favicons, spritemaps and custom
 elements: a `liferay/caddy` image serving `static/`, with the CDN flag set and
@@ -51,6 +54,10 @@ no ports. On a self-hosted portal Liferay serves those files itself, from the
 deployed zip, so a container would only duplicate them. A declared port
 always makes an extension a service, whatever its type, because something is
 listening on it (LDM-#2534).
+
+A static extension whose image you customised -- its own `Caddyfile`, another
+base image, an extra `RUN` step -- keeps its container. It serves something the
+deployed zip does not, so dropping it would change what Liferay serves.
 
 ### Your extension's config tree can be rewritten after it starts
 
@@ -354,4 +361,4 @@ optimistic.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-25* | *Last Reviewed: 2026-11-25*
+*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*

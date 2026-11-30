@@ -5,7 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [v2.27.0-pre.1] - 2026-11-25
+## [v2.27.0-pre.2] - 2026-11-30
+
+### Fixed
+
+- **A static client extension with a customised image keeps its container** (LDM-#2534). pre.1 stopped running a container for themes, favicons, spritemaps and custom elements, because the portal serves their files from the deployed zip. That holds only for the image the build generates (`FROM liferay/caddy` + `COPY static/ /public_html/`). An extension with its own `Caddyfile`, another base image or extra build steps serves more than the zip, so it now still runs as a service.
+
+## [v2.27.0-pre.1] - 2026-11-30
 
 ### Added
 
