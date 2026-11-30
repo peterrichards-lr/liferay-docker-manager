@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.0-pre.3] - 2026-11-30
+
+### Fixed
+
+- **`--json` never prompts** (LDM-#2525). `ldm doctor --json` run outside a project stopped at the project picker, and with stdin closed (as in CI) printed "Aborted.", exited 130 and emitted no JSON. `--json` now implies `-y`, so doctor skips the project and prints its object.
+
+### Changed
+
+- **The verify scripts check `info --json` and `doctor --json`** (LDM-#2525): the documented keys, no credentials, and doctor run outside a project with stdin closed, its exit code agreeing with its status.
+
 ## [v2.27.0-pre.2] - 2026-11-30
 
 ### Fixed

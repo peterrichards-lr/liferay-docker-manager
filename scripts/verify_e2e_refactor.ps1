@@ -5406,6 +5406,82 @@ zf.close()
         throw "ldm status --json schema verification failed: $_"
     }
 
+    # LDM-#2525: 'info --json' is one object about THIS project, with the
+    # documented keys (docs/reference/json_output.md) and no credentials.
+    $infoJsonRaw = $null | & $LDM_CMD info . --json 2>$null
+    try {
+        $infoData = ConvertFrom-LdmJson -Raw $infoJsonRaw -Label "info --json"
+        if ($infoData.schema_version -ne 1) {
+            throw "schema_version is '$($infoData.schema_version)'"
+        }
+        $infoKeys = $infoData.PSObject.Properties.Name
+        foreach ($key in @("project", "path", "id", "target", "status", "running", "host_name",
+                           "port", "ssl", "url", "container", "share", "extensions")) {
+            if ($infoKeys -notcontains $key) {
+                throw "$key missing from info --json (properties present: $($infoKeys -join ', '))"
+            }
+        }
+        $infoPath = (Resolve-Path -LiteralPath $infoData.path).ProviderPath
+        $herePath = (Resolve-Path -LiteralPath (Get-Location).Path).ProviderPath
+        if ($infoPath -ne $herePath) {
+            throw "info --json path is '$($infoData.path)', expected '$herePath'"
+        }
+        if ($infoData.running -isnot [bool]) {
+            throw "running must be a boolean, got '$($infoData.running)'"
+        }
+        if ($infoKeys -contains "credentials") {
+            throw "info --json must not carry credentials"
+        }
+        Write-Verdict "[SUCCESS] ldm info --json schema verified (LDM-#2525)."
+    } catch {
+        throw "ldm info --json schema verification failed: $_"
+    }
+
+    # LDM-#2525: 'doctor --json' run where no project is in scope, with stdin
+    # closed -- as a CI job runs it. It must not stop at the project picker
+    # (v2.27.0-pre.2 printed 'Aborted.', exited 130 and emitted no JSON), and
+    # its exit code must agree with its own status: 1 only when a check failed.
+    $doctorJsonDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ldm-doctor-json-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $doctorJsonDir -Force | Out-Null
+    Push-Location $doctorJsonDir
+    try {
+        $doctorJsonRaw = $null | & $LDM_CMD doctor --json 2>$null
+        $doctorJsonExit = $LASTEXITCODE
+    } finally {
+        Pop-Location
+        Remove-Item $doctorJsonDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    try {
+        $doctorData = ConvertFrom-LdmJson -Raw $doctorJsonRaw -Label "doctor --json"
+        if ($doctorData.schema_version -ne 1) {
+            throw "schema_version is '$($doctorData.schema_version)'"
+        }
+        if (@("pass", "warn", "fail") -cnotcontains $doctorData.status) {
+            throw "status is '$($doctorData.status)'"
+        }
+        $doctorChecks = ConvertTo-LdmArray -Value $doctorData.checks
+        if (-not $doctorChecks -or @($doctorChecks).Count -eq 0) {
+            throw "doctor --json listed no checks"
+        }
+        if ([int]$doctorData.summary.total -ne @($doctorChecks).Count) {
+            throw "summary total $($doctorData.summary.total) does not match $(@($doctorChecks).Count) checks"
+        }
+        foreach ($c in $doctorChecks) {
+            foreach ($key in @("name", "subsystem", "status", "detail")) {
+                if ($c.PSObject.Properties.Name -notcontains $key) {
+                    throw "$key missing from check '$($c.name)'"
+                }
+            }
+        }
+        $wantExit = if ($doctorData.status -ceq "fail") { 1 } else { 0 }
+        if ($doctorJsonExit -ne $wantExit) {
+            throw "exit $doctorJsonExit with status '$($doctorData.status)'; expected $wantExit"
+        }
+        Write-Verdict "[SUCCESS] ldm doctor --json schema and exit code verified, no prompt with stdin closed (LDM-#2525)."
+    } catch {
+        throw "ldm doctor --json verification failed (exit $doctorJsonExit): $_"
+    }
+
     Write-Host ">> Verifying Idempotent Exit Code 5 (#1094)..."
     # Exit 5 is only returned in non-interactive mode
     # (ldm_core/pipelines/run.py:371); interactively LDM prompts instead, so
