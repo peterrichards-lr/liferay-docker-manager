@@ -5319,6 +5319,59 @@ else
     exit 1
 fi
 
+# LDM-#2525: `info --json` is one object about THIS project, with the
+# documented keys (docs/reference/json_output.md) and no credentials.
+INFO_JSON_OUT=$("$LDM_CMD" info . --json </dev/null 2>/dev/null || true)
+if "$VENV_PYTHON" -c "
+import json, os, sys
+data = json.loads(sys.stdin.read())
+assert isinstance(data, dict), 'info --json must return an object'
+assert data.get('schema_version') == 1, f'schema_version is {data.get(\"schema_version\")!r}'
+for key in ('project', 'path', 'id', 'target', 'status', 'running', 'host_name',
+            'port', 'ssl', 'url', 'container', 'share', 'extensions'):
+    assert key in data, f'{key} missing from info --json'
+assert os.path.realpath(data['path']) == os.path.realpath(sys.argv[1]), f'info --json path is {data[\"path\"]!r}'
+assert isinstance(data['running'], bool), 'running must be a boolean'
+assert isinstance(data['extensions'], list), 'extensions must be an array'
+assert 'credentials' not in data, 'info --json must not carry credentials'
+" "$PWD" <<< "$INFO_JSON_OUT"; then
+    report_ok "✅ ldm info --json schema verified (LDM-#2525)."
+else
+    echo "❌ ERROR: ldm info --json schema verification failed. Output: $INFO_JSON_OUT" | tee -a "$RESULTS_FILE_TMP"
+    exit 1
+fi
+
+# LDM-#2525: `doctor --json` run where no project is in scope, with stdin
+# closed -- as a CI job runs it. It must not stop at the project picker
+# (v2.27.0-pre.2 printed 'Aborted.', exited 130 and emitted no JSON), and its
+# exit code must agree with its own status: 1 only when a check failed.
+DOCTOR_JSON_DIR=$(mktemp -d)
+set +e
+DOCTOR_JSON_OUT=$(cd "$DOCTOR_JSON_DIR" && "$LDM_CMD" doctor --json </dev/null 2>/dev/null)
+DOCTOR_JSON_EXIT=$?
+set -e
+rm -rf "$DOCTOR_JSON_DIR"
+if "$VENV_PYTHON" -c "
+import json, sys
+data = json.loads(sys.stdin.read())
+assert isinstance(data, dict), 'doctor --json must return an object'
+assert data.get('schema_version') == 1, f'schema_version is {data.get(\"schema_version\")!r}'
+assert data['status'] in ('pass', 'warn', 'fail'), f'status is {data[\"status\"]!r}'
+checks = data['checks']
+assert checks, 'doctor --json listed no checks'
+assert data['summary']['total'] == len(checks), 'summary total does not match checks'
+for c in checks:
+    for key in ('name', 'subsystem', 'status', 'detail'):
+        assert key in c, f'{key} missing from check {c.get(\"name\")!r}'
+want = 1 if data['status'] == 'fail' else 0
+assert int(sys.argv[1]) == want, f'exit {sys.argv[1]} with status {data[\"status\"]!r}; expected {want}'
+" "$DOCTOR_JSON_EXIT" <<< "$DOCTOR_JSON_OUT"; then
+    report_ok "✅ ldm doctor --json schema and exit code verified, no prompt with stdin closed (LDM-#2525)."
+else
+    echo "❌ ERROR: ldm doctor --json verification failed (exit $DOCTOR_JSON_EXIT). Output: $DOCTOR_JSON_OUT" | tee -a "$RESULTS_FILE_TMP"
+    exit 1
+fi
+
 echo ">> Verifying Idempotent Exit Code 5 (#1094)..."
 # Exit 5 is only returned in non-interactive mode (ldm_core/pipelines/run.py:371);
 # interactively LDM prompts instead, so `-y` is required.

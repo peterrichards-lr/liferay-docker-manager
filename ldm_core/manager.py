@@ -30,7 +30,13 @@ class LiferayManager(
         self.verbose = getattr(args, "verbose", False)
         self.info_mode = getattr(args, "info", False)
         self.quiet_mode = getattr(args, "quiet", False)
-        self.non_interactive = getattr(args, "non_interactive", False)
+        # LDM-#2525: `--json` is for scripts, so it never prompts. Without this
+        # `ldm doctor --json` outside a project stopped at the project picker,
+        # and with stdin closed it printed "Aborted." and exited 130 with no
+        # JSON at all -- the one case the flag exists for.
+        self.non_interactive = getattr(args, "non_interactive", False) or (
+            getattr(args, "json", False) is True
+        )
         self.dry_run = (
             getattr(args, "dry_run", False)
             or os.environ.get("LDM_DRY_RUN", "").lower() == "true"
