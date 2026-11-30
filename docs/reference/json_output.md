@@ -8,6 +8,9 @@ This page is the contract for those objects.
 - **Fields are added, never renamed or removed,** within a `schema_version`. A
   consumer should ignore fields it does not know.
 - **Exit codes are unchanged by `--json`.** See [Exit Codes](exit_codes.md).
+- **`--json` never prompts.** It implies `-y`, so a command that would ask
+  (for example, which project to check) takes the non-interactive answer
+  instead of waiting on stdin.
 
 `ldm status --json` and `ldm list --json` are described with their commands in
 [Core Commands](cli/core.md).
@@ -169,4 +172,4 @@ return it, and when, is listed in [Exit Codes](exit_codes.md#code-6-a-privileged
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-25* | *Last Reviewed: 2026-11-25*
+*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*

@@ -63,6 +63,47 @@ class TestTheFlagsReachTheirHandlers(unittest.TestCase):
         manager.share.cmd_status.assert_called_once_with(project_id="acme")
 
 
+class TestJsonNeverPrompts(unittest.TestCase):
+    """`--json` is for scripts: it must never stop at a prompt.
+
+    Observed on v2.27.0-pre.2 before the fix: `ldm doctor --json` outside a
+    project stopped at the project picker, and with stdin closed printed
+    "Aborted." and exited 130 with an empty stdout.
+    """
+
+    def _manager(self, *argv):
+        from ldm_core.manager import LiferayManager
+
+        self.addCleanup(setattr, UI, "NON_INTERACTIVE", UI.NON_INTERACTIVE)
+        UI.NON_INTERACTIVE = False
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        # No CI variable: in CI they make every run non-interactive, which
+        # would let this pass without the --json rule.
+        env = {"HOME": tmp.name, "LDM_HOME": tmp.name, "PATH": "/usr/bin:/bin"}
+        with patch.dict("os.environ", env, clear=True):
+            return LiferayManager(_parse(*argv))
+
+    def test_every_json_command_is_non_interactive(self):
+        for argv in (
+            ("doctor", "--json"),
+            ("system", "doctor", "--json"),
+            ("info", "acme", "--json"),
+            ("list", "--json"),
+            ("status", "--json"),
+            ("share", "status", "acme", "--json"),
+        ):
+            with self.subTest(argv=argv):
+                manager = self._manager(*argv)
+                self.assertIs(manager.non_interactive, True)
+                self.assertIs(UI.NON_INTERACTIVE, True)
+
+    def test_without_json_it_still_asks(self):
+        manager = self._manager("doctor")
+        self.assertFalse(manager.non_interactive)
+        self.assertFalse(UI.NON_INTERACTIVE)
+
+
 class TestInfoJson(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
