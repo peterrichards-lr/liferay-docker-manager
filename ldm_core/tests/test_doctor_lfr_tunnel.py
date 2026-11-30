@@ -79,9 +79,15 @@ class TestResolution(unittest.TestCase):
         service._get_installed_version.return_value = version
         fake_path = MagicMock()
         fake_path.stat.return_value.st_mtime = mtime
-        with patch("ldm_core.handlers.share.ShareService", return_value=service):
-            with patch("ldm_core.diagnostics.doctor.Path", return_value=fake_path):
-                return _check_lfr_tunnel(handler)
+        # LDM-#2562: doctor also looks for a refused or shadowing client on
+        # PATH, without running it. Hide the developer's own PATH, as
+        # conftest's no_real_tunnel_client says a resolver test must.
+        with (
+            patch("ldm_core.handlers.share.ShareService", return_value=service),
+            patch("ldm_core.diagnostics.doctor.Path", return_value=fake_path),
+            patch("shutil.which", return_value=None),
+        ):
+            return _check_lfr_tunnel(handler)
 
     def test_a_resolved_binary_is_reported(self):
         status, ok = self._run("/Users/x/runningpoc/bin/lfr-tunnel")
@@ -110,7 +116,13 @@ class TestResolution(unittest.TestCase):
         self.assertTrue(ok, "a configured path must not report as missing")
         self.assertIn("v1.48.12", status)
         service._resolve_existing_binary.assert_called_once()
-        which.assert_not_called()
+        # LDM-#2562: doctor now looks at PATH -- without running anything --
+        # to spot a copy that would shadow the good install in a shell. What
+        # must still hold is that the resolver decides which client is used,
+        # and that the only binary executed is the one it chose.
+        which.assert_called_with("lfr-tunnel")
+        for call in service._get_installed_version.call_args_list:
+            self.assertEqual(str(call.args[0]), "/opt/custom/lfr-tunnel")
 
     def test_a_broken_share_service_degrades_silently(self):
         """Doctor must never abort on one optional tool."""
@@ -139,12 +151,15 @@ class TestTheRowReachesTheReport(unittest.TestCase):
         # doctor.py:979), well past the registration under test. run_command is
         # module-scope in doctor.py, so patching it there is the call site --
         # patching the manager's copy would not reach it (#1365).
-        with patch("ldm_core.diagnostics.doctor.run_command", return_value=None):
-            with patch(
+        with (
+            patch("ldm_core.diagnostics.doctor.run_command", return_value=None),
+            patch(
                 "ldm_core.diagnostics.doctor._check_lfr_tunnel",
                 return_value=check_result,
-            ):
-                runner._check_global_config_and_network()
+            ),
+            patch("shutil.which", return_value=None),
+        ):
+            runner._check_global_config_and_network()
         return runner
 
     def test_a_resolved_client_appears_as_a_row(self):

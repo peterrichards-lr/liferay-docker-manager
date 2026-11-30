@@ -72,7 +72,8 @@ class TestResolutionOrder(_Base):
         which = next((p for p in present if "/usr/local/bin" in str(p)), None)
         with patch.object(self.service, "_get_installed_version", fake_version):
             with patch(
-                "ldm_core.handlers.share.get_actual_home", return_value=self.home
+                "ldm_core.handlers.tunnel_client_path.get_actual_home",
+                return_value=self.home,
             ):
                 with patch("shutil.which", return_value=which):
                     with patch.dict("os.environ", env or {}, clear=True):
@@ -113,12 +114,53 @@ class TestResolutionOrder(_Base):
         with patch.object(Path, "exists", lambda _self: True):
             self.assertEqual(self._resolve([white, legacy]), white)
 
-    def test_path_wins_over_both_install_locations(self):
-        """A client the user installed themselves is their deliberate choice."""
+    def test_a_copy_on_path_outside_the_excluded_location_is_not_used(self):
+        """LDM-#2562 reverses the old "PATH wins" rule.
+
+        A Windows user's legacy runningpoc\\bin copy on PATH won over their
+        good install and was executed for its version, which is what endpoint
+        protection blocked. A PATH copy is used only when it IS the excluded
+        binary; anything else is reported, not run.
+        """
         on_path = Path("/usr/local/bin") / BIN
         legacy = self.home / ".ldm" / "bin" / BIN
         with patch.object(Path, "exists", lambda _self: True):
-            self.assertEqual(self._resolve([on_path, legacy]), on_path)
+            self.assertIsNone(self._resolve([on_path, legacy]))
+
+    def test_the_excluded_location_wins_over_a_copy_on_path(self):
+        white = self.home / "liferay" / "lfr-tunnel" / BIN
+        on_path = Path("/usr/local/bin") / BIN
+        ran = []
+
+        def fake_version(path):
+            ran.append(str(path))
+            return "1.52.13"
+
+        with (
+            patch.object(self.service, "_get_installed_version", fake_version),
+            patch(
+                "ldm_core.handlers.tunnel_client_path.get_actual_home",
+                return_value=self.home,
+            ),
+            patch("shutil.which", return_value=str(on_path)),
+            patch.dict("os.environ", {}, clear=True),
+            patch.object(Path, "exists", lambda _self: True),
+        ):
+            self.assertEqual(self.service._resolve_existing_binary(), white)
+        self.assertEqual(ran, [str(white)], "the PATH copy must never be run")
+
+    def test_an_explicit_override_outside_it_still_runs_with_a_warning(self):
+        custom = Path("/opt/custom") / BIN
+        with (
+            patch.object(Path, "exists", lambda _self: True),
+            patch("ldm_core.handlers.share.UI") as ui,
+        ):
+            ShareService._warned_client_paths.clear()
+            got = self._resolve([custom], env={"LDM_LFR_TUNNEL_BIN": str(custom)})
+        self.assertEqual(got, custom)
+        warned = " ".join(str(c) for c in ui.warning.call_args_list)
+        self.assertIn("LDM_LFR_TUNNEL_BIN", warned)
+        self.assertIn("outside", warned)
 
     def test_nothing_installed_resolves_to_none(self):
         with patch.object(Path, "exists", lambda _self: False):
@@ -131,7 +173,8 @@ class TestNotFoundIsExplained(_Base):
     def _ensure(self):
         with patch.object(self.service, "_get_installed_version", return_value=None):
             with patch(
-                "ldm_core.handlers.share.get_actual_home", return_value=self.home
+                "ldm_core.handlers.tunnel_client_path.get_actual_home",
+                return_value=self.home,
             ):
                 with patch.object(
                     self.service, "_resolve_existing_binary", return_value=None
@@ -156,7 +199,8 @@ class TestNotFoundIsExplained(_Base):
                 self.service, "_get_installed_version", return_value=None
             ):
                 with patch(
-                    "ldm_core.handlers.share.get_actual_home", return_value=self.home
+                    "ldm_core.handlers.tunnel_client_path.get_actual_home",
+                    return_value=self.home,
                 ):
                     with self.assertRaises(SystemExit):
                         self.service._ensure_binary()
@@ -187,7 +231,8 @@ class TestAutoInstallFlagIsDeprecatedNotBroken(_Base):
                 self.service, "_get_installed_version", return_value=None
             ):
                 with patch(
-                    "ldm_core.handlers.share.get_actual_home", return_value=self.home
+                    "ldm_core.handlers.tunnel_client_path.get_actual_home",
+                    return_value=self.home,
                 ):
                     with patch.object(
                         self.service, "_resolve_existing_binary", return_value=None
@@ -218,7 +263,8 @@ class TestCustomInstallerSurvives(_Base):
                 lambda p: versions.get(str(p)),
             ):
                 with patch(
-                    "ldm_core.handlers.share.get_actual_home", return_value=self.home
+                    "ldm_core.handlers.tunnel_client_path.get_actual_home",
+                    return_value=self.home,
                 ):
                     # absent on the first look, present after the command:
                     # a single return_value would let _get_binary_path find it
@@ -267,7 +313,8 @@ class TestLegacySymlinkIsResolvedBeforeExecution(_Base):
         env = {"LDM_LFR_TUNNEL_BIN": "", "LFR_TUNNEL_BIN": ""}
         with patch.object(self.service, "_get_installed_version", fake_version):
             with patch(
-                "ldm_core.handlers.share.get_actual_home", return_value=self.home
+                "ldm_core.handlers.tunnel_client_path.get_actual_home",
+                return_value=self.home,
             ):
                 with patch("shutil.which", return_value=None):
                     with patch.dict(os.environ, env, clear=True):
@@ -370,7 +417,10 @@ class TestAnUnapprovedBinaryIsNeverExecuted(_Base):
         env = {"LDM_LFR_TUNNEL_BIN": "", "LFR_TUNNEL_BIN": ""}
         with (
             patch("ldm_core.handlers.share.subprocess.run", self._record),
-            patch("ldm_core.handlers.share.get_actual_home", return_value=self.home),
+            patch(
+                "ldm_core.handlers.tunnel_client_path.get_actual_home",
+                return_value=self.home,
+            ),
             patch("shutil.which", return_value=None),
             patch.dict(os.environ, env, clear=True),
         ):

@@ -60,7 +60,7 @@ class TestShareService(unittest.TestCase):
         # "no live tunnel"; tests covering the API branch override this.
         self.service._get_tunnel_api_state = MagicMock(return_value={})  # type: ignore[method-assign]
 
-    @patch("ldm_core.handlers.share.get_actual_home")
+    @patch("ldm_core.handlers.tunnel_client_path.get_actual_home")
     @patch("platform.system")
     def test_get_binary_path(self, mock_system, mock_home):
         mock_home.return_value = Path("/fake/home")
@@ -1235,7 +1235,10 @@ class TestShareService(unittest.TestCase):
 
     @patch.dict(os.environ, {"LDM_LFR_TUNNEL_BIN": "/env/bin/lfr-tunnel"})
     def test_resolve_existing_binary_env_var(self):
-        with patch.object(self.service, "_get_installed_version", return_value="1.0.0"):
+        with (
+            patch.object(self.service, "_get_installed_version", return_value="1.0.0"),
+            patch("pathlib.Path.exists", return_value=True),
+        ):
             res = ShareService._resolve_existing_binary(self.service)
             self.assertEqual(res, Path("/env/bin/lfr-tunnel"))
 
@@ -1257,21 +1260,35 @@ class TestShareService(unittest.TestCase):
         self.mock_manager.config.get_global_config = MagicMock(  # type: ignore[method-assign]
             return_value={"lfr_tunnel_bin": "/config/bin/lfr-tunnel"}
         )
-        with patch.object(self.service, "_get_installed_version", return_value="1.0.0"):
+        with (
+            patch.object(self.service, "_get_installed_version", return_value="1.0.0"),
+            patch("pathlib.Path.exists", return_value=True),
+        ):
             res = ShareService._resolve_existing_binary(self.service)
             self.assertEqual(res, Path("/config/bin/lfr-tunnel"))
 
     @_no_tunnel_env
     @patch("shutil.which")
     def test_resolve_existing_binary_path(self, mock_which):
+        # LDM-#2562: a PATH copy outside the EDR-excluded location is never
+        # run -- not even for -version -- and so never used.
         mock_which.return_value = "/sys/path/bin/lfr-tunnel"
-        with patch.object(self.service, "_get_installed_version", return_value="1.0.0"):
+        version = MagicMock(return_value="1.0.0")
+        with (
+            patch.object(self.service, "_get_installed_version", version),
+            patch("ldm_core.handlers.share.UI"),
+            patch(
+                "pathlib.Path.exists",
+                lambda p: str(p) == "/sys/path/bin/lfr-tunnel",
+            ),
+        ):
             res = ShareService._resolve_existing_binary(self.service)
-            self.assertEqual(res, Path("/sys/path/bin/lfr-tunnel"))
+        self.assertIsNone(res)
+        version.assert_not_called()
 
     @_no_tunnel_env
     @patch("shutil.which")
-    @patch("ldm_core.handlers.share.get_actual_home")
+    @patch("ldm_core.handlers.tunnel_client_path.get_actual_home")
     def test_resolve_existing_binary_fallback(self, mock_home, mock_which):
         mock_which.return_value = None
         mock_home.return_value = Path("/fake/home")
