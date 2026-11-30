@@ -211,7 +211,7 @@ class TestOrchestration(unittest.TestCase):
             self.assertIn("restart", call_args)
 
     @patch("ldm_core.docker_service.get_active_target")
-    @patch("ldm_core.runtime.orchestration.shutil.rmtree")
+    @patch("shutil.rmtree")
     def test_cmd_down_with_delete(self, mock_rmtree, mock_target):
         from ldm_core.config import TargetNode
 
@@ -254,7 +254,7 @@ class TestOrchestration(unittest.TestCase):
 
     @patch("ldm_core.docker_service.get_active_target")
     @patch("ldm_core.runtime.orchestration.subprocess.run")
-    @patch("ldm_core.runtime.orchestration.shutil.rmtree")
+    @patch("shutil.rmtree")
     def test_cmd_down_delete_drops_shared_db_via_remote_target(
         self, mock_rmtree, mock_sub_run, mock_target
     ):
@@ -323,7 +323,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("node-a", exec_cmd)
 
     @patch("ldm_core.docker_service.get_active_target")
-    @patch("ldm_core.runtime.orchestration.shutil.rmtree")
+    @patch("shutil.rmtree")
     def test_cmd_down_dry_run(self, mock_rmtree, mock_target):
         from ldm_core.config import TargetNode
 
@@ -350,6 +350,32 @@ class TestOrchestration(unittest.TestCase):
             called_cmd = mock_run.call_args[0][0]
             self.assertIn("--context", called_cmd)
             self.assertIn("node-a", called_cmd)
+
+    def test_cmd_start_clean_state_wipes_the_project_state(self) -> None:
+        """LDM-#2564: --clean-state reaches cmd_start and wipes the real state.
+
+        It used to remove `<project>_osgi-state-volume` -- a volume no project
+        has -- and was never reached, because nothing passed `clean_state`.
+        """
+        with (
+            patch.object(
+                self.handler.manager,
+                "read_meta",
+                return_value={"target": "node-a", "container_name": "test"},
+            ),
+            patch("ldm_core.config.sync_project_to_target"),
+            patch.object(BaseHandler, "run_command"),
+            patch("ldm_core.docker_service.get_active_target") as mock_target,
+            patch("ldm_core.snapshot.osgi_state.wipe_osgi_state") as wipe,
+            patch("ldm_core.docker_service.DockerService.rm") as rm,
+        ):
+            from ldm_core.config import TargetNode
+
+            mock_target.return_value = TargetNode(name="node-a", host="34.1.1.1")
+            self.handler.handler.orchestration.cmd_start("test", clean_state=True)
+        wipe.assert_called_once()
+        self.assertEqual(wipe.call_args.kwargs["target_name"], "node-a")
+        rm.assert_not_called()
 
     @patch("ldm_core.ui.UI.die")
     def test_cmd_start_refuses_when_containers_absent(self, mock_die) -> None:
@@ -719,7 +745,7 @@ class TestOrchestration(unittest.TestCase):
             self.assertFalse(mock_reset.called)
             self.assertFalse(mock_fetch.called)
 
-    @patch("ldm_core.runtime.orchestration.shutil.rmtree")
+    @patch("shutil.rmtree")
     def test_cmd_reset_dry_run(self, mock_rmtree):
         self.handler.dry_run = True
         with (

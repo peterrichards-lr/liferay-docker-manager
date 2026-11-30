@@ -80,7 +80,7 @@ class _SearchNode:
 
 
 @patch("ldm_core.runtime.orchestration.subprocess.run")
-@patch("ldm_core.runtime.orchestration.shutil.rmtree")
+@patch("shutil.rmtree")
 class DeletingAProjectRemovesItsEntry(unittest.TestCase):
     """Through the real `cmd_down` and the real `InfraService`."""
 

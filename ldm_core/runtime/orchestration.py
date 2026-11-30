@@ -1,6 +1,5 @@
 import contextlib
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -437,33 +436,19 @@ class OrchestrationService(BaseHandler):
 
             with ProjectLock(root):
                 if clean_state:
-                    UI.detail(
-                        "Wiping OSGi state volume as requested by --clean-state..."
+                    # LDM-#2564: the folder AND the live volume, by its real
+                    # name. This used to remove `<project>_osgi-state-volume`,
+                    # which no project has -- and was never even reached,
+                    # because nothing passed `clean_state`.
+                    from ldm_core.snapshot import osgi_state
+
+                    osgi_state.wipe_osgi_state(
+                        self.manager,
+                        root,
+                        self.manager.read_meta(root),
+                        "requested by --clean-state",
+                        target_name=target_name,
                     )
-                    # We can use the wipe logic for the state volume
-                    meta_path = root / ".liferay-docker" / "meta.json"
-                    is_persist = False
-                    if meta_path.exists():
-                        import json
-
-                        try:
-                            meta = json.loads(meta_path.read_text())
-                            is_persist = (
-                                str(meta.get("persist_osgi", "false")).lower() == "true"
-                            )
-                        except Exception:
-                            pass
-                    if is_persist:
-                        state_dir = root / "osgi" / "state"
-                        if state_dir.exists():
-                            shutil.rmtree(state_dir, ignore_errors=True)
-                            state_dir.mkdir(parents=True, exist_ok=True)
-                    else:
-                        from ldm_core.utils import sanitize_id
-
-                        sanitized = sanitize_id(root.name)
-                        vol_name = f"{sanitized}_osgi-state-volume"
-                        DockerService.rm(vol_name, force=True, target_name=target_name)
 
                 if force_recreate:
                     from ldm_core.runtime import portal_patches

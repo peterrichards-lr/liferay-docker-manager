@@ -2091,6 +2091,24 @@ class EnvironmentSetupStage(PipelineStage):
             if tag:
                 tag_marker.write_text(tag)
 
+        # LDM-#2564: `--clean-state` was accepted here and never read, and
+        # `--vanilla` left a seeded osgi/state folder in place, which the
+        # hydration below then copied back into the volume on every run.
+        clean_state = getattr(manager.args, "clean_state", False) is True
+        is_vanilla_run = getattr(manager.args, "vanilla", False) is True
+        if (clean_state or is_vanilla_run) and not no_up:
+            from ldm_core.snapshot import osgi_state
+
+            osgi_state.wipe_osgi_state(
+                manager,
+                paths["root"],
+                project_meta,
+                "requested by --clean-state"
+                if clean_state
+                else "--vanilla starts with no pre-resolved bundles",
+                target_name=getattr(manager, "target", None),
+            )
+
         use_volumes = manager.composer.is_using_named_volumes()
         if use_volumes and not no_up:
             # LDM-#817: a freshly-created Named Volume (via `docker volume

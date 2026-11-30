@@ -3567,6 +3567,7 @@ def _build_command_map(args, manager):
             getattr(args, "project", None),
             getattr(args, "service", None),
             all_projects=args.all,
+            clean_state=getattr(args, "clean_state", False) is True,
             force_recreate=getattr(args, "force_recreate", False),
             share_options=_share_options_from_args(args),
         ),
