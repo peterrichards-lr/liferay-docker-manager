@@ -80,13 +80,65 @@ def recorded_image_id(state_dir):
         return None
 
 
-def record_image_id(state_dir, image_id):
-    """Stamp `state_dir` with the image that produced its OSGi state."""
+def _helper(run_command, mount, script, docker_prefix, env=None):
+    """Run `script` in a throwaway alpine container with `mount` at /vol.
+
+    On native Linux the state Docker wrote is owned by the container's user
+    (uid 1000), not the user running LDM, so writing into or emptying the
+    project's osgi/state folder from Python fails with EACCES -- observed in
+    CI on the first version of this fix. A helper container can, as root.
+    """
+    argv = [*docker_prefix, "run", *helper_container_flags("osgi-state")]
+    for key, value in (env or {}).items():
+        argv += ["-e", f"{key}={value}"]
+    argv += ["-v", f"{mount}:/vol", "alpine", "sh", "-c", script]
+    run_command(argv, check=False)
+
+
+_WRITE_MARKER = (
+    f'printf "%s\\n" "$LDM_IMAGE_ID" > /vol/{IMAGE_MARKER} '
+    f"&& chown 1000:1000 /vol/{IMAGE_MARKER}"
+)
+
+
+def record_image_id(state_dir, image_id, run_command=None, docker_prefix=None):
+    """Stamp `state_dir` with the image that produced its OSGi state.
+
+    Never raises: a snapshot must not fail over the record. When the folder is
+    owned by the container's user, the record is written by a helper container.
+    """
     if not image_id:
         return
     state_dir = Path(state_dir)
-    if state_dir.is_dir():
+    if not state_dir.is_dir():
+        return
+    try:
         (state_dir / IMAGE_MARKER).write_text(image_id + "\n", encoding="utf-8")
+        return
+    except OSError:
+        pass
+    if run_command is not None and docker_prefix is not None:
+        _helper(
+            run_command,
+            str(state_dir),
+            _WRITE_MARKER,
+            docker_prefix,
+            env={"LDM_IMAGE_ID": image_id},
+        )
+
+
+def record_in_volume(run_command, volume_name, image_id, docker_prefix):
+    """Stamp the live state volume, so dehydration copies the record out with
+    the right owner. Only an existing volume (see `clear_volume`)."""
+    if not image_id or not _volume_exists(volume_name, docker_prefix):
+        return
+    _helper(
+        run_command,
+        volume_name,
+        _WRITE_MARKER,
+        docker_prefix,
+        env={"LDM_IMAGE_ID": image_id},
+    )
 
 
 def state_matches_image(state_dir, image_id):
@@ -101,18 +153,44 @@ def state_matches_image(state_dir, image_id):
     return True, ""
 
 
-def empty_dir(path):
-    """Remove everything inside `path`, keeping the directory itself."""
+def empty_dir(path, run_command=None, docker_prefix=None):
+    """Remove everything inside `path`, keeping the directory itself.
+
+    Falls back to a helper container for what Python cannot remove -- state
+    owned by the container's user on native Linux.
+    """
     import shutil
 
     path = Path(path)
     if not path.is_dir():
         return
     for item in path.iterdir():
-        if item.is_dir() and not item.is_symlink():
-            shutil.rmtree(item, ignore_errors=True)
-        else:
-            item.unlink(missing_ok=True)
+        try:
+            if item.is_dir() and not item.is_symlink():
+                shutil.rmtree(item)
+            else:
+                item.unlink(missing_ok=True)
+        except OSError:
+            pass
+    try:
+        left = any(path.iterdir())
+    except OSError:
+        left = True
+    if left and run_command is not None and docker_prefix is not None:
+        _helper(run_command, str(path), "find /vol -mindepth 1 -delete", docker_prefix)
+
+
+def _volume_exists(volume_name, docker_prefix):
+    try:
+        subprocess.check_call(
+            [*docker_prefix, "volume", "inspect", volume_name],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=_INSPECT_TIMEOUT,
+        )
+    except (subprocess.SubprocessError, OSError):
+        return False
+    return True
 
 
 def clear_volume(run_command, volume_name, docker_prefix):
@@ -125,28 +203,13 @@ def clear_volume(run_command, volume_name, docker_prefix):
     Only an existing volume: `docker run -v name:/vol` would otherwise CREATE
     one, without LDM's ownership labels (LDM-#2243).
     """
-    try:
-        subprocess.check_call(
-            [*docker_prefix, "volume", "inspect", volume_name],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=_INSPECT_TIMEOUT,
-        )
-    except (subprocess.SubprocessError, OSError):
+    if not _volume_exists(volume_name, docker_prefix):
         return
-    run_command(
-        [
-            *docker_prefix,
-            "run",
-            *helper_container_flags("clean-osgi-state"),
-            "-v",
-            f"{volume_name}:/vol",
-            "alpine",
-            "sh",
-            "-c",
-            "find /vol -mindepth 1 -delete; chown 1000:1000 /vol",
-        ],
-        check=False,
+    _helper(
+        run_command,
+        volume_name,
+        "find /vol -mindepth 1 -delete; chown 1000:1000 /vol",
+        docker_prefix,
     )
 
 
@@ -159,10 +222,10 @@ def wipe_osgi_state(manager, root, meta, reason, target_name=None):
     """
     root = Path(root)
     UI.warning(f"Clearing the OSGi state of '{root.name}': {reason}.")
-    empty_dir(root / "osgi" / "state")
+    docker_prefix = DockerService.get_docker_cmd_prefix(target_name)
+    empty_dir(root / "osgi" / "state", manager.run_command, docker_prefix)
     if str(meta.get("persist_osgi", "false")).lower() == "true":
         return  # the folder IS the mount
-    docker_prefix = DockerService.get_docker_cmd_prefix(target_name)
     clear_volume(manager.run_command, state_volume_name(meta, root), docker_prefix)
 
 
@@ -179,14 +242,18 @@ def record_for_project(manager, paths):
         ):
             return
         meta = manager.read_meta(paths["root"])
-        target_name = getattr(manager, "target", None)
+        docker_prefix = DockerService.get_docker_cmd_prefix(
+            getattr(manager, "target", None)
+        )
         record_image_id(
             state_dir,
             local_image_id(
                 manager.composer._resolve_liferay_image(meta),
-                DockerService.get_docker_cmd_prefix(target_name),
+                docker_prefix,
                 pull=False,
             ),
+            manager.run_command,
+            docker_prefix,
         )
     except Exception as e:  # never fail a snapshot over the record
         UI.debug(f"Could not record the OSGi state's image: {e}")

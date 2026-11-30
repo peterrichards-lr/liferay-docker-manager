@@ -108,6 +108,72 @@ class WipingTheState(unittest.TestCase):
         self.assertNotIn("rm", argv[:3], "not `docker volume rm`")
 
 
+class StateOwnedByTheContainersUser(unittest.TestCase):
+    """Native Linux: the state Docker wrote belongs to uid 1000, not to the
+    user running LDM. The first version of this fix wrote the image record
+    with Python there and the CI snapshot died with EACCES."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state = Path(tmp.name) / "state"
+        (self.state / "org.eclipse.osgi").mkdir(parents=True)
+
+    def test_an_unwritable_folder_routes_the_record_through_a_helper(self):
+        run = MagicMock()
+        with patch.object(Path, "write_text", side_effect=PermissionError(13, "x")):
+            osgi_state.record_image_id(self.state, "sha256:a", run, ["docker"])
+        argv = run.call_args.args[0]
+        self.assertIn(f"{self.state}:/vol", argv)
+        self.assertIn("LDM_IMAGE_ID=sha256:a", argv)
+
+    def test_without_a_helper_it_never_raises(self):
+        with patch.object(Path, "write_text", side_effect=PermissionError(13, "x")):
+            osgi_state.record_image_id(self.state, "sha256:a")
+
+    def test_what_python_cannot_remove_is_removed_by_a_helper(self):
+        run = MagicMock()
+        with patch("shutil.rmtree", side_effect=PermissionError(13, "x")):
+            osgi_state.empty_dir(self.state, run, ["docker"])
+        argv = run.call_args.args[0]
+        self.assertIn(f"{self.state}:/vol", argv)
+        self.assertIn("find /vol -mindepth 1 -delete", argv)
+
+    def test_a_folder_python_could_empty_needs_no_helper(self):
+        run = MagicMock()
+        osgi_state.empty_dir(self.state, run, ["docker"])
+        run.assert_not_called()
+        self.assertEqual(list(self.state.iterdir()), [])
+
+    def test_dehydration_stamps_the_volume_before_copying_it_out(self):
+        """The record must travel WITH the state, owned like the state."""
+        from ldm_core.snapshot.volumes import VolumesSnapshotService
+
+        order = []
+        service = VolumesSnapshotService.__new__(VolumesSnapshotService)
+        service.manager = MagicMock()
+        service.args = MagicMock(node=None)
+        service.manager.target = None
+        service.manager.composer.is_using_named_volumes.return_value = True
+        service.manager.read_meta.return_value = {"container_name": "q41"}
+        service._sync_volume = lambda *a, **_k: order.append(("sync", a[1]))  # type: ignore[method-assign]
+        with (
+            patch.object(osgi_state, "local_image_id", return_value="sha256:a"),
+            patch.object(
+                osgi_state,
+                "record_in_volume",
+                side_effect=lambda _r, vol, *_: order.append(("stamp", vol)),
+            ),
+        ):
+            service._dehydrate_named_volumes(
+                {"root": Path("/x"), "data": Path("/x/d"), "state": Path("/x/s")}
+            )
+        self.assertEqual(
+            order,
+            [("sync", "q41-data"), ("stamp", "q41-state"), ("sync", "q41-state")],
+        )
+
+
 class CleanStateReachesStart(unittest.TestCase):
     def test_start_passes_it_to_cmd_start(self):
         args = _parse("start", "q41", "--clean-state")
