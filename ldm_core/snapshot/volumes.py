@@ -2,6 +2,7 @@ import time
 from pathlib import Path
 
 from ldm_core.docker_service import DockerService
+from ldm_core.snapshot import osgi_state
 from ldm_core.ui import UI
 from ldm_core.utils import helper_container_flags, sanitize_id, volume_label_flags
 
@@ -110,6 +111,26 @@ class VolumesSnapshotService:
             UI.detail(
                 f"  + Dehydrating volume {UI.CYAN}{volume_name}{UI.COLOR_OFF} to host..."
             )
+            if target == "state":
+                # LDM-#2564: the snapshot -- and so every seed made from one --
+                # records the image this OSGi state was built by. Written into
+                # the VOLUME, so the copy below brings it out with the owner
+                # the rest of the state has: on native Linux that folder is
+                # not writable by the user running LDM.
+                target_name = getattr(self.manager, "target", None) or getattr(
+                    self.args, "node", None
+                )
+                docker_prefix = DockerService.get_docker_cmd_prefix(target_name)
+                osgi_state.record_in_volume(
+                    self.manager.run_command,
+                    volume_name,
+                    osgi_state.local_image_id(
+                        self.manager.composer._resolve_liferay_image(meta),
+                        docker_prefix,
+                        pull=False,
+                    ),
+                    docker_prefix,
+                )
             self._sync_volume(
                 host_path,
                 volume_name,
@@ -172,9 +193,34 @@ class VolumesSnapshotService:
             has_files = False
             if host_path.exists():
                 try:
-                    has_files = any(host_path.iterdir())
+                    has_files = any(
+                        p.name != osgi_state.IMAGE_MARKER for p in host_path.iterdir()
+                    )
                 except Exception:
                     has_files = False
+
+            # LDM-#2564: OSGi state is restored only onto the image that built
+            # it. A seed's state from another build of the same tag hung
+            # Liferay on bundles that never activated, and came back on every
+            # run because this copy re-filled the volume from the folder.
+            if target == "state" and has_files:
+                image_id = osgi_state.local_image_id(
+                    self.manager.composer._resolve_liferay_image(meta), docker_prefix
+                )
+                usable, why = osgi_state.state_matches_image(host_path, image_id)
+                if not usable:
+                    UI.warning(
+                        f"Not restoring the saved OSGi state into {volume_name}: "
+                        f"{why}. Liferay rebuilds it on this start (a slower "
+                        "first boot); the database is kept."
+                    )
+                    osgi_state.empty_dir(
+                        host_path, self.manager.run_command, docker_prefix
+                    )
+                    osgi_state.clear_volume(
+                        self.manager.run_command, volume_name, docker_prefix
+                    )
+                    continue
 
             if has_files:
                 UI.detail(

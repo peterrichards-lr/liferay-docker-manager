@@ -5,7 +5,7 @@
 For new projects, LDM automatically attempts to download a **Seeded State** matching your specific configuration (Liferay version, Database type, and Search mode).
 
 - **Database**: Pre-initialized schema for Postgres, MySQL (8.4), or HSQL.
-- **OSGi Cache**: Pre-resolved bundle state to skip the resolution phase.
+- **OSGi Cache**: Pre-resolved bundle state to skip the resolution phase, used only on the exact Liferay image build that produced it (LDM-#2564).
 - **Search Index**: Pre-warmed Elasticsearch indices.
 
 | Option | Effect |
@@ -407,4 +407,4 @@ ldm re-seed demo              # Total project reset to Day Zero (Seeded)
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-25* | *Last Reviewed: 2026-11-25*
+*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*

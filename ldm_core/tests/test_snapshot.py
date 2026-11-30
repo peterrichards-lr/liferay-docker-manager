@@ -149,11 +149,36 @@ class TestSnapshotService(unittest.TestCase):
             paths["state"].mkdir(exist_ok=True)
             (paths["data"] / "sample.txt").write_text("test")
             (paths["state"] / "sample.txt").write_text("test")
-            self.manager.snapshot.volumes._hydrate_named_volumes(paths)
+            # LDM-#2564: OSGi state is restored only onto the image that
+            # built it, so record the same image the project runs.
+            (paths["state"] / ".ldm_image").write_text("sha256:same\n")
+            with patch(
+                "ldm_core.snapshot.osgi_state.local_image_id",
+                return_value="sha256:same",
+            ):
+                self.manager.snapshot.volumes._hydrate_named_volumes(paths)
             self.assertEqual(mock_sync.call_count, 2)
             mock_sync.assert_any_call(
                 paths["data"], ANY, direction="to_volume", project=ANY, project_uuid=ANY
             )
+
+            # 3. A different image build: the state is not restored, and the
+            # folder is emptied so the next run cannot restore it either.
+            mock_sync.reset_mock()
+            with (
+                patch(
+                    "ldm_core.snapshot.osgi_state.local_image_id",
+                    return_value="sha256:other",
+                ),
+                patch("ldm_core.snapshot.osgi_state.clear_volume") as cleared,
+            ):
+                self.manager.snapshot.volumes._hydrate_named_volumes(paths)
+            self.assertEqual(mock_sync.call_count, 1, "state must not be synced")
+            mock_sync.assert_called_once_with(
+                paths["data"], ANY, direction="to_volume", project=ANY, project_uuid=ANY
+            )
+            self.assertEqual(list(paths["state"].iterdir()), [])
+            cleared.assert_called_once()
 
     @patch("time.sleep")
     def test_hydrate_named_volumes_with_sync_wait_sleeps_when_named_volumes_used(
