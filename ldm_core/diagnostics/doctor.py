@@ -1320,7 +1320,10 @@ class DoctorRunner:
         tunnel_status, tunnel_ok = _check_lfr_tunnel(self.handler)
         if tunnel_status:
             self.results.append(("lfr-tunnel Client", tunnel_status, tunnel_ok))
-            if tunnel_status == "Not installed":
+            path_hint = lfr_tunnel_path_hint(self.manager)
+            if path_hint:
+                self.add_hint(path_hint)
+            elif tunnel_status == "Not installed":
                 self.add_hint(
                     "Install lfr-tunnel to share a local instance, or use the "
                     "containerised provider with "
@@ -3328,8 +3331,13 @@ def _check_lfr_tunnel(self):
         from ldm_core.handlers.share import ShareService
 
         service = ShareService(self.manager)
-        bin_path = service._resolve_existing_binary()
+        bin_path = service._resolve_existing_binary(quiet=True)
         if not bin_path:
+            # LDM-#2562: a client outside the excluded location is reported,
+            # never run -- not even for its version.
+            refused = _refused_tunnel_client(self.manager)
+            if refused:
+                return f"Outside the allowed folder, not run ({refused})", "warn"
             return "Not installed", "warn"
 
         version = service._get_installed_version(bin_path)
@@ -3337,9 +3345,54 @@ def _check_lfr_tunnel(self):
             mtime = Path(bin_path).stat().st_mtime
         except Exception:
             mtime = None
-        return describe_tunnel_client(version, mtime)
+        status, ok = describe_tunnel_client(version, mtime)
+        shadow = _shadowing_tunnel_client(self.manager)
+        if shadow and ok is True:
+            return f"{status}; 'lfr-tunnel' on PATH is {shadow}", "warn"
+        return status, ok
     except Exception:
         return None, None
+
+
+def _tunnel_overrides(manager):
+    env_value = os.environ.get("LDM_LFR_TUNNEL_BIN") or os.environ.get("LFR_TUNNEL_BIN")
+    config_value = manager.config.get_global_config().get("lfr_tunnel_bin")
+    return env_value, config_value
+
+
+def _refused_tunnel_client(manager):
+    """The first client LDM will not run, or None. Executes nothing."""
+    from ldm_core.handlers import tunnel_client_path as tcp
+
+    for source, path in tcp.candidates(*_tunnel_overrides(manager)):
+        if not tcp.may_run(source, path):
+            return path
+    return None
+
+
+def _shadowing_tunnel_client(manager):
+    """A different client that `lfr-tunnel` in a shell would run. LDM-#2562."""
+    from ldm_core.handlers import tunnel_client_path as tcp
+
+    return tcp.shadowing_copy()
+
+
+def lfr_tunnel_path_hint(manager):
+    """The fix hint for a refused or shadowing client, or None. LDM-#2562."""
+    from ldm_core.handlers import tunnel_client_path as tcp
+
+    try:
+        path = _refused_tunnel_client(manager) or _shadowing_tunnel_client(manager)
+    except Exception:
+        return None
+    if not path:
+        return None
+    _summary, tip = tcp.refusal_text(path)
+    return (
+        f"The lfr-tunnel client at '{path}' is outside "
+        f"'{tcp.excluded_client_path().parent}', so endpoint protection blocks "
+        f"it. {tip.replace(chr(10) + '    ', ' ')}"
+    )
 
 
 def _check_orphaned_auto_create_entries(infra, add_hint, docker_prefix):

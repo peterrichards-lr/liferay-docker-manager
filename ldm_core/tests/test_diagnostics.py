@@ -300,7 +300,7 @@ class TestDiagnostics(unittest.TestCase):
     # developer's real ~/liferay/lfr-tunnel/lfr-tunnel and EXECUTED it to
     # read its version -- on every suite run. Same trap as the two notes
     # above, one import deeper.
-    @patch("ldm_core.handlers.share.shutil.which", return_value=None)
+    @patch("ldm_core.handlers.tunnel_client_path.shutil.which", return_value=None)
     @patch(
         "ldm_core.handlers.share.get_actual_home",
         return_value=Path(TEST_TMP_ROOT),
@@ -1033,7 +1033,9 @@ class TestDiagnostics(unittest.TestCase):
                 "ldm_core.handlers.share.get_actual_home",
                 return_value=Path(TEST_TMP_ROOT),
             ),
-            patch("ldm_core.handlers.share.shutil.which", return_value=None),
+            patch(
+                "ldm_core.handlers.tunnel_client_path.shutil.which", return_value=None
+            ),
             patch.object(self.manager, "run_command", return_value="Permission denied"),
             # LDM-#1409: as above -- the manager's run_command is a different
             # function from the module-scope one the network check uses.

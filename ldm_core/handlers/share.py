@@ -3,7 +3,6 @@ import json
 import os
 import platform
 import re
-import shutil
 import subprocess
 import time
 import urllib.request
@@ -19,6 +18,9 @@ from ldm_core.handlers.share_custom_domain import (
     custom_domain_refusal,
     is_loopback_host_name,
     projects_claiming_domain,
+)
+from ldm_core.handlers.tunnel_client_path import (
+    install_command as tunnel_install_command,
 )
 from ldm_core.ui import UI
 from ldm_core.utils import (
@@ -564,103 +566,73 @@ class ShareService:
         )
         return f"https://tunnel.{gateway_domain}"
 
-    def _resolve_existing_binary(self):
-        """Resolves the path to an existing, working lfr-tunnel binary if available."""
-        is_windows = platform.system().lower() == "windows"
-        bin_name = "lfr-tunnel.exe" if is_windows else "lfr-tunnel"
+    #: Clients already warned about in this process, so a command that resolves
+    #: the client several times says it once.
+    _warned_client_paths: ClassVar[set[str]] = set()
 
-        # 1. Environment variables
-        env_bin = os.environ.get("LDM_LFR_TUNNEL_BIN") or os.environ.get(
+    def _resolve_existing_binary(self, quiet=False):
+        """The lfr-tunnel client LDM may use, or None. LDM-#2562.
+
+        Order: LDM_LFR_TUNNEL_BIN, `lfr_tunnel_bin`, the EDR-excluded location,
+        PATH, then legacy ~/.ldm/bin. The excluded location comes BEFORE PATH:
+        a stale copy on PATH (an old runningpoc\\bin, a Homebrew install) used
+        to win over a good install, and was executed -- `-version` -- just to
+        find out whether it worked, which is what endpoint protection blocks.
+
+        The decision is taken on the resolved path before anything runs
+        (LDM-#1871, #1883, now for every location): a PATH or legacy candidate
+        that is not the excluded binary is reported and never executed. An
+        explicit override is the user's own choice and still runs, with a
+        warning -- off Liferay's endpoint protection it is legitimate.
+
+        `quiet` leaves the reporting to the caller: doctor shows it as a row
+        and a hint rather than as loose warnings.
+        """
+        from ldm_core.handlers import tunnel_client_path as tcp
+
+        env_value = os.environ.get("LDM_LFR_TUNNEL_BIN") or os.environ.get(
             "LFR_TUNNEL_BIN"
         )
-        if env_bin:
-            path = Path(env_bin).resolve()
-            if self._get_installed_version(path):
-                return path
+        config_value = self.manager.config.get_global_config().get("lfr_tunnel_bin")
 
-        # 2. Global config
-        config = self.manager.config.get_global_config()
-        config_bin = config.get("lfr_tunnel_bin")
-        if config_bin:
-            path = Path(config_bin).resolve()
-            if self._get_installed_version(path):
-                return path
-
-        # 3. System PATH check
-        sys_path = shutil.which(bin_name)
-        if sys_path:
-            path = Path(sys_path).resolve()
-            if self._get_installed_version(path):
-                return path
-
-        # 4. The EDR-whitelisted install location, then 5. the legacy one.
-        #
-        # LDM-#1576: InfoSec whitelist the binary itself, not a directory --
-        #   */liferay/lfr-tunnel/lfr-tunnel        (macOS, Linux)
-        #   *\liferay\lfr-tunnel\lfr-tunnel.exe    (Windows)
-        # so the filename must stay exactly `lfr-tunnel`, and nothing else in
-        # that directory is covered.
-        #
-        # ~/.ldm/bin is where LDM used to install its own copy. It is still
-        # resolved so existing setups keep working, but never written to again:
-        # it sits outside the whitelist, so a binary there is one endpoint
-        # protection may quarantine.
-        #
-        # LDM-#1871: every candidate here is resolved (symlinks and all)
-        # *before* `_get_installed_version` executes it. Without that, a
-        # legacy `~/.ldm/bin/lfr-tunnel` that is itself a symlink to the
-        # whitelisted binary still gets invoked by its unresolved, non-
-        # whitelisted path -- which is exactly what EDR keys on, regardless
-        # of which real file the symlink points at.
-        #
-        # LDM-#1883: #1871 made sure an approved binary is *invoked* by its
-        # approved path. It left the prior question open -- LDM was still
-        # executing a candidate in order to decide whether it should be
-        # executing it, and `_get_installed_version` runs the file. For the
-        # legacy location that means launching a binary LDM did not install
-        # and cannot vouch for, which is the costliest possible way to
-        # discover a version number: the observed EDR response removes the
-        # binary *and* surrounding tooling, `brew` included.
-        #
-        # So the legacy candidate is probed only when it resolves INTO the
-        # whitelisted path -- i.e. it is a symlink to the approved binary, and
-        # running it is running that. A real, different binary sitting in
-        # ~/.ldm/bin is reported instead, never run.
-        whitelisted = get_actual_home() / "liferay" / "lfr-tunnel" / bin_name
-        legacy = get_actual_home() / ".ldm" / "bin" / bin_name
-
-        for raw_candidate in (whitelisted, legacy):
-            if not raw_candidate.exists():
+        for source, path in tcp.candidates(env_value, config_value):
+            if not tcp.may_run(source, path):
+                if not quiet:
+                    self._warn_client_once(path, *tcp.refusal_text(path))
                 continue
-            candidate = raw_candidate.resolve()
-            if raw_candidate == legacy and candidate != whitelisted.resolve():
-                UI.warning(
-                    f"Ignoring '{raw_candidate}': it is not the binary LDM "
-                    "installs, and running an unapproved one is what endpoint "
-                    "protection quarantines."
-                )
-                UI.info(
-                    "If it is the tunnel you want, move it to "
-                    f"'{whitelisted}' or point LDM_LFR_TUNNEL_BIN at it."
-                )
-                continue
-            if self._get_installed_version(candidate):
-                return candidate
-
+            if (
+                not quiet
+                and source in tcp.OVERRIDE_SOURCES
+                and not tcp.is_excluded(path)
+            ):
+                self._warn_client_once(path, tcp.override_warning(path, source))
+            if self._get_installed_version(path):
+                return path
         return None
 
+    def _warn_client_once(self, path, summary, tip=None):
+        key = os.path.normcase(str(path))
+        if key in ShareService._warned_client_paths:
+            return
+        ShareService._warned_client_paths.add(key)
+        UI.warning(summary)
+        if tip:
+            UI.info(tip)
+
     def _get_binary_path(self):
-        """Returns the local path for the lfr-tunnel binary, checking PATH/custom locations first."""
+        """Returns the lfr-tunnel client to use, or the excluded location.
+
+        LDM-#1576: LDM installs nothing now, so when no client resolves this
+        is only the notional path used in messages and not-found checks. It
+        names the EDR-excluded location, because that is where the binary
+        belongs (LDM-#2562: one source for that path).
+        """
+        from ldm_core.handlers import tunnel_client_path as tcp
+
         existing = self._resolve_existing_binary()
         if existing:
             return existing
-
-        is_windows = platform.system().lower() == "windows"
-        bin_name = "lfr-tunnel.exe" if is_windows else "lfr-tunnel"
-        # LDM-#1576: LDM installs nothing now, so this is only the notional
-        # path used in messages and not-found checks. It names the
-        # EDR-whitelisted location, because that is where the binary belongs.
-        return get_actual_home() / "liferay" / "lfr-tunnel" / bin_name
+        return tcp.excluded_client_path()
 
     def _get_installed_version(self, bin_path):
         """Queries the binary version by running it with -version."""
@@ -793,10 +765,12 @@ class ShareService:
                 "distributed by its own project."
             ),
             tip=(
-                f"Install it to {bin_path.parent} -- the location endpoint "
-                "protection is configured to allow -- or anywhere on PATH.\n"
+                f"Install it to {bin_path.parent} -- the only location "
+                "endpoint protection allows (LDM-#2562) -- with:\n"
+                f"        {tunnel_install_command()}\n"
                 "    Already have one elsewhere? Set 'lfr_tunnel_bin' in "
-                "~/.ldmrc, or the LDM_LFR_TUNNEL_BIN environment variable.\n"
+                "~/.ldmrc, or the LDM_LFR_TUNNEL_BIN environment variable; "
+                "LDM warns if it is outside that location.\n"
                 "    Prefer not to install a host binary at all? Use the "
                 "containerised provider:\n"
                 "        ldm share --share-provider lfr-tunnel-docker"

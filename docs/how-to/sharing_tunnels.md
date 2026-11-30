@@ -21,13 +21,28 @@ LDM supports two distinct tunneling providers:
   or update one -- the client is distributed by its own project and upgrades
   itself (`lfr-tunnel -upgrade`). LDM looks for it, in order, at
   `LDM_LFR_TUNNEL_BIN` (or `LFR_TUNNEL_BIN`), `lfr_tunnel_bin` in `~/.ldmrc`,
-  your `PATH`, the endpoint-protection-approved location
-  `~/liferay/lfr-tunnel/lfr-tunnel` (`lfr-tunnel.exe` on Windows), and
-  finally the legacy `~/.ldm/bin`. If none is found, `ldm share start` stops
-  with `No lfr-tunnel client found.` and says where to install it.
+  the endpoint-protection-approved location `~/liferay/lfr-tunnel/lfr-tunnel`
+  (`%USERPROFILE%\liferay\lfr-tunnel\lfr-tunnel.exe` on Windows), your
+  `PATH`, and finally the legacy `~/.ldm/bin`. If none is found,
+  `ldm share start` stops with `No lfr-tunnel client found.` and gives the
+  installer command.
+- **LDM never runs a client from anywhere else** (LDM-#2562). A copy on `PATH`
+  or in `~/.ldm/bin` is used only if it *is* the approved binary (a symlink
+  to it). Any other copy -- an old `runningpoc\bin` install, a Homebrew or
+  Scoop copy -- is named and skipped, never executed, not even to read its
+  version: running it is what endpoint protection blocks. LDM prints the
+  installer command (`curl -fsSL https://tunnel.lfr-demo.se/install.sh | sh`,
+  or `irm https://tunnel.lfr-demo.se/install.ps1 | iex` on Windows) and links
+  lfr-tunnel's guide to
+  [moving an older install](https://github.com/peterrichards-lr/lfr-tunnel/blob/master/docs/infosec.md#moving-an-older-install).
+  `ldm doctor` reports the same without running anything, and also warns when
+  a stray copy earlier on `PATH` would shadow a good install in your shell.
+- **An explicit override still runs.** `LDM_LFR_TUNNEL_BIN` or `lfr_tunnel_bin`
+  pointing outside the approved location is your choice, and is used with a
+  warning -- legitimate on a machine without Liferay's endpoint protection.
 
 > [!WARNING]
-> **EDR / SentinelOne Quarantine:** Corporate endpoint protection (such as SentinelOne) may quarantine an `lfr-tunnel` binary it does not recognise. Install the client with its own installer to `~/liferay/lfr-tunnel/lfr-tunnel` -- the path endpoint protection is configured to allow -- rather than anywhere else. LDM never runs a different binary it finds in the legacy `~/.ldm/bin`; it names it and moves on.
+> **EDR / SentinelOne Quarantine:** Corporate endpoint protection (such as SentinelOne) may quarantine an `lfr-tunnel` binary it does not recognise. Install the client with its own installer to `~/liferay/lfr-tunnel/lfr-tunnel` -- the path endpoint protection is configured to allow -- rather than anywhere else. LDM never runs a different binary it finds on `PATH` or in the legacy `~/.ldm/bin`; it names it and moves on.
 >
 > **The Solution:** If you cannot install a host binary at all, use the **`lfr-tunnel-docker`** (Zero-Install) provider instead. It runs the exact same client inside the isolated project Docker Compose network, bypassing host-level EDR checks entirely. Set it via `--share-provider lfr-tunnel-docker` on startup:
 >
@@ -809,4 +824,4 @@ If you are running the `lfr-tunnel` Go executable directly or writing custom scr
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-25* | *Last Reviewed: 2026-11-25*
+*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*

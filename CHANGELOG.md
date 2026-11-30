@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.0-pre.4] - 2026-11-30
+
+### Fixed
+
+- **LDM never runs an lfr-tunnel client outside the approved folder** (LDM-#2562). A stale copy on `PATH` -- an old `runningpoc\bin` install, Homebrew, Scoop -- used to win over a good install in `~/liferay/lfr-tunnel/`, and LDM ran it with `-version` just to read its version, which is what SentinelOne blocks since the exclusions changed on 2026-11-25. The approved location is now checked before `PATH`, and any other copy is named and skipped, with the installer command and lfr-tunnel's guide to moving an older install. `ldm doctor` reports it without running anything, and warns when a stray copy on `PATH` would shadow a good install in your shell. An explicit `LDM_LFR_TUNNEL_BIN` / `lfr_tunnel_bin` outside the folder still runs, with a warning. All platforms.
+
 ## [v2.27.0-pre.3] - 2026-11-30
 
 ### Fixed
