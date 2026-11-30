@@ -707,6 +707,12 @@ class ArchiveSnapshotService:
         skipped: list[tuple[str, str]] = []
         out_of_space = False
 
+        # LDM-#2564: the archived OSGi state records the image that built it,
+        # so a restore -- or a seed made from this snapshot -- can tell.
+        from ldm_core.snapshot import osgi_state as _osgi_state
+
+        _osgi_state.record_for_project(self.manager, paths)
+
         with tarfile.open(files_tar, "w:gz") as tar:
             for f in _ARCHIVE_DIR_NAMES:
                 f_path = paths["root"] / f

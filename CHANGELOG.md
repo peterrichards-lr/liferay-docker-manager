@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.0-pre.5] - 2026-11-30
+
+### Fixed
+
+- **A seed's OSGi state could hang startup, and nothing cleared it** (LDM-#2564). A 2026.q4.1 seed's OSGi state, built by a different build of the image, left Liferay waiting forever on `prism-theme`, `classic-theme` and `cms-theme`. It came back on every run, because each `ldm run` copies the project's `osgi/state` folder into the state volume. OSGi state now records the image ID it was built by (snapshots and seeds), and is restored only onto that same image; otherwise LDM skips it with a message and keeps the database.
+- **`--clean-state` now works** on `ldm run` and `ldm start` (LDM-#2564). It was accepted but never passed to anything, and its body removed a volume name no project has. It now empties both the project's `osgi/state` folder and the live state volume.
+- **`--vanilla` clears an existing project's seeded OSGi state** (LDM-#2564), not only `--persist-osgi` state.
+
 ## [v2.27.0-pre.4] - 2026-11-30
 
 ### Fixed

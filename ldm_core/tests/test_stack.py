@@ -608,7 +608,7 @@ class TestStackOrchestration(unittest.TestCase):
         with (
             patch.object(self.manager, "run_command", return_value=None),
             patch.object(Path, "exists", return_value=True),
-            patch("ldm_core.runtime.orchestration.shutil.rmtree") as mock_rmtree,
+            patch("shutil.rmtree") as mock_rmtree,
         ):
             self.manager.runtime.cmd_reset("test", target="state")
             self.assertTrue(mock_rmtree.called)

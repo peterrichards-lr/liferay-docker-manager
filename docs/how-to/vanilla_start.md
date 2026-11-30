@@ -10,6 +10,8 @@ This guide explains how to start a completely fresh, vanilla Liferay instance us
 
 By default, when you start a new project with LDM, it attempts to download and extract a **pre-warmed database seed** from GitHub Releases. Pre-warmed seeds contain pre-initialized database schemas and cached OSGi configurations, reducing the first boot time of Liferay to under a minute.
 
+A seed's OSGi state is used only on the exact Liferay image build that produced it (LDM-#2564). Seeds record the image ID; on any other build of the tag -- or a seed made before LDM v2.27.0, which records none -- LDM skips the OSGi state with a message and keeps the seeded database, and Liferay rebuilds its bundle state on that first start. Stale state from another build could otherwise hang startup waiting on bundles that never activate.
+
 A **Vanilla Start** bypasses the pre-warmed seeds entirely:
 
 - It starts with a completely blank database (PostgreSQL, MySQL, or Hypersonic).
@@ -122,7 +124,7 @@ If you decline (`n`), or if you explicitly bypass seeding, LDM starts a fresh va
 LDM provides two flags to skip pre-warmed database seeding:
 
 1. **`--no-seed`** (Technical Mechanism): Bypasses downloading or restoring any pre-warmed database schema.
-2. **`--vanilla`** (Expected Outcome): The intent flag for a completely pristine, empty Liferay instance. It implies `--no-seed`, refuses to run alongside `--samples` or `--snapshot`, and wipes any host-persisted OSGi state, so nothing arrives pre-populated.
+2. **`--vanilla`** (Expected Outcome): The intent flag for a completely pristine, empty Liferay instance. It implies `--no-seed`, refuses to run alongside `--samples` or `--snapshot`, and wipes the project's OSGi state -- the `osgi/state` folder and the live state volume -- so nothing arrives pre-populated, even on a project an earlier seed filled (LDM-#2564).
 
 Both flags have identical behavior and can be used interchangeably.
 
@@ -146,4 +148,4 @@ To guarantee successful headless execution:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-08-27* | *Last Reviewed: 2026-08-27*
+*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*
