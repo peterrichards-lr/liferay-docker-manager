@@ -19,6 +19,41 @@ import sys
 SHARE_STATUS_JSON_SCHEMA_VERSION = 1
 
 
+def live_tunnel_subdomain(api_data):
+    """The subdomain the tunnel answering the inspector API serves, or None.
+
+    LDM-#2568: lfr-tunnel (v1.52.13, measured) reports it as
+    ``info.client_subdomain`` and ``info.subdomain.assigned`` / ``requested``,
+    and as ``state.assigned``. LDM read ``state.subdomain`` and
+    ``info.subdomain.name``, which it never sends -- so every check against
+    the live tunnel's subdomain silently had nothing to compare. Both old
+    spellings are still accepted.
+    """
+    info = api_data.get("info") or {}
+    state = api_data.get("state") or {}
+    raw_lease = info.get("subdomain")
+    lease: dict = raw_lease if isinstance(raw_lease, dict) else {}
+    for value in (
+        state.get("subdomain"),
+        state.get("assigned"),
+        info.get("client_subdomain"),
+        lease.get("assigned"),
+        lease.get("requested"),
+        lease.get("name"),
+    ):
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def live_tunnel_is_another_projects(api_data, expected_subdomain):
+    """True when the live tunnel's subdomain is known and is not ``expected``."""
+    live = live_tunnel_subdomain(api_data)
+    if not live or not expected_subdomain:
+        return False
+    return live.lower() != str(expected_subdomain).lower()
+
+
 def _first_list(*candidates):
     for value in candidates:
         if isinstance(value, list) and value:
@@ -39,8 +74,7 @@ def _from_live_api(share, port=4040):
     connected = bool(state.get("connected"))
     return {
         "source": "live-api",
-        "subdomain": state.get("subdomain")
-        or (info.get("subdomain") or {}).get("name"),
+        "subdomain": live_tunnel_subdomain(api),
         "status": info.get("status") or ("healthy" if connected else "disconnected"),
         "connection_state": state.get("connection_state")
         or (info.get("connection") or {}).get("state")
@@ -92,6 +126,16 @@ def build_share_status_payload(share, project_id=None):
     found = None
     if not getattr(manager, "dry_run", False):
         found = _from_live_api(share)
+        # LDM-#2568: :4040 is whichever tunnel bound it first. Another
+        # project's answer is not this project's status.
+        if (
+            found is not None
+            and root
+            and live_tunnel_is_another_projects(
+                share._get_tunnel_api_state(4040), subdomain
+            )
+        ):
+            found = None
         if found is None and provider == "lfr-tunnel-docker" and root and subdomain:
             container = meta.get("tunnel_container_name") or f"{root.name}-lfr-tunnel"
             prefix = DockerService.get_docker_cmd_prefix(meta.get("target"))

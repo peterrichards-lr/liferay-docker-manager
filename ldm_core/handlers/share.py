@@ -1574,13 +1574,12 @@ class ShareService:
         """
         if root is None:
             return False
-        info = api_data.get("info") or {}
-        state = api_data.get("state") or {}
-        live = state.get("subdomain") or (info.get("subdomain") or {}).get("name")
-        if not live:
-            return False
+        from ldm_core.handlers.share_status_json import (
+            live_tunnel_is_another_projects,
+        )
+
         expected = project_meta.get("share_subdomain") or root.name
-        return str(live).lower() != str(expected).lower()
+        return live_tunnel_is_another_projects(api_data, expected)
 
     def _restore_meta_after_failed_share(self, root, meta_before):
         """Put back the project's meta as it was before a share that failed.
@@ -1613,9 +1612,9 @@ class ShareService:
             f"Project '{project_id}' publishes no local port to share.",
             details=(
                 f"It is served over SSL as https://{host_name} through LDM's "
-                f"proxy only. Its configured port ({port}) is not bound on this "
-                "machine, so sharing it would publish whatever else holds that "
-                "port -- another project, or nothing."
+                f"proxy only. Its configured port ({port}) is not published by "
+                "this project, so sharing it would publish whatever else holds "
+                "that port on this machine -- another project, or nothing."
             ),
             tip="\n".join(options),
             exit_code=3,
@@ -2342,7 +2341,9 @@ class ShareService:
             # address, so reporting one without its origin is the same gap
             # `share start` had.
             subdomain_source = "the live tunnel"
-            subdomain = state.get("subdomain") or info.get("subdomain", {}).get("name")
+            from ldm_core.handlers.share_status_json import live_tunnel_subdomain
+
+            subdomain = live_tunnel_subdomain(api_data)
             if not subdomain:
                 subdomain = project_meta.get("share_subdomain")
                 subdomain_source = "this project's meta"
