@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.0-pre.6] - 2026-12-01
+
+### Fixed
+
+- **`ldm share start` could publish another project** (LDM-#2567). An SSL project on a custom host is served through LDM's proxy only and publishes no local port, but the native lfr-tunnel client was given the project's configured port anyway -- so the share published whatever else held it, in the pre.5 share checks another project's Liferay. Such a share is now refused with the ways out: the lfr-tunnel-docker sidecar (which reaches Liferay inside Docker), `--no-ssl`, or `--ports`.
+- **`ldm share status` reported another project's tunnel** (LDM-#2568). It read whichever tunnel answered on the inspector port 4040. It now reports that tunnel only when it is this project's, and otherwise asks the client for this project's own tunnel.
+- **A refused share left its custom domain behind** (LDM-#2569). The domain was written to the project before the tunnel started and stayed there when the gateway refused it, so the next share of the project requested it again. A share that fails now leaves the project's settings as they were. A "domain already taken" refusal also says that a second registered custom domain lets both projects be shared at once.
+- **`ldm share start` printed the wrong address for the lfr-tunnel-docker provider** (LDM-#2570). Since LDM-#2536 the sidecar elects its region at start, but the address printed was built from the bootstrap host and returned 404. LDM now asks the sidecar for the address it registered.
+
 ## [v2.27.0-pre.5] - 2026-11-30
 
 ### Fixed

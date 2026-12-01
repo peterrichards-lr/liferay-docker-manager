@@ -67,6 +67,8 @@ Runs the exact same `lfr-tunnel` client, but completely isolated as a service si
   `LFT_CLIENT_TOKEN` exported in your shell.
 - **Gateway**: not pinned, so the client elects the nearest gateway and fails
   over -- the same rule as the native client (see *Pinning a gateway* below).
+  The address `share start` prints is the one the sidecar registered in the
+  region it elected, read from the sidecar itself (LDM-#2570).
 
 #### Conceptual Flow
 
@@ -137,6 +139,12 @@ ldm share start [project] --provider lfr-tunnel --subdomain my-subdomain --ports
   ```text
   ℹ    local port 8095 from project 'my-project'
   ```
+
+  An SSL project on a custom host is the exception: LDM serves it through its
+  proxy only and publishes no local port, so `share start` refuses it rather
+  than share a port that may belong to another project. Share it with the
+  lfr-tunnel-docker provider (which reaches Liferay inside Docker), run it
+  with `--no-ssl`, or name a port with `--ports` (LDM-#2567).
 
   Name `--ports` to share anything else, such as a client extension
   alongside Liferay (`--ports 8095,3000`). A project's `LCP.json` is not
@@ -257,7 +265,11 @@ What LDM does with it (LDM-#2503):
   exits within about 20 seconds when the gateway refuses, and LDM reports the
   cause with the gateway's own line: the domain is already in use by another
   tunnel (409), registered to someone else or in quarantine (409), not
-  registered to you (403), or over your custom-domain quota (403).
+  registered to you (403), or over your custom-domain quota (403). A refused
+  share leaves the project's settings as they were, so the next share does not
+  request the refused domain again (LDM-#2569). One custom domain serves one
+  tunnel: to share two projects at once, register a second custom domain and
+  pass it with `--domain`.
 
 Requirements:
 
@@ -411,6 +423,10 @@ and only reads: it never installs a client or prompts. The schema is in
 ```bash
 ldm share status [project] --json
 ```
+
+It reports only this project's tunnel. Port 4040 belongs to whichever tunnel
+started first, so when the tunnel answering there is another project's, LDM
+asks the client for this project's own instead (LDM-#2568).
 
 `ldm share status` reports the same provenance as `ldm share start`, because
 it is where you look when an address has already surprised you:
@@ -824,4 +840,4 @@ If you are running the `lfr-tunnel` Go executable directly or writing custom scr
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*
+*Last Updated: 2026-12-01* | *Last Reviewed: 2026-12-01*
