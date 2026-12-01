@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.0-pre.7] - 2026-12-01
+
+### Fixed
+
+- **`ldm share status` still reported another project's tunnel** (LDM-#2568). The pre.6 fix compared the live tunnel's subdomain with the project's, but read it from fields lfr-tunnel never sends (`state.subdomain`, `info.subdomain.name`), so it had nothing to compare and changed nothing against a real tunnel; its test supplied the invented field. The subdomain is now read from what the client serves (`info.client_subdomain`, `info.subdomain.assigned`, `state.assigned`), and `ldm share status --json` applies the same check, which it lacked. Found by the pre.6 share checks.
+- **The refusal for an SSL project without a local port said the port was "not bound on this machine"** (LDM-#2567), which is wrong when another project holds it -- the case the refusal exists for. It now says the port is not published by this project.
+
 ## [v2.27.0-pre.6] - 2026-12-01
 
 ### Fixed

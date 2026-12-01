@@ -147,14 +147,29 @@ class ARefusedShareLeavesTheProjectAsItWas(_Start):
 class StatusReportsOnlyThisProjectsTunnel(_Start):
     """LDM-#2568."""
 
+    # The shape lfr-tunnel v1.52.13 actually serves on :4040 (`/api/info`,
+    # `/api/state`), captured in the pre.6 share checks. The first version of
+    # this fixture invented `state.subdomain`, which the client never sends --
+    # so the test passed while the fix did nothing against a real tunnel.
     OTHER: ClassVar[dict] = {
+        "info": {
+            "client_subdomain": "aica-q4",
+            "client_version": "v1.52.13",
+            "connection": {"state": "connected", "reconnect_count": 0},
+            "status": "healthy",
+            "subdomain": {
+                "assigned": "aica-q4",
+                "conflict": False,
+                "leased": True,
+                "public_urls": [f"https://{CUSTOM}"],
+                "requested": "aica-q4",
+            },
+        },
         "state": {
-            "subdomain": "aica-q4",
-            "connected": True,
-            "connection_state": "connected",
+            "assigned": "aica-q4",
+            "preserve_host": True,
             "public_urls": [f"https://{CUSTOM}"],
         },
-        "info": {"status": "healthy"},
     }
     OWN_STATUS = json.dumps(
         {
@@ -182,6 +197,25 @@ class StatusReportsOnlyThisProjectsTunnel(_Start):
         self.meta = {"share_subdomain": "aica-q4", "share_provider": "lfr-tunnel"}
         out = self.status(mock_run, self.OTHER)
         self.assertIn(CUSTOM, out)
+
+    def test_json_status_does_not_report_another_projects_tunnel(self, mock_run):
+        from ldm_core.handlers.share_status_json import build_share_status_payload
+
+        self.meta = {"share_subdomain": "e2e-boot2", "share_provider": "lfr-tunnel"}
+        self.service._get_tunnel_api_state = MagicMock(return_value=self.OTHER)  # type: ignore[method-assign]
+        self.service._get_binary_path = MagicMock(return_value=None)  # type: ignore[method-assign]
+        payload = build_share_status_payload(self.service, "proj")
+        self.assertIsNone(payload["public_url"])
+        self.assertFalse(payload["active"])
+
+    def test_json_status_reports_this_projects_own_tunnel(self, mock_run):
+        from ldm_core.handlers.share_status_json import build_share_status_payload
+
+        self.meta = {"share_subdomain": "aica-q4", "share_provider": "lfr-tunnel"}
+        self.service._get_tunnel_api_state = MagicMock(return_value=self.OTHER)  # type: ignore[method-assign]
+        payload = build_share_status_payload(self.service, "proj")
+        self.assertEqual(payload["public_url"], f"https://{CUSTOM}")
+        self.assertEqual(payload["subdomain"], "aica-q4")
 
 
 @patch("ldm_core.utils.get_compose_cmd", return_value=["docker", "compose"])
