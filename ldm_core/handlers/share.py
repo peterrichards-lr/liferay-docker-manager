@@ -1514,6 +1514,113 @@ class ShareService:
             )
         return requested or derived or dns_label(project_id)
 
+    def _publishes_direct_port(self, project_meta):
+        """Whether the project's Liferay port is bound on the host.
+
+        The composer's own rule (`_inject_liferay_share_env`): bound for the
+        literal `localhost`, or when SSL is off. Only a definite True from the
+        SSL check counts as SSL, so an unknown answer keeps the old behaviour.
+        """
+        host_name = project_meta.get("host_name") or "localhost"
+        if host_name == "localhost":
+            return True
+        try:
+            ssl_active = self.manager.composer._is_ssl_active(host_name, project_meta)
+        except Exception:
+            return True
+        return ssl_active is not True
+
+    def _sidecar_public_urls(self, container_name, subdomain, target_name=None):
+        """The public URLs the lfr-tunnel sidecar actually registered; [] if unknown.
+
+        Asked inside the container, the same query `share status` makes for
+        this provider. Never raises.
+        """
+        if not container_name or not subdomain:
+            return []
+        docker_prefix = DockerService.get_docker_cmd_prefix(target_name)
+        try:
+            res = subprocess.run(
+                [
+                    *docker_prefix,
+                    "exec",
+                    container_name,
+                    "./lfr-tunnel",
+                    "-status-json",
+                    "-subdomain",
+                    subdomain,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            out = res.stdout if isinstance(res.stdout, str) else ""
+            data = json.loads(out.strip() or "{}")
+        except (subprocess.SubprocessError, OSError, ValueError):
+            return []
+        urls = data.get("public_urls") if isinstance(data, dict) else None
+        if not isinstance(urls, list):
+            return []
+        return [u for u in urls if isinstance(u, str) and u]
+
+    @staticmethod
+    def _live_tunnel_is_another_projects(api_data, project_meta, root):
+        """True when the tunnel answering the inspector API is not this project's.
+
+        Only for a named project, and only when the live tunnel reports a
+        subdomain to compare: without either, nothing contradicts the old
+        reading, so it stands.
+        """
+        if root is None:
+            return False
+        info = api_data.get("info") or {}
+        state = api_data.get("state") or {}
+        live = state.get("subdomain") or (info.get("subdomain") or {}).get("name")
+        if not live:
+            return False
+        expected = project_meta.get("share_subdomain") or root.name
+        return str(live).lower() != str(expected).lower()
+
+    def _restore_meta_after_failed_share(self, root, meta_before):
+        """Put back the project's meta as it was before a share that failed.
+
+        Never raises: the share's own error is what the user needs to see.
+        """
+        if root is None or meta_before is None:
+            return
+        try:
+            self.manager.write_meta(root, meta_before)
+        except Exception as e:
+            UI.debug(f"Could not restore the project's meta: {e}")
+
+    def _refuse_unpublished_port(self, project_id, project_meta, custom_domain):
+        host_name = project_meta.get("host_name")
+        port = project_meta.get("port") or 8080
+        options = []
+        if not custom_domain:
+            options.append(
+                "share it through the Docker sidecar, which reaches Liferay "
+                f"inside Docker:\n    ldm share start {project_id} "
+                "--provider lfr-tunnel-docker"
+            )
+        options.append(
+            "run the project without SSL, which publishes its port:\n"
+            f"    ldm run {project_id} --no-ssl"
+        )
+        options.append("or name a local port that serves it with --ports.")
+        UI.die(
+            f"Project '{project_id}' publishes no local port to share.",
+            details=(
+                f"It is served over SSL as https://{host_name} through LDM's "
+                f"proxy only. Its configured port ({port}) is not bound on this "
+                "machine, so sharing it would publish whatever else holds that "
+                "port -- another project, or nothing."
+            ),
+            tip="\n".join(options),
+            exit_code=3,
+        )
+
     def cmd_start(  # noqa: C901, PLR0912, PLR0915
         self,
         project_id=None,
@@ -1618,6 +1725,19 @@ class ShareService:
                 ),
                 exit_code=3,
             )
+        # LDM-#2567: the native client dials a port on THIS machine, and an SSL
+        # project publishes none -- the composer binds Liferay's port only for
+        # `localhost` or without SSL, and serves the rest through the proxy
+        # alone. Falling back to the meta port then published whatever else
+        # held it: in the pre.5 share checks, another project's Liferay. The
+        # sidecar is unaffected; it reaches Liferay inside Docker.
+        if (
+            provider == "lfr-tunnel"
+            and not ports
+            and root
+            and not self._publishes_direct_port(project_meta)
+        ):
+            self._refuse_unpublished_port(project_id, project_meta, custom_domain)
         other_claimants: list[str] = []
         if custom_domain and not dry_run:
             # One live tunnel per custom domain. Another project holding the
@@ -1671,6 +1791,14 @@ class ShareService:
         # made `--dry-run` a way to silently pin a project's share domain --
         # and would make the E2E section that exercises this path mutate the
         # project it runs against.
+        # LDM-#2569: what the project held before this share, restored if the
+        # tunnel does not come up. A refused custom domain stayed in meta and
+        # was requested again by the next share of the same project.
+        meta_before_share = (
+            dict(project_meta)
+            if root and provider == "lfr-tunnel" and not dry_run
+            else None
+        )
         if root and share_domain and not dry_run:
             project_meta["share_domain"] = share_domain
             # LDM-#2503: the custom domain is recorded under its own key, which
@@ -1810,147 +1938,154 @@ class ShareService:
 
             self._register_tunnel_hooks_once()
 
-            UI.detail("Starting lfr-tunnel in the background...")
             try:
-                res = subprocess.run(
-                    cmd, env=env, capture_output=True, text=True, check=False
-                )
-                if res.returncode == 0:
-                    success, err_msg = self._poll_tunnel_health(
-                        subdomain,
-                        domain=share_domain,
-                        ports=ports,
-                        target_host=target_host,
-                        log_path=self.client_log_path_from_output(
-                            res.stdout, res.stderr
-                        ),
-                        custom_domain=custom_domain,
-                        other_claimants=other_claimants,
+                UI.detail("Starting lfr-tunnel in the background...")
+                try:
+                    res = subprocess.run(
+                        cmd, env=env, capture_output=True, text=True, check=False
                     )
-                    if success:
-                        UI.success("Tunnel started in the background.")
-                        public_url = self.resolve_public_tunnel_url(
-                            subdomain, project_id
+                    if res.returncode == 0:
+                        success, err_msg = self._poll_tunnel_health(
+                            subdomain,
+                            domain=share_domain,
+                            ports=ports,
+                            target_host=target_host,
+                            log_path=self.client_log_path_from_output(
+                                res.stdout, res.stderr
+                            ),
+                            custom_domain=custom_domain,
+                            other_claimants=other_claimants,
                         )
-                        UI.success(
-                            f"🌍 Public Tunnel Active: {UI.CYAN}{public_url}{UI.COLOR_OFF}"
-                        )
-                        self._reconcile_announced_url(
-                            planned_url, public_url, share_domain
-                        )
-                        self._sync_gui_state(
-                            "start",
-                            project_id,
-                            public_url,
-                            int(ports) if str(ports).isdigit() else 8080,
-                        )
-                        if res.stdout:
-                            print(res.stdout.strip())
-                        # LDM-#1569: the client emits its own warning when it
-                        # is started against a pinned gateway (no failover, so
-                        # a scheduled gateway stop takes the tunnel down for
-                        # the whole window). It goes to stderr, which the
-                        # success path dropped -- the one message that
-                        # explains a dead tunnel never reached the user.
-                        if pinned_gateway and res.stderr:
-                            print(res.stderr.strip())
-                    else:
-                        UI.error(f"Tunnel healthcheck failed: {err_msg}")
-                        # Clean up background process
-                        try:
-                            stop_cmd = [str(bin_path), "-stop"]
-                            if subdomain:
-                                stop_cmd += ["-subdomain", subdomain]
-                            subprocess.run(
-                                stop_cmd,
-                                capture_output=True,
-                                text=True,
-                                check=False,
+                        if success:
+                            UI.success("Tunnel started in the background.")
+                            public_url = self.resolve_public_tunnel_url(
+                                subdomain, project_id
                             )
-                        except Exception:
-                            pass
-                        UI.die("Unable to establish tunnel connection.", exit_code=3)
-                else:
-                    err_out = ((res.stderr or "") + "\n" + (res.stdout or "")).lower()
+                            UI.success(
+                                f"🌍 Public Tunnel Active: {UI.CYAN}{public_url}{UI.COLOR_OFF}"
+                            )
+                            self._reconcile_announced_url(
+                                planned_url, public_url, share_domain
+                            )
+                            self._sync_gui_state(
+                                "start",
+                                project_id,
+                                public_url,
+                                int(ports) if str(ports).isdigit() else 8080,
+                            )
+                            if res.stdout:
+                                print(res.stdout.strip())
+                            # LDM-#1569: the client emits its own warning when it
+                            # is started against a pinned gateway (no failover, so
+                            # a scheduled gateway stop takes the tunnel down for
+                            # the whole window). It goes to stderr, which the
+                            # success path dropped -- the one message that
+                            # explains a dead tunnel never reached the user.
+                            if pinned_gateway and res.stderr:
+                                print(res.stderr.strip())
+                        else:
+                            UI.error(f"Tunnel healthcheck failed: {err_msg}")
+                            # Clean up background process
+                            try:
+                                stop_cmd = [str(bin_path), "-stop"]
+                                if subdomain:
+                                    stop_cmd += ["-subdomain", subdomain]
+                                subprocess.run(
+                                    stop_cmd,
+                                    capture_output=True,
+                                    text=True,
+                                    check=False,
+                                )
+                            except Exception:
+                                pass
+                            UI.die(
+                                "Unable to establish tunnel connection.", exit_code=3
+                            )
+                    else:
+                        err_out = (
+                            (res.stderr or "") + "\n" + (res.stdout or "")
+                        ).lower()
 
-                    # LDM-#1575: the client enforces the gateway's min_version
-                    # itself, and fatally. ensure_installed() returns as soon as
-                    # ANY version is present, so whichever copy is found first
-                    # is never revisited -- pinned by neglect. When the gateway
-                    # raises its floor, that copy stops connecting and the user
-                    # sees a raw client fatal with nothing saying why.
-                    #
-                    # The remedy is the same whoever installed it: the client
-                    # self-upgrades (-upgrade), which is already the advice
-                    # given by _verify_compatibility above. Naming an install
-                    # location here would be wrong for anyone who installed it
-                    # themselves, and LDM does not manage upgrades either way.
-                    #
-                    # Matched on several substrings rather than one exact
-                    # string: the wording comes from the client's log.Fatalf,
-                    # which we do not control and have not observed firing.
-                    if is_min_version_failure(res.stderr, res.stdout):
-                        tip = (
-                            f"The client upgrades itself. Run:\n    {bin_path} -upgrade"
-                        )
-                        UI.die(
-                            "The lfr-tunnel client is too old for this gateway.",
-                            details=(
-                                "The gateway enforces a minimum client version and "
-                                "refused the connection."
-                            ),
-                            tip=tip,
-                            exit_code=3,
-                        )
+                        # LDM-#1575: the client enforces the gateway's min_version
+                        # itself, and fatally. ensure_installed() returns as soon as
+                        # ANY version is present, so whichever copy is found first
+                        # is never revisited -- pinned by neglect. When the gateway
+                        # raises its floor, that copy stops connecting and the user
+                        # sees a raw client fatal with nothing saying why.
+                        #
+                        # The remedy is the same whoever installed it: the client
+                        # self-upgrades (-upgrade), which is already the advice
+                        # given by _verify_compatibility above. Naming an install
+                        # location here would be wrong for anyone who installed it
+                        # themselves, and LDM does not manage upgrades either way.
+                        #
+                        # Matched on several substrings rather than one exact
+                        # string: the wording comes from the client's log.Fatalf,
+                        # which we do not control and have not observed firing.
+                        if is_min_version_failure(res.stderr, res.stdout):
+                            tip = f"The client upgrades itself. Run:\n    {bin_path} -upgrade"
+                            UI.die(
+                                "The lfr-tunnel client is too old for this gateway.",
+                                details=(
+                                    "The gateway enforces a minimum client version and "
+                                    "refused the connection."
+                                ),
+                                tip=tip,
+                                exit_code=3,
+                            )
 
-                    # LDM-#2503: with `-background`, a refused custom domain
-                    # exits 1 within ~20s carrying the gateway's own line. Say
-                    # what it means instead of dumping the log.
-                    refusal = (
-                        custom_domain_refusal(
-                            (res.stderr or "") + "\n" + (res.stdout or ""),
-                            custom_domain,
-                            other_claimants,
+                        # LDM-#2503: with `-background`, a refused custom domain
+                        # exits 1 within ~20s carrying the gateway's own line. Say
+                        # what it means instead of dumping the log.
+                        refusal = (
+                            custom_domain_refusal(
+                                (res.stderr or "") + "\n" + (res.stdout or ""),
+                                custom_domain,
+                                other_claimants,
+                            )
+                            if custom_domain
+                            else None
                         )
-                        if custom_domain
-                        else None
-                    )
-                    if refusal:
-                        UI.die(
-                            refusal.message,
-                            details=(
-                                f"Gateway said: {refusal.gateway_line}"
-                                if refusal.gateway_line
-                                else None
-                            ),
-                            tip=refusal.tip,
-                            exit_code=3,
-                        )
+                        if refusal:
+                            UI.die(
+                                refusal.message,
+                                details=(
+                                    f"Gateway said: {refusal.gateway_line}"
+                                    if refusal.gateway_line
+                                    else None
+                                ),
+                                tip=refusal.tip,
+                                exit_code=3,
+                            )
 
-                    if "is already running" in err_out:
-                        UI.die(
-                            f"Tunnel is already running in the background for this subdomain. "
-                            f"Run 'lfr-tunnel -stop -subdomain {subdomain}' to terminate it before trying again."
-                        )
+                        if "is already running" in err_out:
+                            UI.die(
+                                f"Tunnel is already running in the background for this subdomain. "
+                                f"Run 'lfr-tunnel -stop -subdomain {subdomain}' to terminate it before trying again."
+                            )
 
-                    UI.error(f"Failed to start tunnel (Exit {res.returncode})")
-                    if res.stderr:
-                        print(res.stderr.strip())
-                    _log_file, logs_str = self._read_client_log(
-                        subdomain,
-                        self.client_log_path_from_output(res.stdout, res.stderr),
-                    )
-                    if logs_str:
-                        UI.error("Tunnel Log Output:")
-                        print("-" * 40)
-                        print(logs_str)
-                        print("-" * 40)
-                    # LDM-#1548: the diagnostics above are printed first, then
-                    # the run fails. Previously this fell off the end of
-                    # cmd_start, so `ldm share start` exited 0 with no tunnel.
-                    UI.die("Tunnel failed to start.", exit_code=3)
-            except Exception as e:
-                UI.die(f"Process invocation error: {e}")
+                        UI.error(f"Failed to start tunnel (Exit {res.returncode})")
+                        if res.stderr:
+                            print(res.stderr.strip())
+                        _log_file, logs_str = self._read_client_log(
+                            subdomain,
+                            self.client_log_path_from_output(res.stdout, res.stderr),
+                        )
+                        if logs_str:
+                            UI.error("Tunnel Log Output:")
+                            print("-" * 40)
+                            print(logs_str)
+                            print("-" * 40)
+                        # LDM-#1548: the diagnostics above are printed first, then
+                        # the run fails. Previously this fell off the end of
+                        # cmd_start, so `ldm share start` exited 0 with no tunnel.
+                        UI.die("Tunnel failed to start.", exit_code=3)
+                except Exception as e:
+                    UI.die(f"Process invocation error: {e}")
+            except SystemExit:
+                # LDM-#2569: every failure above ends in UI.die.
+                self._restore_meta_after_failed_share(root, meta_before_share)
+                raise
 
         elif provider == "lfr-tunnel-docker":
             if not root:
@@ -2050,7 +2185,17 @@ class ShareService:
                 )
                 if success:
                     UI.success("Tunnel container started in the background.")
-                    public_url = self.resolve_public_tunnel_url(subdomain, project_id)
+                    # LDM-#2570: the sidecar elects its region at start
+                    # (LDM-#2536), so only it knows the host it registered.
+                    # The static fallback below names the bootstrap host.
+                    sidecar_urls = self._sidecar_public_urls(
+                        container_name, subdomain, target_name
+                    )
+                    public_url = (
+                        sidecar_urls[0]
+                        if sidecar_urls
+                        else self.resolve_public_tunnel_url(subdomain, project_id)
+                    )
                     UI.success(
                         f"🌍 Public Tunnel Active: {UI.CYAN}{public_url}{UI.COLOR_OFF}"
                     )
@@ -2180,6 +2325,14 @@ class ShareService:
 
         # First attempt real-time query of lfr-tunnel embedded client API
         api_data = self._get_tunnel_api_state(4040)
+        if (api_data.get("info") or api_data.get("state")) and (
+            self._live_tunnel_is_another_projects(api_data, project_meta, root)
+        ):
+            # LDM-#2568: :4040 belongs to whichever tunnel bound it first. A
+            # refused share's own client had exited, and this reported the
+            # OTHER project's tunnel as this one's. The per-project lookup
+            # below asks the client by subdomain instead.
+            api_data = {}
         if api_data.get("info") or api_data.get("state"):
             info = api_data.get("info", {})
             state = api_data.get("state", {})

@@ -204,6 +204,13 @@ def custom_domain_refusal(
             if others
             else " Stop the other tunnel using it, then start this one again."
         )
+        # LDM-#2569: one custom domain is one exact hostname, so two projects
+        # cannot share it, nor get generated names under it -- the gateway's
+        # certificate covers that one name only. A second domain can.
+        tip += (
+            "\nTo share both at once, register a second custom domain in the "
+            "lfr-tunnel portal and pass it with --domain."
+        )
     return CustomDomainRefusal(kind, message.format(domain=domain), tip, line)
 
 
