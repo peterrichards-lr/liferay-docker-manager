@@ -301,9 +301,11 @@ class TestShareService(unittest.TestCase):
         self.mock_manager.runtime.cmd_run.assert_called_once()
 
         # Verify subprocess.run call to start container via docker compose
+        # LDM-#2570: the sidecar is asked for its URL after the compose up,
+        # so the up is no longer necessarily the last call.
         self.assertTrue(mock_run.call_count >= 1)
-        cmd_args = mock_run.call_args_list[-1][0][0]
-        self.assertEqual(cmd_args, ["docker-compose", "up", "-d", "lfr-tunnel"])
+        calls = [c[0][0] for c in mock_run.call_args_list]
+        self.assertIn(["docker-compose", "up", "-d", "lfr-tunnel"], calls)
 
     @patch("ldm_core.utils.get_compose_cmd", return_value=["docker-compose"])
     @patch("subprocess.run")
