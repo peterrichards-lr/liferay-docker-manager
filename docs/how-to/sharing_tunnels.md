@@ -37,6 +37,7 @@ LDM supports two distinct tunneling providers:
   [moving an older install](https://github.com/peterrichards-lr/lfr-tunnel/blob/master/docs/infosec.md#moving-an-older-install).
   `ldm doctor` reports the same without running anything, and also warns when
   a stray copy earlier on `PATH` would shadow a good install in your shell.
+  Its `lfr-tunnel Client` row names the path of the client it found (LDM-#2577).
 - **An explicit override still runs.** `LDM_LFR_TUNNEL_BIN` or `lfr_tunnel_bin`
   pointing outside the approved location is your choice, and is used with a
   warning -- legitimate on a machine without Liferay's endpoint protection.
@@ -427,6 +428,8 @@ ldm share status [project] --json
 It reports only this project's tunnel. Port 4040 belongs to whichever tunnel
 started first, so when the tunnel answering there is another project's, LDM
 asks the client for this project's own instead (LDM-#2568).
+A client that answers that no tunnel runs for this project gives
+`"active": false` (LDM-#2573).
 
 `ldm share status` reports the same provenance as `ldm share start`, because
 it is where you look when an address has already surprised you:
@@ -840,4 +843,4 @@ If you are running the `lfr-tunnel` Go executable directly or writing custom scr
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-01* | *Last Reviewed: 2026-12-01*
+*Last Updated: 2026-12-02* | *Last Reviewed: 2026-12-02*

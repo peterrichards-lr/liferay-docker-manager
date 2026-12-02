@@ -20,6 +20,7 @@ from ldm_core.ui import UI
 from ldm_core.utils import (
     get_actual_home,
     helper_container_flags,
+    helper_container_name,
     refuse_reserved_project_name,
     safe_cwd,
 )
@@ -2158,11 +2159,12 @@ class BaseHandler:
                     "Verifying Docker can mount the project directory "
                     "(pulls alpine on first use)..."
                 )
+                probe_name = helper_container_name("chown")
                 verify_res = self.run_command(
                     [
                         "docker",
                         "run",
-                        *helper_container_flags("chown"),
+                        *helper_container_flags("chown", name=probe_name),
                         "-v",
                         f"{root.as_posix()}:/workspace",
                         "alpine",
@@ -2175,6 +2177,14 @@ class BaseHandler:
                 )
 
                 if verify_res is None:
+                    # LDM-#2574: cut off before it started, `--rm` never
+                    # fires; remove it by the name it was given.
+                    with contextlib.suppress(Exception):
+                        self.run_command(
+                            ["docker", "rm", "-f", probe_name],
+                            check=False,
+                            timeout=15,
+                        )
                     # UI.info throughout, for the same reason as the
                     # announcement above: UI.detail is gated behind
                     # --info/--verbose (LDM-#1036), so a diagnosis written with

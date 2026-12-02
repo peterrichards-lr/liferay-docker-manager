@@ -39,6 +39,39 @@ def _write_json(path, data):
     Path(path).write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
+#: How long a second LDM process waits for another preparing the samples
+#: cache: a download is ~50MB+ and its extraction follows.
+SAMPLES_LOCK_WAIT_SECONDS = 900
+
+
+def _samples_cache_lock(cache_dir, wait_seconds=SAMPLES_LOCK_WAIT_SECONDS):
+    """Hold the samples cache for one process, or None on timeout (LDM-#2576).
+
+    Two `ldm init --samples` at once shared fixed scratch paths
+    (`temp_extract_samples`, `<destination>.partial`) and each began by
+    deleting them, so one deleted the other's extraction mid-way. A waiting
+    lock serialises the download and extraction; the second run then finds
+    the pack in place and uses it.
+    """
+    from ldm_core.utils import FileLock
+
+    lock = FileLock(Path(cache_dir) / ".samples.lock")
+    try:
+        lock.acquire(retries=1)
+        return lock
+    except RuntimeError:
+        pass
+    UI.info("Waiting for another LDM process to finish preparing the sample pack...")
+    deadline = time.monotonic() + wait_seconds
+    while time.monotonic() < deadline:
+        try:
+            lock.acquire(retries=1)
+            return lock
+        except RuntimeError:
+            time.sleep(1)
+    return None
+
+
 def samples_package_file(samples_root):
     """Where the extracted pack at `samples_root` records its origin.
 
@@ -530,10 +563,21 @@ class AssetService:
         extracted files, never inside them -- `sync_samples` copies the whole
         extracted tree into the project.
         """
-        import tarfile
-
         cache_dir = get_actual_home() / ".ldm" / "references" / "samples"
         cache_dir.mkdir(parents=True, exist_ok=True)
+        lock = _samples_cache_lock(cache_dir)
+        if lock is None:
+            UI.error("Timed out waiting for another LDM process preparing samples.")
+            return False
+        try:
+            return self._prepare_samples(cache_dir, destination, release_tag)
+        finally:
+            lock.release()
+
+    def _prepare_samples(self, cache_dir, destination, release_tag):
+        """`download_samples`, run while holding the samples cache lock."""
+        import tarfile
+
         cached_zip = cache_dir / "samples_latest.ldmp"
 
         latest = release_tag or self.latest_samples_release_tag()
@@ -550,6 +594,14 @@ class AssetService:
                 return False
             UI.warning(f"Keeping the cached sample pack: {cached_zip.name}")
         pack_tag = _read_json(cache_dir / SAMPLES_CACHE_STATE).get("release_tag")
+
+        # LDM-#2576: a run that waited for the lock may find the release it
+        # was about to install already in place. Extracting it again would
+        # delete the tree the other run is about to copy from.
+        installed = _read_json(samples_package_file(destination)).get("release_tag")
+        if pack_tag and installed == pack_tag and Path(destination).is_dir():
+            UI.detail(f"Sample pack {pack_tag} is already extracted.")
+            return True
 
         extract_temp = cache_dir / "temp_extract_samples"
         staged = destination.with_name(f"{destination.name}.partial")
