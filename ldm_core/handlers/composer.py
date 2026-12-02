@@ -2315,6 +2315,34 @@ class ComposerService:
             return service
         return None
 
+    @staticmethod
+    def _http_healthcheck(url):
+        """A healthcheck that GETs ``url`` with whatever the image has. LDM-#2591.
+
+        It was ``curl -f`` alone, and a client-extension image need not ship
+        curl -- the samples' ``node:22-slim`` has only ``node``. The check
+        then failed on ``exec: "curl": executable file not found``, Docker
+        marked the container unhealthy, and Traefik dropped its route, so on a
+        custom-host or SSL project the extension answered 404.
+
+        curl, then wget, then Node's ``fetch`` (Node 18+): a tool that is
+        missing exits 127 and the next is tried. ``url`` is built by LDM from a
+        port and a probe path, so it carries no shell metacharacters of its
+        own, but it is quoted regardless.
+        """
+        import shlex
+
+        quoted = shlex.quote(url)
+        node_js = (
+            f"fetch({url!r}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+        )
+        return [
+            "CMD-SHELL",
+            f"curl -fsS -o /dev/null {quoted} 2>/dev/null"
+            f" || wget -q -O /dev/null {quoted} 2>/dev/null"
+            f" || node -e {shlex.quote(node_js)}",
+        ]
+
     def _map_probe_to_healthcheck(self, probe, target_port):
         """Converts an LCP JSON probe definition to a Docker healthcheck.
 
@@ -2332,12 +2360,12 @@ class ComposerService:
         retries = probe.get("retries", 3)
         start_period = probe.get("initialDelay", 60)
 
-        test_cmd = ["CMD", "curl", "-f", f"http://localhost:{target_port}/"]
+        test_cmd = self._http_healthcheck(f"http://localhost:{target_port}/")
 
         if probe.get("httpGet"):
             path = probe["httpGet"].get("path", "/")
             port = probe["httpGet"].get("port", target_port)
-            test_cmd = ["CMD", "curl", "-f", f"http://localhost:{port}{path}"]
+            test_cmd = self._http_healthcheck(f"http://localhost:{port}{path}")
         elif probe.get("tcpSocket"):
             port = probe["tcpSocket"].get("port", target_port)
             test_cmd = ["CMD-SHELL", f"nc -z localhost {port}"]

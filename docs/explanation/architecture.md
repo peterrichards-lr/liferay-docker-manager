@@ -284,7 +284,7 @@ LDM handles project state surgically to ensure snapshots are portable and comple
 - **Orchestrated Snapshots**: Project snapshots include the database, Document Library, and the **Elasticsearch 8.x index state**.
 - **Pre-warmed Bootstrap Seeds**: To eliminate the ~15 minute initialization time for new projects, LDM automatically fetches pre-initialized "Seed" volumes (Database + Search Index + **OSGi State**) from a dedicated GitHub repository. These seeds are version-matched to the requested Liferay tag.
 - **Environment Capture**: During `ldm snapshot`, the tool automatically parses the project's `docker-compose.yml` to capture custom `LIFERAY_` environment variables. These are stored in the snapshot metadata and restored during `ldm restore`, ensuring that manual tweaks are never lost during rollback.
-- **Automated Healthchecks**: Converts `LCP.json` probes into native Docker healthchecks for robust orchestration.
+- **Automated Healthchecks**: Converts `LCP.json` probes into native Docker healthchecks for robust orchestration. An `httpGet` probe is checked with `curl`, falling back to `wget` and then Node's `fetch`, so an image that ships only one of them (the samples' `node:22-slim` has only `node`) still reports healthy. Traefik only routes healthy containers, so a check the image cannot run leaves the extension unreachable on a custom-host or SSL project (LDM-#2591).
 - **3-Phase Readiness Gating**: As of v2.8.0, LDM's `wait` command (and internal boot sequence) uses a multi-layered verification strategy:
   1. **Log Analysis**: Scans for the Tomcat `"Server startup"` marker.
   2. **Network Probing**: Verifies HTTP 200/302 responsiveness.
