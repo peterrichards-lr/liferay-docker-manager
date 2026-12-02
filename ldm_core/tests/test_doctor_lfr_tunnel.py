@@ -94,6 +94,11 @@ class TestResolution(unittest.TestCase):
         self.assertIn("v1.48.12", status)
         self.assertTrue(ok)
 
+    def test_the_row_names_the_client_it_found(self):
+        """LDM-#2577: the version alone does not say which binary share runs."""
+        status, _ok = self._run("/Users/x/runningpoc/bin/lfr-tunnel")
+        self.assertIn("/Users/x/runningpoc/bin/lfr-tunnel", status)
+
     def test_no_binary_is_a_warning_not_a_failure(self):
         """Absent lfr-tunnel is not a broken environment -- sharing is optional."""
         status, ok = self._run(None)

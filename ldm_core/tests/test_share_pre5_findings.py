@@ -208,6 +208,19 @@ class StatusReportsOnlyThisProjectsTunnel(_Start):
         self.assertIsNone(payload["public_url"])
         self.assertFalse(payload["active"])
 
+    def test_the_subdomain_the_client_was_started_with_comes_first(self, _run):
+        """The gateway may lease another name; the project records the requested one."""
+        from ldm_core.handlers.share_status_json import live_tunnel_subdomain
+
+        api = {
+            "info": {
+                "client_subdomain": "e2e-boot",
+                "subdomain": {"assigned": "e2e-boot-x7", "requested": "e2e-boot"},
+            },
+            "state": {"assigned": "e2e-boot-x7"},
+        }
+        self.assertEqual("e2e-boot", live_tunnel_subdomain(api))
+
     def test_json_status_is_not_active_when_the_client_says_not_running(self, mock_run):
         """LDM-#2573: the installed client answers for a tunnel that is not there."""
         from ldm_core.handlers.share_status_json import build_share_status_payload

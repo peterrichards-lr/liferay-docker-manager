@@ -178,5 +178,59 @@ class ATimedOutHelperIsRemoved(unittest.TestCase):
         )
 
 
+class ATimedOutMountProbeIsRemoved(unittest.TestCase):
+    """LDM-#2574: the `ldm run` mount probe has the same 120s-bounded shape."""
+
+    def _probe(self, probe_result):
+        import contextlib
+        import io
+        import os
+        import tempfile
+
+        from ldm_core.handlers.base import BaseHandler
+        from ldm_core.ui import UI
+
+        handler = BaseHandler(MagicMock())
+        handler.verbose = False
+        calls = []
+
+        def run(argv, **_kw):
+            calls.append(list(argv))
+            return probe_result if "run" in argv else ""
+
+        handler.run_command = run  # type: ignore[method-assign,assignment]
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("platform.system", return_value="Linux"),
+            patch(
+                "ldm_core.handlers.base.shutil.which", return_value="/usr/bin/docker"
+            ),
+            patch.dict(os.environ, {"LDM_DRY_RUN": ""}),
+            UI.patch(verbose=False, info_mode=False, quiet_mode=False),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            root = Path(tmp)
+            with contextlib.suppress(SystemExit):
+                handler.verify_runtime_environment(
+                    {"root": root, "files": root / "files"}
+                )
+        runs = [c for c in calls if c[:2] == ["docker", "run"]]
+        removals = [c for c in calls if c[:2] == ["docker", "rm"]]
+        return runs, removals
+
+    def test_a_probe_that_timed_out_is_removed_by_its_name(self):
+        runs, removals = self._probe(None)
+        self.assertEqual(1, len(runs), "the mount probe must have run")
+        name = runs[0][runs[0].index("--name") + 1]
+        self.assertTrue(name.startswith("ldm-helper-chown-"))
+        self.assertEqual([["docker", "rm", "-f", name]], removals)
+
+    def test_a_probe_that_answered_is_left_to_rm(self):
+        runs, removals = self._probe("OK")
+        self.assertEqual(1, len(runs))
+        self.assertEqual([], removals)
+
+
 if __name__ == "__main__":
     unittest.main()

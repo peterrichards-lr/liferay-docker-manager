@@ -33,10 +33,13 @@ def live_tunnel_subdomain(api_data):
     state = api_data.get("state") or {}
     raw_lease = info.get("subdomain")
     lease: dict = raw_lease if isinstance(raw_lease, dict) else {}
+    # `client_subdomain` first: it is the exact `-subdomain` the client was
+    # started with, which is what a project records, and lfr-tunnel always
+    # sends it. `assigned` can differ when the gateway leased another name.
     for value in (
+        info.get("client_subdomain"),
         state.get("subdomain"),
         state.get("assigned"),
-        info.get("client_subdomain"),
         lease.get("assigned"),
         lease.get("requested"),
         lease.get("name"),
