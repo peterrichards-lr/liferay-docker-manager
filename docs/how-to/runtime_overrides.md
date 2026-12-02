@@ -16,6 +16,7 @@ These are the most commonly used variables for routing frontend components to ba
   * **Description**: The absolute, public-facing URL mapped to the microservice by LDM's Traefik reverse proxy (or direct port binding on `localhost`).
   * **Usage**: Use this when a *frontend* component (running in the user's browser) needs to connect to the microservice. This guarantees the correct protocol (`http`/`https`), subdomain, and port based on the host environment's SSL and routing configurations.
   * **Example**: `https://ai-commerce-accelerator-microservice.aica.local`
+  * **On `localhost`** it is `http://localhost:<port>`, where the port is the one the extension is *published* on, read from Docker. That is not always the extension's own port: a second project running at the same time gets remapped ports (e.g. `3008` for a microservice listening on `3001`), and before LDM-#2583 its fragments were pointed at the first project's service.
 
 * `LIFERAY_ROUTES_CLIENT_EXTENSION_[ID]`
   * **Description**: The internal Docker network route to the client extension backend (e.g., `http://[container-name]:[port]`).
@@ -284,4 +285,4 @@ is not landing, check these before anything else:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-23* | *Last Reviewed: 2026-11-23*
+*Last Updated: 2026-12-02* | *Last Reviewed: 2026-12-02*

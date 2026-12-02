@@ -254,11 +254,12 @@ object fields it maps to are published
 LDM expects one import task per data file in the folder the extension names
 in `Liferay-Client-Extension-Batch` (`batch/*.batch-engine-data.json`). It
 reads this boot's Liferay log -- from the container's start, so a restart's
-earlier imports do not count -- and counts only tasks that started after the
-batch bundle's own `STARTED <Bundle-SymbolicName>_<version>` line, waiting
-until every task started since then has finished. Liferay runs import tasks
-of its own at startup, before any batch extension starts, and those are not
-yours:
+earlier imports do not count -- and deploys once the batch bundle has logged
+`STARTED <Bundle-SymbolicName>_<version>` and every import task started this
+boot has finished, with both holding unchanged for ten seconds. Neither side
+of that line is assumed: Liferay runs import tasks of its own at startup,
+before any batch extension starts, and a batch extension may import during its
+own activation -- before the `STARTED` line -- or just after it:
 
 ```text
 Waiting for 3 batch import task(s) to finish before deploying site initializer(s)...

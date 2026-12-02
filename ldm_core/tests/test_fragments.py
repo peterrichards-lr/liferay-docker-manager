@@ -407,6 +407,107 @@ class TestFragments(unittest.TestCase):
         self.assertFalse(called_ctx_local.check_hostname)
         self.assertEqual(called_ctx_local.verify_mode, ssl.CERT_NONE)
 
+    def _patched_microservice_url(self, mock_urlopen, docker_port_answer):
+        """Drive the patcher for e2e-boot2's grid-monitor (LDM-#2583)."""
+        import json
+
+        paths = {"root": self.tmp_dir}
+        configs_dir = self.tmp_dir / "configs"
+        configs_dir.mkdir(parents=True, exist_ok=True)
+        with open(configs_dir / "fragment-overrides.json", "w") as f:
+            json.dump(
+                {
+                    "grid-monitor": {
+                        "microserviceUrl": "${LIFERAY_EXTERNAL_URL_CLIENT_EXTENSION_ECOPULSEMICROSERVICE}"
+                    }
+                },
+                f,
+            )
+        mock_response = MagicMock()
+        mock_response.read.side_effect = [
+            json.dumps({"items": [{"id": "20124"}]}).encode("utf-8"),
+            json.dumps(
+                {
+                    "items": [
+                        {
+                            "name": "Home",
+                            "pageDefinition": {
+                                "pageElement": {
+                                    "type": "Fragment",
+                                    "id": "frag-1",
+                                    "definition": {
+                                        "fragmentConfig": {
+                                            "fragmentKey": "grid-monitor"
+                                        }
+                                    },
+                                }
+                            },
+                        }
+                    ]
+                }
+            ).encode("utf-8"),
+            json.dumps({"status": "ok"}).encode("utf-8"),
+        ]
+        ctx_manager = MagicMock()
+        ctx_manager.__enter__.return_value = mock_response
+        mock_urlopen.return_value = ctx_manager
+
+        # Verbatim from e2e-boot2's Liferay container (v2.27.0-pre.9).
+        route = (
+            "LIFERAY_ROUTES_CLIENT_EXTENSION_ECOPULSEMICROSERVICE="
+            "http://e2e-boot2-ecopulsemicroservice:3001\n"
+        )
+        asked = []
+
+        def run(argv, **_kw):
+            if (
+                "inspect" in argv
+                and "{{range .Config.Env}}{{println .}}{{end}}" in argv
+            ):
+                return route
+            if "port" in argv and "e2e-boot2-ecopulsemicroservice" in argv:
+                asked.append(list(argv))
+                return docker_port_answer
+            return "8081"
+
+        project_meta = {
+            "tag": "2025.Q1.0",
+            "project_name": "e2e-boot2",
+            "container_name": "e2e-boot2",
+            "host_name": "localhost",
+            "ssl": "False",
+            "port": 8081,
+            "share": "false",
+        }
+        self.handler.args.share = False
+        with patch.object(BaseHandler, "run_command", side_effect=run):
+            self.handler.handler.fragments._patch_fragment_overrides(
+                project_meta, paths
+            )
+        patch_req = mock_urlopen.call_args_list[-1][0][0]
+        payload = json.loads(patch_req.data.decode("utf-8"))
+        return payload["definition"]["config"]["microserviceUrl"], asked
+
+    @patch("time.sleep")
+    @patch("urllib.request.urlopen")
+    def test_a_second_project_is_pointed_at_its_own_service(self, mock_urlopen, _sleep):
+        """LDM-#2583: 3008, its published port -- not 3001, the first project's."""
+        url, asked = self._patched_microservice_url(
+            mock_urlopen, "127.0.0.1:3008\n[::1]:3008\n"
+        )
+        self.assertEqual("http://localhost:3008", url)
+        self.assertEqual(
+            ["docker", "port", "e2e-boot2-ecopulsemicroservice", "3001"], asked[0]
+        )
+
+    @patch("time.sleep")
+    @patch("urllib.request.urlopen")
+    def test_without_a_published_port_the_container_port_is_used(
+        self, mock_urlopen, _sleep
+    ):
+        url, _asked = self._patched_microservice_url(mock_urlopen, "")
+        self.assertEqual("http://localhost:3001", url)
+
     @patch("time.sleep")
     @patch("urllib.request.urlopen")
     def test_patch_fragment_overrides_shifted_ports(self, mock_urlopen, mock_sleep):
