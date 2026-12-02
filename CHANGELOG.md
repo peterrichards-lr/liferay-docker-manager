@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.0-pre.8] - 2026-12-02
+
+### Fixed
+
+- **`ldm share status --json` said `"active": true` for a project with no tunnel running** (LDM-#2573). When no running tunnel answered for the project, LDM asked the installed lfr-tunnel client, which replies even to say nothing is running (`{"running": false}`) -- and any reply counted as active. That reply now gives `active: false`, `source: null` and `status: "inactive"`. Present since `--json` shipped (LDM-#2525); found by the pre.7 share checks.
+- **A timed-out volume-permission helper left an alpine container behind** (LDM-#2574). The chown helper's `docker run` is bounded at 15s; cut off while the container was still being created, it left it in `Created` state, where `--rm` never fires. Each helper is now named, and removed by that name when its run times out or fails. Found after the pre.7 share checks.
+
 ## [v2.27.0-pre.7] - 2026-12-01
 
 ### Fixed

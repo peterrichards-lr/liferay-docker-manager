@@ -46,11 +46,12 @@ local account.
 docker run --rm \
   --label com.liferay.ldm.managed=true \
   --label com.liferay.ldm.helper=chown \
+  --name ldm-helper-chown-<random> \
   -v <directory>:/workspace alpine \
   sh -c "chown -R <host-uid>:<host-gid> /workspace; chmod -R 777 /workspace; stat -c '%a' /workspace"
 ```
 
-Three things worth noting:
+Four things worth noting:
 
 - It is **recursive**. Everything beneath the directory is re-owned and
   re-moded, not just the directory itself.
@@ -60,6 +61,9 @@ Three things worth noting:
 - It ends with `stat`, because a `chmod` on exFAT, FAT32 or NTFS exits 0 and
   silently changes nothing. Verifying the mode is the difference between "the
   command ran" and "the mode changed" (LDM-#1946).
+- It is **named**, so that when it runs out of time (15s) before the container
+  starts -- where `--rm` never fires -- LDM removes it by that name instead of
+  leaving it in `Created` state (LDM-#2574).
 
 You can spot strays with:
 
@@ -165,4 +169,4 @@ read its own config. `ldm rescue <project>` repairs it (LDM-#2144).
   symptoms rather than mechanism.
 
 ---
-*Last Updated: 2026-11-19* | *Last Reviewed: 2026-11-19*
+*Last Updated: 2026-12-02* | *Last Reviewed: 2026-12-02*

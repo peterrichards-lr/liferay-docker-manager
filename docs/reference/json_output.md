@@ -139,7 +139,7 @@ ldm share status my-project --json
 
 | Field | Meaning |
 |---|---|
-| `active` | A tunnel client answered. Its `status` and `connection_state` say whether it is connected. |
+| `active` | A tunnel for this project answered. Its `status` and `connection_state` say whether it is connected. A client reporting that no tunnel runs for the project gives `false` (LDM-#2573). |
 | `source` | Which client answered: `live-api` (the running client's local API), `docker-sidecar` (the `lfr-tunnel-docker` container) or `native-client` (the installed `lfr-tunnel`), or `null` when none did. |
 | `status` | The client's own status, e.g. `healthy` or `disconnected`; `inactive` when no client answered. |
 | `public_url` | The first of `public_urls`, or `null`. |
@@ -172,4 +172,4 @@ return it, and when, is listed in [Exit Codes](exit_codes.md#code-6-a-privileged
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*
+*Last Updated: 2026-12-02* | *Last Reviewed: 2026-12-02*

@@ -99,6 +99,12 @@ def _from_status_json(argv, source):
         data = json.loads(out)
     except ValueError:
         return None
+    # LDM-#2573: the client answers `-status-json -subdomain <s>` whether or
+    # not a tunnel runs for <s>; nothing running is `{"running": false}`.
+    # That answer is not this project's tunnel, so it must not make the
+    # payload `active`.
+    if not isinstance(data, dict) or data.get("running") is False:
+        return None
     inspector_port = data.get("inspector_port")
     return {
         "source": source,
@@ -167,7 +173,8 @@ def build_share_status_payload(share, project_id=None):
         "schema_version": SHARE_STATUS_JSON_SCHEMA_VERSION,
         "project": root.name if root else None,
         "provider": provider,
-        # A client answered. Its own `status` says whether it is connected.
+        # A tunnel for this project answered. Its own `status` says whether
+        # it is connected (LDM-#2573: a "not running" answer does not count).
         "active": bool(found),
         "source": found.get("source"),
         "subdomain": found.get("subdomain") or subdomain,
