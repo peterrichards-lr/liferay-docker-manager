@@ -16,6 +16,8 @@ These are the most commonly used variables for routing frontend components to ba
   * **Description**: The absolute, public-facing URL mapped to the microservice by LDM's Traefik reverse proxy (or direct port binding on `localhost`).
   * **Usage**: Use this when a *frontend* component (running in the user's browser) needs to connect to the microservice. This guarantees the correct protocol (`http`/`https`), subdomain, and port based on the host environment's SSL and routing configurations.
   * **Example**: `https://ai-commerce-accelerator-microservice.aica.local`
+  * **`[ID]`** is the extension's LCP id upper-cased, and also its folder name with hyphens turned into underscores, when the two differ. `ecopulse-microservice` declares the id `ecopulsemicroservice`, so both `..._ECOPULSEMICROSERVICE` and `..._ECOPULSE_MICROSERVICE` resolve (LDM-#2585).
+  * **A variable that does not resolve is not written.** The field is left out of the override, the fragment keeps its own value, and LDM warns naming the variable. Before LDM-#2586 the literal `${...}` reached the page.
   * **On `localhost`** it is `http://localhost:<port>`, where the port is the one the extension is *published* on, read from Docker. That is not always the extension's own port: a second project running at the same time gets remapped ports (e.g. `3008` for a microservice listening on `3001`), and before LDM-#2583 its fragments were pointed at the first project's service.
 
 * `LIFERAY_ROUTES_CLIENT_EXTENSION_[ID]`
