@@ -2671,6 +2671,23 @@ class ComposerService:
     # Removing the host-port block took the branch count back under the
     # limit, so it was dropped -- a fair measure of how much of this
     # function was spent deciding a number nothing used.
+    def _extension_bind_ip(self, meta, host_name):
+        """Where a service extension's host port is published. LDM-#2581.
+
+        The address Liferay's own port is published on, not every interface.
+        `0.0.0.0` came over unchanged when LDM-#1985 restored this port, and
+        it exposed the extensions -- which take object and workflow action
+        calls and hold OAuth credentials -- to the whole network while the
+        portal stayed on loopback. The port exists so a browser on this
+        machine can reach the extension, and loopback serves that. An
+        explicit `bind_ip` in the meta is the opt-in for remote access.
+        """
+        explicit = meta.get("bind_ip")
+        if explicit:
+            return explicit
+        resolved = self.manager.get_resolved_ip(host_name)
+        return resolved if isinstance(resolved, str) and resolved else "127.0.0.1"
+
     def _build_extensions_services(
         self, paths, meta, host_name, project_name, ssl_enabled, mount_paths=None
     ):
@@ -2867,7 +2884,7 @@ class ComposerService:
                 # The port published is now the resolved, deduplicated one,
                 # verbatim. Two extensions get 8080 and 8081 and keep them.
                 if not ssl_enabled:
-                    bind_ip = meta.get("bind_ip", "0.0.0.0")  # nosec B104
+                    bind_ip = self._extension_bind_ip(meta, host_name)
                     # LDM-#1987: read the port off the EXTENSION, not off
                     # `meta`.
                     #

@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.0-pre.9] - 2026-12-02
+
+### Fixed
+
+- **The pre.8 batch wait could be satisfied by Liferay's own import tasks** (LDM-#2578). Liferay runs import tasks of its own at startup -- five in the pre.8 checks, all before the `ecopulsebatch` bundle started -- so counting `Finished` lines reached three before the batch extension had begun, and held-back site initializers were protected only by LDM's other waits. Only tasks started after each batch bundle's `STARTED` line now count (the bundle is named by the zip's `Bundle-SymbolicName`), and every task started since then must have finished.
+
+### Security
+
+- **Service client extension ports were published on every interface** (LDM-#2581). On a project without SSL, each service extension's host port was bound to `0.0.0.0` while Liferay's own port was on loopback, so the extensions -- which take object and workflow action calls and hold OAuth credentials -- were reachable from the whole local network. They are now bound where Liferay's port is: the host name's resolved address, or `127.0.0.1`. An explicit `bind_ip` in the project meta still publishes more widely, on purpose. Raised from a Dependabot review in ldm-cx-samples.
+
 ## [v2.27.0-pre.8] - 2026-12-02
 
 ### Fixed
