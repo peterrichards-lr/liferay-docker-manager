@@ -164,7 +164,46 @@ class TestComposerService(unittest.TestCase):
         services = self.composer._build_extensions_services(
             paths, meta, "localhost", "proj", False
         )
-        self.assertIn("0.0.0.0:8083:8080", services["proj-ms1"]["ports"])
+        # LDM-#2581: on loopback, like Liferay's own port -- not 0.0.0.0.
+        self.assertEqual(["127.0.0.1:8083:8080"], services["proj-ms1"]["ports"])
+
+    def _published(self, meta, host_name="localhost", resolved=None):
+        paths = {"root": Path("/tmp"), "cx": Path("/tmp/cx"), "ce_dir": Path("/tmp/ce")}
+        self.manager.get_resolved_ip.return_value = resolved
+        self.manager.workspace.scan_client_extensions.return_value = [
+            {
+                "id": "ms1",
+                "deploy": True,
+                "is_service": True,
+                "path": "/tmp/ms1",
+                "ports": [{"port": 3001}],
+                "host_port": "3001",
+            }
+        ]
+        services = self.composer._build_extensions_services(
+            paths, meta, host_name, "proj", False
+        )
+        # The bind address and host port only; the container side is not
+        # what this pins.
+        return [p.rsplit(":", 1)[0] for p in services["proj-ms1"]["ports"]]
+
+    def test_a_client_extension_is_never_published_on_every_interface(self):
+        """LDM-#2581: 0.0.0.0 exposed the extensions to the whole network."""
+        for ports in (
+            self._published({}),
+            self._published({}, "aica-e2e.demo", resolved=None),
+        ):
+            self.assertFalse(any(p.startswith("0.0.0.0:") for p in ports), ports)
+            self.assertEqual(["127.0.0.1:3001"], ports)
+
+    def test_a_custom_host_uses_the_address_it_resolves_to(self):
+        """The same address Liferay's port is published on (`get_resolved_ip`)."""
+        ports = self._published({}, "aica-e2e.demo", resolved="127.0.0.2")
+        self.assertEqual(["127.0.0.2:3001"], ports)
+
+    def test_an_explicit_bind_ip_is_the_opt_in_for_remote_access(self):
+        ports = self._published({"bind_ip": "0.0.0.0"}, resolved="127.0.0.1")  # nosec B104
+        self.assertEqual(["0.0.0.0:3001"], ports)
 
     def test_the_resolved_port_is_published_unrewritten(self):
         """The LDM-#1969 fix, asserted at the value rather than the symptom.
