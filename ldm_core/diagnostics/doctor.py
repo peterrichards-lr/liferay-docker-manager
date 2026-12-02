@@ -3346,6 +3346,9 @@ def _check_lfr_tunnel(self):
         except Exception:
             mtime = None
         status, ok = describe_tunnel_client(version, mtime)
+        # LDM-#2577: say which client -- it may come from LDM_LFR_TUNNEL_BIN,
+        # the ldmrc setting, the excluded folder or PATH.
+        status = f"{status} at {bin_path}"
         shadow = _shadowing_tunnel_client(self.manager)
         if shadow and ok is True:
             return f"{status}; 'lfr-tunnel' on PATH is {shadow}", "warn"
