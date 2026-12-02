@@ -247,6 +247,24 @@ place in the artifact.
 Deploying site initializer(s) held back from the first boot: my-site-initializer.zip
 ```
 
+When the project also deploys a batch client extension, the initializer waits
+for its import first, so a display page template is never imported before the
+object fields it maps to are published
+([LDM-#2578](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2578)).
+LDM expects one import task per `batch/*.batch-engine-data.json` file and
+counts the `Finished batch engine import task` lines this boot has written to
+the Liferay log (from the container's start, so a restart's earlier imports do
+not count):
+
+```text
+Waiting for 3 batch import task(s) to finish before deploying site initializer(s)...
+```
+
+The wait is bounded at five minutes; past that the initializer is deployed
+anyway, with a warning. A task the log reports as failed (`Unable to update
+batch engine import task`) is warned about, since an initializer that uses
+what it imports may come out incomplete.
+
 ### Scope of the deferral
 
 | Path | Behaviour |
@@ -361,4 +379,4 @@ optimistic.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*
+*Last Updated: 2026-12-02* | *Last Reviewed: 2026-12-02*

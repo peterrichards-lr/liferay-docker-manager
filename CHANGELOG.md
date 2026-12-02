@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.0-pre.8] - 2026-12-02
+
+### Fixed
+
+- **A held-back site initializer could be deployed while a batch client extension was still importing** (LDM-#2578). Its display page templates were then imported before the object fields they map to were published, and lost their mappings -- EcoPulse's Energy Sector page rendered "Sector Name" in 2 of 7 boots (ldm-cx-samples #40). The initializer now waits, up to five minutes, until this boot's Liferay log shows as many finished batch import tasks as the deployed batch extensions carry data files.
+
 ## [v2.27.0-pre.7] - 2026-12-01
 
 ### Fixed
