@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.0-pre.8] - 2026-12-02
+
+### Fixed
+
+- **A held-back site initializer could be deployed while a batch client extension was still importing** (LDM-#2578). Its display page templates were then imported before the object fields they map to were published, and lost their mappings -- EcoPulse's Energy Sector page rendered "Sector Name" in 2 of 7 boots (ldm-cx-samples #40). The initializer now waits, up to five minutes, until this boot's Liferay log shows as many finished batch import tasks as the deployed batch extensions carry data files.
+- **`ldm share status --json` said `"active": true` for a project with no tunnel running** (LDM-#2573). When no running tunnel answered for the project, LDM asked the installed lfr-tunnel client, which replies even to say nothing is running (`{"running": false}`) -- and any reply counted as active. That reply now gives `active: false`, `source: null` and `status: "inactive"`. Present since `--json` shipped (LDM-#2525); found by the pre.7 share checks.
+- **A timed-out volume-permission helper left an alpine container behind** (LDM-#2574). The chown helper's `docker run` is bounded at 15s; cut off while the container was still being created, it left it in `Created` state, where `--rm` never fires. Each helper is now named, and removed by that name when its run times out or fails. Found after the pre.7 share checks.
+- **The `ldm run` Docker mount probe could leave an alpine container behind the same way** (LDM-#2574). It is now named and removed by that name when it does not complete.
+- **Two `ldm init --samples` at once deleted each other's sample-pack extraction** (LDM-#2576). Both extracted through the same scratch folders in the shared cache, and each began by deleting them. Preparing the cache is now held by one LDM process at a time; a second run waits, says so, and uses the pack the first left in place.
+- **`ldm doctor` did not say which lfr-tunnel client it found** (LDM-#2577). The row now names its path, which may come from `LDM_LFR_TUNNEL_BIN`, the `lfr_tunnel_bin` setting, the excluded folder or `PATH`.
+- **`ldm share status` now checks the subdomain the client was started with first** (`info.client_subdomain`, LDM-#2568), ahead of the name the gateway assigned, which can differ.
+
 ## [v2.27.0-pre.7] - 2026-12-01
 
 ### Fixed

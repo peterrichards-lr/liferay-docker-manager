@@ -38,6 +38,8 @@ moment that works.
 from __future__ import annotations
 
 import json
+import re
+import time
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -210,6 +212,153 @@ def pending(root: Path) -> list[Path]:
     return sorted(target_dir.glob("*.zip"))
 
 
+#: One task per data file: a batch client extension's zip carries them under
+#: ``batch/``. Read out of a real built artifact --
+#: ``ldm-cx-samples/client-extensions/ecopulse-batch`` ships three
+#: (``01-object-definition``, ``02-workflow-definition``, ``03-sxp-blueprint``)
+#: and Liferay logs three import tasks for it.
+BATCH_DATA_SUFFIX = ".batch-engine-data.json"
+
+#: ``BatchEngineImportTaskExecutorImpl`` logs, at INFO (DXP 2026.q1.14-lts)::
+#:
+#:   ... [SystemExecutorServiceUtil-3][BatchEngineImportTaskExecutorImpl:195]
+#:   Finished batch engine import task 201 in 4061ms
+#:
+#: The thread name and the line number vary, so neither is matched. It logs
+#: ``Finished`` even when the task failed -- after logging the ERROR below.
+_BATCH_FINISHED = re.compile(
+    r"BatchEngineImportTaskExecutorImpl\b[^\]]*\]\s*"
+    r"Finished batch engine import task (\d+)"
+)
+_BATCH_FAILED = "Unable to update batch engine import task"
+
+#: How long the held-back initializers wait for batch imports. Measured: a
+#: whole ecopulse-batch import takes ~5-30s; the bound is for a task that
+#: never logs ``Finished`` (one early-return path in the executor does not).
+BATCH_WAIT_SECONDS = 300
+BATCH_POLL_SECONDS = 5
+
+
+def expected_batch_tasks(cx_dir: Path) -> int:
+    """How many batch import tasks the deployed client extensions will run."""
+    total = 0
+    for archive_path in sorted(Path(cx_dir).glob("*.zip")):
+        try:
+            with zipfile.ZipFile(archive_path, "r") as archive:
+                total += sum(
+                    1
+                    for name in archive.namelist()
+                    if name.startswith("batch/") and name.endswith(BATCH_DATA_SUFFIX)
+                )
+        except Exception:
+            continue
+    return total
+
+
+def _portal_container(project_meta: dict, root: Path) -> tuple[list[str], str]:
+    from ldm_core.docker_service import DockerService
+    from ldm_core.utils import liferay_container_of
+
+    prefix = DockerService.get_docker_cmd_prefix(project_meta.get("target"))
+    return prefix, liferay_container_of(project_meta) or Path(root).name
+
+
+def _portal_started_at(manager: Any, project_meta: dict, root: Path) -> str | None:
+    """The container's ``.State.StartedAt``, or None (LDM-#2346's reading).
+
+    ``docker logs`` on a restarted container includes the earlier runs, whose
+    ``Finished`` lines would release the initializers before this boot's
+    batch has run.
+    """
+    from ldm_core.runtime.readiness import parse_started_at
+
+    prefix, container = _portal_container(project_meta, root)
+    try:
+        return parse_started_at(
+            manager.run_command(
+                [*prefix, "inspect", "-f", "{{.State.StartedAt}}", container],
+                check=False,
+            )
+        )
+    except Exception:
+        return None
+
+
+def _read_portal_log(
+    manager: Any, project_meta: dict, root: Path, started_at: str | None
+) -> str:
+    prefix, container = _portal_container(project_meta, root)
+    window = ["--since", started_at] if started_at else []
+    try:
+        out = manager.run_command(
+            [*prefix, "logs", *window, container],
+            check=False,
+            capture_output=True,
+            merge_stderr=True,
+        )
+    except Exception:
+        return ""
+    return out if isinstance(out, str) else ""
+
+
+def wait_for_batch_imports(
+    manager: Any,
+    root: Path,
+    cx_dir: Path,
+    project_meta: dict,
+    timeout: float = BATCH_WAIT_SECONDS,
+    poll: float = BATCH_POLL_SECONDS,
+) -> bool:
+    """Wait until the batch client extensions' import tasks have finished.
+
+    LDM-#2578: held-back initializers were deployed the moment the portal was
+    healthy. A batch extension may still be importing object definitions then,
+    and a display page template imported before its object's fields are
+    published loses its mappings -- seen as EcoPulse's Energy Sector page
+    rendering "Sector Name" in 2 of 7 boots.
+
+    Counts ``Finished`` lines against the data files deployed, rather than
+    waiting for "no task running": the tasks run one after another with gaps
+    of a few hundred ms between them, when nothing is running yet more is to
+    come. Returns False on timeout; the caller deploys anyway, as before.
+    """
+    expected = expected_batch_tasks(cx_dir)
+    if expected == 0:
+        return True
+
+    deadline = time.monotonic() + timeout
+    announced = False
+    warned_failure = False
+    # This boot only: an earlier run's imports must not count.
+    started_at = _portal_started_at(manager, project_meta, root)
+    while True:
+        log = _read_portal_log(manager, project_meta, root, started_at)
+        finished = set(_BATCH_FINISHED.findall(log))
+        if _BATCH_FAILED in log and not warned_failure:
+            warned_failure = True
+            UI.warning(
+                "A batch client extension import task failed (see the Liferay "
+                "log: 'Unable to update batch engine import task'). Site "
+                "initializers that use what it imports may be incomplete."
+            )
+        if len(finished) >= expected:
+            return True
+        if time.monotonic() >= deadline:
+            UI.warning(
+                f"Batch imports did not finish within {int(timeout)}s "
+                f"({len(finished)} of {expected} tasks); deploying the site "
+                "initializer(s) anyway."
+            )
+            return False
+        if not announced:
+            announced = True
+            UI.info(
+                f"Waiting for {expected} batch import task(s) to finish before "
+                "deploying site initializer(s)..."
+            )
+        time.sleep(poll)
+
+
 def deploy_pending(
     manager: Any, root: Path, paths: dict, project_meta: dict
 ) -> list[str]:
@@ -232,6 +381,10 @@ def deploy_pending(
     cx_dir = paths["cx"]
     cx_dir.mkdir(parents=True, exist_ok=True)
     host_name = project_meta.get("host_name") or "localhost"
+
+    # LDM-#2578: not while a batch extension is still importing what the
+    # initializer's display pages map to.
+    wait_for_batch_imports(manager, root, cx_dir, project_meta)
 
     # `UI.info`, not `UI.detail`. Site initialisation takes tens of seconds
     # after this point and creates a site the user is waiting for, so a

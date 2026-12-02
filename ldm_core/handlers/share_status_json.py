@@ -33,10 +33,13 @@ def live_tunnel_subdomain(api_data):
     state = api_data.get("state") or {}
     raw_lease = info.get("subdomain")
     lease: dict = raw_lease if isinstance(raw_lease, dict) else {}
+    # `client_subdomain` first: it is the exact `-subdomain` the client was
+    # started with, which is what a project records, and lfr-tunnel always
+    # sends it. `assigned` can differ when the gateway leased another name.
     for value in (
+        info.get("client_subdomain"),
         state.get("subdomain"),
         state.get("assigned"),
-        info.get("client_subdomain"),
         lease.get("assigned"),
         lease.get("requested"),
         lease.get("name"),
@@ -98,6 +101,12 @@ def _from_status_json(argv, source):
     try:
         data = json.loads(out)
     except ValueError:
+        return None
+    # LDM-#2573: the client answers `-status-json -subdomain <s>` whether or
+    # not a tunnel runs for <s>; nothing running is `{"running": false}`.
+    # That answer is not this project's tunnel, so it must not make the
+    # payload `active`.
+    if not isinstance(data, dict) or data.get("running") is False:
         return None
     inspector_port = data.get("inspector_port")
     return {
@@ -167,7 +176,8 @@ def build_share_status_payload(share, project_id=None):
         "schema_version": SHARE_STATUS_JSON_SCHEMA_VERSION,
         "project": root.name if root else None,
         "provider": provider,
-        # A client answered. Its own `status` says whether it is connected.
+        # A tunnel for this project answered. Its own `status` says whether
+        # it is connected (LDM-#2573: a "not running" answer does not count).
         "active": bool(found),
         "source": found.get("source"),
         "subdomain": found.get("subdomain") or subdomain,
