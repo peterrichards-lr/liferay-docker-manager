@@ -293,14 +293,80 @@ class TestADeclaredProbeBecomesAHealthcheck(unittest.TestCase):
     "restore missing healthcheck mapper" -- so a declared probe was silently
     discarded."""
 
-    def test_an_http_probe_becomes_a_curl_healthcheck(self):
+    def test_an_http_probe_becomes_an_http_healthcheck(self):
         got = _services(
             {"readinessProbe": {"httpGet": {"path": "/health", "port": 3000}}}
         )
-        self.assertEqual(
-            ["CMD", "curl", "-f", "http://localhost:3000/health"],
-            got["healthcheck"]["test"],
+        kind, script = got["healthcheck"]["test"]
+        self.assertEqual("CMD-SHELL", kind)
+        self.assertIn("http://localhost:3000/health", script)
+
+    def test_an_image_without_curl_can_still_pass_it(self):
+        """LDM-#2591: node:22-slim has only `node`; `curl -f` never passed."""
+        got = _services(
+            {"readinessProbe": {"httpGet": {"path": "/ready", "port": 3001}}}
         )
+        script = got["healthcheck"]["test"][1]
+        for tool in ("curl", "wget", "node"):
+            self.assertIn(tool, script)
+        self.assertNotEqual(["CMD", "curl"], got["healthcheck"]["test"][:2])
+
+
+def _image_tool(path, calls, code):
+    """A stand-in for curl/wget/node that records its call and exits ``code``."""
+    path.write_text(f'#!/bin/sh\necho "{path.name} $*" >> "{calls}"\nexit {code}\n')
+    path.chmod(0o755)  # lint: executable-stub -- sh runs it; name unwatched
+
+
+class TheHealthcheckRunsInAShell(unittest.TestCase):
+    """LDM-#2591, executed rather than read: the generated check is run by a
+    real `sh` whose PATH holds only the tools a given image would have."""
+
+    def run_check(self, tools, answer_ok=True):
+        import subprocess
+        import tempfile
+
+        from ldm_core.handlers.composer import ComposerService
+
+        script = ComposerService._http_healthcheck("http://localhost:3001/ready")[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp)
+            calls = bin_dir / "calls"
+            for tool in tools:
+                _image_tool(bin_dir / tool, calls, 0 if answer_ok else 1)
+            res = subprocess.run(
+                ["/bin/sh", "-c", script],
+                env={"PATH": tmp},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            used = calls.read_text().splitlines() if calls.exists() else []
+        return res.returncode, [u.split(" ")[0] for u in used if u]
+
+    def test_node_alone_is_enough(self):
+        code, used = self.run_check(["node"])
+        self.assertEqual(0, code)
+        self.assertEqual(["node"], used)
+
+    def test_curl_is_used_first_when_present(self):
+        code, used = self.run_check(["curl", "wget", "node"])
+        self.assertEqual(0, code)
+        self.assertEqual(["curl"], used)
+
+    def test_wget_when_there_is_no_curl(self):
+        code, used = self.run_check(["wget", "node"])
+        self.assertEqual(0, code)
+        self.assertEqual(["wget"], used)
+
+    def test_an_unhealthy_service_still_fails(self):
+        code, _used = self.run_check(["curl", "wget", "node"], answer_ok=False)
+        self.assertNotEqual(0, code)
+
+    def test_no_tool_at_all_fails(self):
+        code, used = self.run_check([])
+        self.assertNotEqual(0, code)
+        self.assertEqual([], used)
 
     def test_probe_timings_are_carried_through(self):
         got = _services({"readinessProbe": {"interval": 15, "retries": 5}})
