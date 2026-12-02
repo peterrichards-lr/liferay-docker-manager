@@ -94,6 +94,15 @@ PRE9_BEFORE_THE_LINE = (
 )
 
 
+def initialized(site, group=34906, ms=5339):
+    """Verbatim shape from e2e-boot2's log, v2.27.0-pre.10."""
+    return (
+        "2026-12-02 15:20:48.647 INFO  [fileinstall-directory-watcher]"
+        f"[BundleSiteInitializer:554] Initialized {site} for group {group} in "
+        f"{ms} ms\n"
+    )
+
+
 def _batch_zip(path, files=3, symbolic_name="ecopulsebatch"):
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("ecopulse-batch.client-extension-config.json", "{}")
@@ -322,6 +331,9 @@ class TheDeploymentWaits(_Project):
         def run(argv, **_kw):
             if "inspect" in argv:
                 return self.STARTED_AT
+            if landed.exists():
+                # LDM-#2587: deployed; the initializer then finishes its site.
+                return PRE8_LOG + initialized("EcoPulse Smart City")
             seen_early.append(landed.exists())
             return answers.pop(0) if len(answers) > 1 else answers[0]
 
@@ -336,9 +348,100 @@ class TheDeploymentWaits(_Project):
         self.assertEqual(["ecopulse-site-initializer.zip"], deployed)
         self.assertTrue(landed.is_file())
         self.assertEqual(
-            [False, False, False],
+            [False, False, False, False],
             seen_early,
             "the initializer was deployed while the batch was importing",
+        )
+
+
+class TheOverridesWaitForTheInitializers(_Project):
+    """LDM-#2587: fragment overrides were applied, then the initializer
+    imported its pages over them (pre.10: `ldm run` returned 27s before
+    EcoPulse's addOrUpdateLayoutsContent)."""
+
+    def stage(self, *names):
+        staged = deferred_dir(self.root)
+        staged.mkdir(parents=True)
+        for name in names:
+            _plain_zip(staged / f"{name}.zip")
+
+    def test_it_returns_only_after_each_deployed_initializer_finished(self):
+        self.stage("ecopulse-site-initializer", "veridian-site-initializer")
+        reads: list = []
+        answers = [
+            bundle_started(),
+            bundle_started() + initialized("Guest", 20126, 11135),
+            bundle_started()
+            + initialized("Guest", 20126, 11135)
+            + initialized("EcoPulse Smart City"),
+        ]
+
+        def run(argv, **_kw):
+            if "inspect" in argv:
+                return self.STARTED_AT
+            reads.append(list(argv))
+            return answers.pop(0) if len(answers) > 1 else answers[0]
+
+        self.manager.run_command.side_effect = run
+        with patch("time.sleep"):
+            deployed = deploy_pending(
+                self.manager, self.root, {"cx": self.cx}, self.meta
+            )
+        self.assertEqual(2, len(deployed))
+        # baseline, then reads until both sites are initialised
+        self.assertEqual(3, len(reads))
+
+    def test_sites_initialised_before_the_deploy_do_not_count(self):
+        self.stage("ecopulse-site-initializer")
+        earlier = initialized("Liferay DXP", 20119, 900)
+        answers = [earlier, earlier, earlier + initialized("EcoPulse Smart City")]
+        reads = []
+
+        def run(argv, **_kw):
+            if "inspect" in argv:
+                return self.STARTED_AT
+            reads.append(list(argv))
+            return answers.pop(0) if len(answers) > 1 else answers[0]
+
+        self.manager.run_command.side_effect = run
+        with patch("time.sleep"):
+            deploy_pending(self.manager, self.root, {"cx": self.cx}, self.meta)
+        self.assertEqual(3, len(reads), "returned on a site that was already there")
+
+    def test_an_initializer_that_never_finishes_times_out(self):
+        from ldm_core.workspace.site_initializers import wait_for_site_initializers
+
+        self.logs(bundle_started())
+        with patch("ldm_core.workspace.site_initializers.UI") as ui:
+            self.assertFalse(
+                wait_for_site_initializers(
+                    self.manager, self.root, self.meta, 0, 1, timeout=0, poll=0
+                )
+            )
+        warned = " ".join(str(c.args[0]) for c in ui.warning.call_args_list)
+        self.assertIn("0 of 1", warned)
+
+    def test_an_unreadable_log_is_not_waited_on(self):
+        self.stage("ecopulse-site-initializer")
+        self.logs("")
+        with patch("ldm_core.workspace.site_initializers.UI") as ui:
+            deployed = deploy_pending(
+                self.manager, self.root, {"cx": self.cx}, self.meta
+            )
+        self.assertEqual(["ecopulse-site-initializer.zip"], deployed)
+        ui.warning.assert_not_called()
+
+    def test_the_marker_is_the_real_line(self):
+        from ldm_core.workspace.site_initializers import initialized_sites
+
+        self.assertEqual(1, initialized_sites(initialized("EcoPulse Smart City")))
+        self.assertEqual(
+            0,
+            initialized_sites(
+                "2026-12-02 15:20:43.308 INFO  [fileinstall-directory-watcher]"
+                "[BundleSiteInitializer:536] Initializing EcoPulse Smart City "
+                "for group 34906\n"
+            ),
         )
 
 

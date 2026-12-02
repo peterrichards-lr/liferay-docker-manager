@@ -458,6 +458,62 @@ def wait_for_batch_imports(
         time.sleep(poll)
 
 
+#: ``BundleSiteInitializer`` logs one line per site it finishes (DXP
+#: 2026.q1.14-lts, measured in the pre.10 checks)::
+#:
+#:   ... [fileinstall-directory-watcher][BundleSiteInitializer:554]
+#:   Initialized EcoPulse Smart City for group 34906 in 5339 ms
+#:
+#: Keyed on this, not on the bundle's ``STARTED`` line: ``Initializing ...``
+#: came 29s BEFORE ``STARTED ecopulsesiteinitializer`` on one boot and after it
+#: on another.
+_SITE_INITIALIZED = re.compile(
+    r"BundleSiteInitializer\b[^\]]*\]\s*Initialized .+? for group \d+ in \d+ ms"
+)
+SITE_INITIALIZER_WAIT_SECONDS = 300
+
+
+def initialized_sites(log: str) -> int:
+    """How many ``Initialized <site> for group <id> in <n> ms`` lines ``log`` holds."""
+    return len(_SITE_INITIALIZED.findall(log))
+
+
+def wait_for_site_initializers(
+    manager: Any,
+    root: Path,
+    project_meta: dict,
+    baseline: int,
+    count: int,
+    timeout: float | None = None,
+    poll: float = BATCH_POLL_SECONDS,
+) -> bool:
+    """Wait for ``count`` more sites to finish initialising. LDM-#2587.
+
+    Deploying a held-back initializer only copies its zip into
+    ``osgi/client-extensions``. Fragment overrides were applied straight after
+    and then overwritten when the initializer imported its pages -- in the
+    pre.10 checks ``ldm run`` returned 27s before EcoPulse's
+    ``addOrUpdateLayoutsContent``. Returns False on timeout; the caller
+    patches anyway, as before.
+    """
+    if timeout is None:
+        timeout = SITE_INITIALIZER_WAIT_SECONDS
+    started_at = _portal_started_at(manager, project_meta, root)
+    deadline = time.monotonic() + timeout
+    while True:
+        log = _read_portal_log(manager, project_meta, root, started_at)
+        done = initialized_sites(log) - baseline
+        if done >= count:
+            return True
+        if time.monotonic() >= deadline:
+            UI.warning(
+                f"Site initializer(s) did not finish within {int(timeout)}s "
+                f"({max(done, 0)} of {count}); applying fragment overrides anyway."
+            )
+            return False
+        time.sleep(poll)
+
+
 def deploy_pending(
     manager: Any, root: Path, paths: dict, project_meta: dict
 ) -> list[str]:
@@ -484,6 +540,14 @@ def deploy_pending(
     # LDM-#2578: not while a batch extension is still importing what the
     # initializer's display pages map to.
     wait_for_batch_imports(manager, root, cx_dir, project_meta)
+
+    # LDM-#2587: what this boot has already initialised, so the wait below
+    # counts only the sites these artifacts create. An unreadable log (no
+    # container to ask) cannot be observed, so it is not waited on.
+    before_log = _read_portal_log(
+        manager, project_meta, root, _portal_started_at(manager, project_meta, root)
+    )
+    baseline = initialized_sites(before_log) if before_log else None
 
     # `UI.info`, not `UI.detail`. Site initialisation takes tens of seconds
     # after this point and creates a site the user is waiting for, so a
@@ -521,4 +585,10 @@ def deploy_pending(
                 f"  ! Failed to deploy deferred site initializer {artifact.name}: {exc}"
             )
 
+    if deployed and baseline is not None:
+        UI.info(
+            f"Waiting for {len(deployed)} site initializer(s) to finish before "
+            "applying fragment overrides..."
+        )
+        wait_for_site_initializers(manager, root, project_meta, baseline, len(deployed))
     return deployed

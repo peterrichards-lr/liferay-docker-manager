@@ -407,22 +407,29 @@ class TestFragments(unittest.TestCase):
         self.assertFalse(called_ctx_local.check_hostname)
         self.assertEqual(called_ctx_local.verify_mode, ssl.CERT_NONE)
 
-    def _patched_microservice_url(self, mock_urlopen, docker_port_answer):
+    def _patched_microservice_url(
+        self,
+        mock_urlopen,
+        docker_port_answer,
+        write_overrides=True,
+        whole_config=False,
+    ):
         """Drive the patcher for e2e-boot2's grid-monitor (LDM-#2583)."""
         import json
 
         paths = {"root": self.tmp_dir}
         configs_dir = self.tmp_dir / "configs"
         configs_dir.mkdir(parents=True, exist_ok=True)
-        with open(configs_dir / "fragment-overrides.json", "w") as f:
-            json.dump(
-                {
-                    "grid-monitor": {
-                        "microserviceUrl": "${LIFERAY_EXTERNAL_URL_CLIENT_EXTENSION_ECOPULSEMICROSERVICE}"
-                    }
-                },
-                f,
-            )
+        if write_overrides:
+            with open(configs_dir / "fragment-overrides.json", "w") as f:
+                json.dump(
+                    {
+                        "grid-monitor": {
+                            "microserviceUrl": "${LIFERAY_EXTERNAL_URL_CLIENT_EXTENSION_ECOPULSEMICROSERVICE}"
+                        }
+                    },
+                    f,
+                )
         mock_response = MagicMock()
         mock_response.read.side_effect = [
             json.dumps({"items": [{"id": "20124"}]}).encode("utf-8"),
@@ -486,7 +493,73 @@ class TestFragments(unittest.TestCase):
             )
         patch_req = mock_urlopen.call_args_list[-1][0][0]
         payload = json.loads(patch_req.data.decode("utf-8"))
+        if whole_config:
+            return payload["definition"]["config"], asked
         return payload["definition"]["config"]["microserviceUrl"], asked
+
+    @patch("time.sleep")
+    @patch("urllib.request.urlopen")
+    def test_the_folder_name_spelling_resolves(self, mock_urlopen, _sleep):
+        """LDM-#2585: the sample writes ECOPULSE_MICROSERVICE; the LCP id is
+        `ecopulsemicroservice`. Before, the variable never resolved."""
+        import json
+
+        (self.tmp_dir / "client-extensions" / "ecopulse-microservice").mkdir(
+            parents=True
+        )
+        configs_dir = self.tmp_dir / "configs"
+        configs_dir.mkdir(parents=True, exist_ok=True)
+        with open(configs_dir / "fragment-overrides.json", "w") as f:
+            json.dump(
+                {
+                    "grid-monitor": {
+                        "microserviceUrl": "${LIFERAY_EXTERNAL_URL_CLIENT_EXTENSION_ECOPULSE_MICROSERVICE}"
+                    }
+                },
+                f,
+            )
+        url, _asked = self._patched_microservice_url(
+            mock_urlopen, "127.0.0.1:3008\n", write_overrides=False
+        )
+        self.assertEqual("http://localhost:3008", url)
+
+    @patch("time.sleep")
+    @patch("urllib.request.urlopen")
+    def test_an_unresolved_variable_is_never_written(self, mock_urlopen, _sleep):
+        """LDM-#2586: the literal ${...} reached the page after a restart."""
+        import json
+
+        configs_dir = self.tmp_dir / "configs"
+        configs_dir.mkdir(parents=True, exist_ok=True)
+        with open(configs_dir / "fragment-overrides.json", "w") as f:
+            json.dump(
+                {
+                    "grid-monitor": {
+                        "microserviceUrl": "${LIFERAY_EXTERNAL_URL_CLIENT_EXTENSION_NOPE}",
+                        "title": "Grid",
+                    }
+                },
+                f,
+            )
+        with patch("ldm_core.runtime.fragments.UI") as ui:
+            config, _asked = self._patched_microservice_url(
+                mock_urlopen, "", write_overrides=False, whole_config=True
+            )
+        self.assertNotIn("microserviceUrl", config)
+        self.assertEqual("Grid", config.get("title"))
+        warned = " ".join(str(c.args[0]) for c in ui.warning.call_args_list)
+        self.assertIn("LIFERAY_EXTERNAL_URL_CLIENT_EXTENSION_NOPE", warned)
+
+    def test_drop_unresolved_keeps_resolved_and_drops_nested_unresolved(self):
+        fragments = self.handler.handler.fragments
+        with patch("ldm_core.runtime.fragments.UI"):
+            cleaned = fragments._drop_unresolved(
+                {
+                    "a": {"url": "http://localhost:3008", "x": {"y": "${MISSING}"}},
+                    "b": {"only": "${MISSING}"},
+                }
+            )
+        self.assertEqual({"a": {"url": "http://localhost:3008"}}, cleaned)
 
     @patch("time.sleep")
     @patch("urllib.request.urlopen")

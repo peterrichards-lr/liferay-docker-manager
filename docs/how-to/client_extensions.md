@@ -266,7 +266,13 @@ Waiting for 3 batch import task(s) to finish before deploying site initializer(s
 ```
 
 The wait is bounded at five minutes; past that the initializer is deployed
-anyway, with a warning. A task the log reports as failed (`Unable to update
+anyway, with a warning.
+
+Fragment overrides are then applied only once each held-back initializer has
+finished its site -- Liferay logs `Initialized <site> for group <id> in <n> ms`
+-- because an initializer imports its pages over whatever was patched before
+it ([LDM-#2587](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2587)).
+This wait is bounded at five minutes as well. A task the log reports as failed (`Unable to update
 batch engine import task`) is warned about, since an initializer that uses
 what it imports may come out incomplete.
 

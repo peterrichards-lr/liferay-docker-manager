@@ -223,6 +223,20 @@ class _HydrationCase(unittest.TestCase):
         # The real service, as `manager.workspace` is on a real manager -- so
         # the OAuth rewrite exercised below is the shipped one, not a mock.
         self.manager.workspace = self.service
+        # No portal log here: these cases are about staging and copying the
+        # zips. The waits that read Liferay's log (LDM-#2578, LDM-#2587) are
+        # covered in test_batch_before_site_initializers.py.
+        no_log = patch(
+            "ldm_core.workspace.site_initializers._read_portal_log", return_value=""
+        )
+        no_log.start()
+        self.addCleanup(no_log.stop)
+        no_start = patch(
+            "ldm_core.workspace.site_initializers._portal_started_at",
+            return_value=None,
+        )
+        no_start.start()
+        self.addCleanup(no_start.stop)
 
         self.paths = {
             "root": self.project,

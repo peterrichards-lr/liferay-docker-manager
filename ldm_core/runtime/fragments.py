@@ -346,6 +346,18 @@ class FragmentsService(BaseHandler):
                                     expansion_env[ext_k] = (
                                         f"http://localhost:{host_port}"
                                     )
+                                # LDM-#2585: also under the extension's folder
+                                # name. The id is the LCP id, which routinely
+                                # drops the hyphens (`ecopulsemicroservice`),
+                                # while an override author writes the folder
+                                # name (`ECOPULSE_MICROSERVICE`).
+                                for alias in self._folder_name_aliases(paths, ext_id):
+                                    alias_k = (
+                                        "LIFERAY_EXTERNAL_URL_CLIENT_EXTENSION_" + alias
+                                    )
+                                    expansion_env.setdefault(
+                                        alias_k, expansion_env[ext_k]
+                                    )
 
                             expansion_env[k] = v
             except Exception as e:
@@ -355,6 +367,7 @@ class FragmentsService(BaseHandler):
                 )
 
         overrides = self._expand_vars(overrides, expansion_env)
+        overrides = self._drop_unresolved(overrides)
 
         auth_string = f"{admin_email}:{admin_pass}"
         auth_b64 = base64.b64encode(auth_string.encode("utf-8")).decode("utf-8")
@@ -833,6 +846,82 @@ class FragmentsService(BaseHandler):
             return False
 
         return str(res.get("status", "")).lower() == "success"
+
+    @staticmethod
+    def _folder_name_aliases(paths, ext_id):
+        """Folder-name spellings of the extension ``ext_id``. LDM-#2585.
+
+        Matched by the id with hyphens and underscores removed, against the
+        workspace's ``client-extensions/`` folders and the deployed zips.
+        """
+        import re
+        from pathlib import Path
+
+        def norm(name):
+            return re.sub(r"[-_]", "", str(name)).lower()
+
+        wanted = norm(ext_id)
+        names = set()
+        root = paths.get("root")
+        candidates = []
+        if root:
+            candidates.append(Path(root) / "client-extensions")
+        if paths.get("cx"):
+            candidates.append(Path(paths["cx"]))
+        for base in candidates:
+            try:
+                entries = list(Path(base).iterdir())
+            except OSError:
+                continue
+            for entry in entries:
+                name = entry.stem if entry.suffix == ".zip" else entry.name
+                if norm(name) == wanted:
+                    names.add(name.replace("-", "_").upper())
+        names.discard(str(ext_id).replace("-", "_").upper())
+        return sorted(names)
+
+    def _drop_unresolved(self, overrides):
+        """Overrides without any field still holding a ``${...}``. LDM-#2586.
+
+        ``safe_substitute`` leaves an unknown variable in place, and writing
+        that literal into the page breaks what the fragment's own default
+        would have kept working -- the grid map fetched
+        ``${LIFERAY_EXTERNAL_URL_CLIENT_EXTENSION_...}`` after a restart.
+        """
+        import re
+
+        unresolved = re.compile(r"\$\{([^}]+)\}")
+
+        def missing(value):
+            if isinstance(value, str):
+                return unresolved.findall(value)
+            if isinstance(value, dict):
+                return [m for v in value.values() for m in missing(v)]
+            if isinstance(value, list):
+                return [m for v in value for m in missing(v)]
+            return []
+
+        if not isinstance(overrides, dict):
+            return overrides
+        cleaned = {}
+        for fragment, fields in overrides.items():
+            if not isinstance(fields, dict):
+                cleaned[fragment] = fields
+                continue
+            kept = {}
+            for field, value in fields.items():
+                names = missing(value)
+                if names:
+                    UI.warning(
+                        f"Not overriding '{field}' on fragment '{fragment}': "
+                        f"${{{names[0]}}} is not defined, so the fragment keeps "
+                        "its own value."
+                    )
+                    continue
+                kept[field] = value
+            if kept:
+                cleaned[fragment] = kept
+        return cleaned
 
     def _expand_vars(self, obj, expansion_env):
         if isinstance(obj, str):
