@@ -245,6 +245,10 @@ _BATCH_FAILED = "Unable to update batch engine import task"
 #: never logs ``Finished`` (one early-return path in the executor does not).
 BATCH_WAIT_SECONDS = 300
 BATCH_POLL_SECONDS = 5
+#: How long "bundle started, nothing running" must hold, unchanged, before
+#: the initializers go in. A batch extension's tasks may begin just after its
+#: ``STARTED`` line -- measured under 1s in the pre.9 checks.
+BATCH_SETTLE_SECONDS = 10
 
 
 def _plugin_properties(archive: zipfile.ZipFile) -> dict[str, str]:
@@ -301,31 +305,37 @@ def _bundle_started_at(log: str, name: str) -> int | None:
 
 def batch_imports_done(
     log: str, bundles: Sequence[tuple[str | None, int]]
-) -> tuple[bool, int, int]:
-    """``(done, finished, expected)`` for this boot's log. LDM-#2578.
+) -> tuple[bool, int, int, tuple[int, int]]:
+    """``(quiet, finished, expected, signature)`` for this boot's log. LDM-#2578.
 
-    Liferay runs import tasks of its own during startup, before any batch
-    extension starts -- five of them in the pre.8 checks, so a plain count of
-    ``Finished`` lines was met before ``ecopulsebatch`` had started. Only
-    tasks STARTED after the batch bundles' own ``STARTED`` lines count, and
-    every one of those must have finished: a task of Liferay's that starts
-    meanwhile is waited for too, rather than counted in place of ours.
+    ``quiet`` is True when every batch bundle has logged ``STARTED`` and every
+    import task started this boot has finished. ``signature`` changes
+    whenever a task starts or finishes, so the caller can require ``quiet`` to
+    hold, unchanged, for a settle period (see `wait_for_batch_imports`).
+
+    Two orders were measured, and neither can be counted on:
+
+    - pre.8: Liferay runs import tasks of its own at startup, before any batch
+      extension -- five of them -- so a plain count of ``Finished`` lines was
+      met before ``ecopulsebatch`` had started. The ``STARTED`` line is
+      therefore required.
+    - pre.9: a batch extension imports during bundle activation, and
+      ``BundleStartStopLogger`` logs ``STARTED`` only once ``activate()``
+      returns. On one boot the tasks ran after the line; on another they had
+      finished 1 ms before it. So the tasks are not looked for on either side
+      of the line: the line proves the bundle activated, and "nothing still
+      running" (whatever started it) is what makes it safe.
     """
     expected = sum(count for _name, count in bundles)
-    anchors = []
-    for name, _count in bundles:
-        if name is None:
-            anchors.append(0)
-            continue
-        offset = _bundle_started_at(log, name)
-        if offset is None:
-            return False, 0, expected
-        anchors.append(offset)
-    window = log[min(anchors) :] if anchors else log
-    started = set(_BATCH_STARTED.findall(window))
-    finished = set(_BATCH_FINISHED.findall(window)) & started
-    done = len(finished) >= expected and started <= finished
-    return done, len(finished), expected
+    started = set(_BATCH_STARTED.findall(log))
+    finished = set(_BATCH_FINISHED.findall(log))
+    signature = (len(started), len(finished))
+    all_started = all(
+        name is None or _bundle_started_at(log, name) is not None
+        for name, _count in bundles
+    )
+    quiet = all_started and started <= finished
+    return quiet, len(finished & started), expected, signature
 
 
 def _portal_container(project_meta: dict, root: Path) -> tuple[list[str], str]:
@@ -381,6 +391,7 @@ def wait_for_batch_imports(
     project_meta: dict,
     timeout: float = BATCH_WAIT_SECONDS,
     poll: float = BATCH_POLL_SECONDS,
+    settle: float | None = None,
 ) -> bool:
     """Wait until the batch client extensions' import tasks have finished.
 
@@ -393,7 +404,8 @@ def wait_for_batch_imports(
     Counts finished tasks against the data files deployed, rather than
     waiting for "no task running": the tasks run one after another with gaps
     of a few hundred ms between them, when nothing is running yet more is to
-    come. Only tasks after the batch bundles started count (see
+    come. It waits instead until every batch bundle has started and nothing
+    is importing, held unchanged for ``settle`` seconds (see
     `batch_imports_done`). Returns False on timeout; the caller deploys
     anyway, as before.
     """
@@ -401,15 +413,25 @@ def wait_for_batch_imports(
     expected = sum(count for _name, count in bundles)
     if expected == 0:
         return True
+    if settle is None:
+        settle = BATCH_SETTLE_SECONDS
 
     deadline = time.monotonic() + timeout
     announced = False
     warned_failure = False
     # This boot only: an earlier run's imports must not count.
     started_at = _portal_started_at(manager, project_meta, root)
+    quiet_since: float | None = None
+    quiet_signature: tuple[int, int] | None = None
     while True:
         log = _read_portal_log(manager, project_meta, root, started_at)
-        done, finished, _expected = batch_imports_done(log, bundles)
+        quiet, finished, _expected, signature = batch_imports_done(log, bundles)
+        now = time.monotonic()
+        if not quiet or signature != quiet_signature:
+            # Anything starting or finishing restarts the settle period.
+            quiet_since = now if quiet else None
+            quiet_signature = signature if quiet else None
+        done = quiet_since is not None and now - quiet_since >= settle
         if _BATCH_FAILED in log and not warned_failure:
             warned_failure = True
             UI.warning(
@@ -419,11 +441,12 @@ def wait_for_batch_imports(
             )
         if done:
             return True
-        if time.monotonic() >= deadline:
+        if now >= deadline:
             UI.warning(
                 f"Batch imports did not finish within {int(timeout)}s "
-                f"({finished} of {expected} tasks); deploying the site "
-                "initializer(s) anyway."
+                f"({finished} import task(s) finished this boot, "
+                f"{expected} expected from batch extensions); deploying the "
+                "site initializer(s) anyway."
             )
             return False
         if not announced:

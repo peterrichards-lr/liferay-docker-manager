@@ -78,6 +78,21 @@ PRE8_LOG = (
 )
 ECOPULSE = [("ecopulsebatch", 3)]
 
+# e2e-boot2, v2.27.0-pre.9: the batch imported DURING activation, finishing
+# 1 ms before `BundleStartStopLogger` logged STARTED. The pre.9 anchor looked
+# for tasks after the line, found none, and waited the full 300s.
+PRE9_BEFORE_THE_LINE = (
+    started(301)
+    + started(306, FW)
+    + finished(301)
+    + finished(306, FW)
+    + started(307, FW)
+    + finished(307, FW)
+    + started(308, FW)
+    + finished(308, FW)
+    + bundle_started()
+)
+
 
 def _batch_zip(path, files=3, symbolic_name="ecopulsebatch"):
     with zipfile.ZipFile(path, "w") as z:
@@ -130,9 +145,7 @@ class TheLogCheck(unittest.TestCase):
 
     def test_liferays_own_tasks_do_not_count(self):
         """The pre.8 miss: three Finished lines before ecopulsebatch started."""
-        done, finished, expected = batch_imports_done(LIFERAYS_OWN, ECOPULSE)
-        self.assertFalse(done)
-        self.assertEqual((0, 3), (finished, expected))
+        self.assertFalse(batch_imports_done(LIFERAYS_OWN, ECOPULSE)[0])
 
     def test_liferays_own_tasks_all_finished_are_still_not_the_batch(self):
         """Five finished tasks of Liferay's, none of them ecopulsebatch's."""
@@ -152,11 +165,20 @@ class TheLogCheck(unittest.TestCase):
         self.assertFalse(batch_imports_done(log, ECOPULSE)[0])
         self.assertTrue(batch_imports_done(log + finished(1109), ECOPULSE)[0])
 
-    def test_a_task_from_before_the_bundle_finishing_later_does_not_count(self):
-        log = LIFERAYS_OWN + bundle_started() + finished(1104) + finished(1105)
-        done, finished_count, _ = batch_imports_done(log, ECOPULSE)
-        self.assertFalse(done)
-        self.assertEqual(0, finished_count)
+    def test_a_batch_that_finished_before_its_started_line_is_quiet(self):
+        """The pre.9 miss: tasks on either side of the line both count."""
+        self.assertTrue(batch_imports_done(PRE9_BEFORE_THE_LINE, ECOPULSE)[0])
+
+    def test_a_task_still_running_at_the_line_is_waited_for(self):
+        log = started(306, FW) + bundle_started()
+        self.assertFalse(batch_imports_done(log, ECOPULSE)[0])
+        self.assertTrue(batch_imports_done(log + finished(306, FW), ECOPULSE)[0])
+
+    def test_the_signature_moves_when_a_task_starts_or_finishes(self):
+        a = batch_imports_done(PRE8_LOG, ECOPULSE)[3]
+        b = batch_imports_done(PRE8_LOG + started(1109), ECOPULSE)[3]
+        c = batch_imports_done(PRE8_LOG + started(1109) + finished(1109), ECOPULSE)[3]
+        self.assertEqual(3, len({a, b, c}))
 
     def test_every_batch_bundle_must_have_started(self):
         bundles = [*ECOPULSE, ("veridianbatch", 1)]
@@ -201,10 +223,38 @@ class _Project(unittest.TestCase):
 
 class TheWait(_Project):
     def wait(self, **kw):
+        kw.setdefault("settle", 0)
         with patch("time.sleep"):
             return wait_for_batch_imports(
                 self.manager, self.root, self.cx, self.meta, **kw
             )
+
+    def test_the_batch_before_its_line_is_not_a_timeout(self):
+        """pre.9: deployed 5 minutes late. Now on the first quiet read."""
+        _batch_zip(self.cx / "ecopulse-batch.zip")
+        reads = self.logs(PRE9_BEFORE_THE_LINE)
+        with patch("ldm_core.workspace.site_initializers.UI") as ui:
+            self.assertTrue(self.wait(timeout=0))
+        ui.warning.assert_not_called()
+        self.assertEqual(1, len(reads))
+
+    def test_quiet_must_hold_for_the_settle_period(self):
+        """A batch whose tasks begin just after STARTED restarts the clock."""
+        _batch_zip(self.cx / "ecopulse-batch.zip")
+        just_started = LIFERAYS_OWN + finished(1104) + finished(1105) + bundle_started()
+        batch_ran = just_started + "".join(
+            started(n, FW) + finished(n, FW) for n in (1106, 1107, 1108)
+        )
+        reads = self.logs(just_started, batch_ran, batch_ran, batch_ran)
+        clock = iter(range(0, 1000, 5))  # each read is 5s after the last
+        with patch(
+            "ldm_core.workspace.site_initializers.time.monotonic",
+            side_effect=lambda: next(clock),
+        ):
+            self.assertTrue(self.wait(settle=10))
+        # quiet at t=5 (restarted at t=10 when the batch's tasks appeared),
+        # unchanged at t=15 (5s) and t=20 (10s): done on the fourth read.
+        self.assertEqual(4, len(reads))
 
     def test_it_waits_through_liferays_own_tasks_to_the_batch(self):
         _batch_zip(self.cx / "ecopulse-batch.zip")
@@ -236,7 +286,8 @@ class TheWait(_Project):
         with patch("ldm_core.workspace.site_initializers.UI") as ui:
             self.assertFalse(self.wait(timeout=0, poll=0))
         warned = " ".join(str(c.args[0]) for c in ui.warning.call_args_list)
-        self.assertIn("0 of 3", warned)
+        self.assertIn("did not finish", warned)
+        self.assertIn("3 expected", warned)
 
     def test_a_failed_task_is_reported(self):
         _batch_zip(self.cx / "ecopulse-batch.zip", files=1)
@@ -275,7 +326,10 @@ class TheDeploymentWaits(_Project):
             return answers.pop(0) if len(answers) > 1 else answers[0]
 
         self.manager.run_command.side_effect = run
-        with patch("time.sleep"):
+        with (
+            patch("time.sleep"),
+            patch("ldm_core.workspace.site_initializers.BATCH_SETTLE_SECONDS", 0),
+        ):
             deployed = deploy_pending(
                 self.manager, self.root, {"cx": self.cx}, self.meta
             )

@@ -65,6 +65,30 @@ class FragmentsService(BaseHandler):
                 pass
         return timeout
 
+    def _published_host_port(self, docker_prefix, container, container_port):
+        """The host port ``container_port`` is published on, or None. LDM-#2583.
+
+        ``docker port`` prints one line per address, e.g.
+        ``127.0.0.1:3008`` (and ``[::1]:3008``); the port is the same on each.
+        """
+        import re
+
+        try:
+            out = self.manager.run_command(
+                [*docker_prefix, "port", container, str(container_port)],
+                check=False,
+                capture_output=True,
+            )
+        except Exception:
+            return None
+        if not isinstance(out, str):
+            return None
+        for line in out.splitlines():
+            match = re.search(r":(\d+)\s*$", line.strip())
+            if match:
+                return match.group(1)
+        return None
+
     def _patch_fragment_overrides(  # noqa: C901, PLR0912, PLR0915
         self, project_meta, paths, timeout=None
     ):
@@ -305,8 +329,22 @@ class FragmentsService(BaseHandler):
                                         f"{scheme}://{ext_id}.{host_name}"
                                     )
                                 else:
+                                    # LDM-#2583: the PUBLISHED port. The
+                                    # route carries the container port, which
+                                    # equals the host port only for the first
+                                    # project; a second one is remapped
+                                    # (LDM-#1987) and pointed at the first
+                                    # project's service.
+                                    host_port = (
+                                        self._published_host_port(
+                                            docker_prefix,
+                                            f"{project_name}-{ext_id}",
+                                            ext_port,
+                                        )
+                                        or ext_port
+                                    )
                                     expansion_env[ext_k] = (
-                                        f"http://localhost:{ext_port}"
+                                        f"http://localhost:{host_port}"
                                     )
 
                             expansion_env[k] = v
