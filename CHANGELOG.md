@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.0-pre.10] - 2026-12-02
+
+### Fixed
+
+- **The pre.9 batch wait could time out when a batch extension imported during its own activation** (LDM-#2578). Liferay logs a bundle's `STARTED` line only once its activation returns, and a batch extension may import before it: on one pre.9 boot the three tasks finished 1 ms before the line, the wait found none after it, and the site initializers were deployed 5 minutes late. The wait no longer looks for the tasks on either side of the line: it deploys once every batch bundle has started and every import task started this boot has finished, held unchanged for ten seconds.
+- **A second project's fragments were pointed at the first project's client extension service** (LDM-#2583). On `localhost`, `LIFERAY_EXTERNAL_URL_CLIENT_EXTENSION_*` used the extension's container port, which is its host port only for the first project; a second project's ports are remapped (`3008` for `3001`), so its grid map showed the first project's metrics. The published port is now read from Docker.
+
 ## [v2.27.0-pre.9] - 2026-12-02
 
 ### Fixed
