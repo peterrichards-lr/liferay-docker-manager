@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.0-pre.12] - 2026-12-02
+
+### Fixed
+
+- **A client extension on an image without `curl` was never healthy, and lost its Traefik route** (LDM-#2591). An `httpGet` readiness or liveness probe became the healthcheck `curl -f ...`; the samples' `node:22-slim` images have only `node`, so the check failed on `curl: executable file not found`, Docker marked the container unhealthy, and Traefik dropped it. On a custom-host or SSL project the extension then answered 404 -- three of the four sample services, so the grid map fell back to mock data. The check now tries `curl`, then `wget`, then Node's `fetch`.
+
 ## [v2.27.0-pre.11] - 2026-12-02
 
 ### Fixed
