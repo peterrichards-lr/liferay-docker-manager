@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.0-pre.11] - 2026-12-02
+
+### Fixed
+
+- **Fragment overrides were applied before held-back site initializers finished, and were overwritten** (LDM-#2587). Deploying an initializer only copies its zip; on the pre.10 checks `ldm run` returned 27 seconds before EcoPulse imported its pages over the patched fragment. Overrides now wait until each held-back initializer has logged `Initialized <site> ... in <n> ms`, bounded at five minutes.
+- **An override variable named after the extension's folder never resolved** (LDM-#2585). Variables were named only after the LCP id (`ECOPULSEMICROSERVICE`), while the sample's override, like the docs' own example, uses the folder name (`ECOPULSE_MICROSERVICE`). Both are now defined.
+- **An unresolved `${...}` in a fragment override was written to the page literally** (LDM-#2586), breaking the grid map's fetch URL after `ldm restart`. Such a field is now left out, the fragment keeps its own value, and LDM warns.
+
 ## [v2.27.0-pre.10] - 2026-12-02
 
 ### Fixed
