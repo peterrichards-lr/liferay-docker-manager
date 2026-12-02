@@ -5,8 +5,11 @@ rendered its fragment defaults, because the held-back site initializer was
 deployed while `ecopulse-batch` was still importing the object definitions
 its display pages map to.
 
-The log lines below are verbatim from a failing run (DXP 2026.q1.14-lts), and
-the batch zip has the layout of the real `ecopulse-batch.zip`.
+The first fix counted `Finished` lines, and the pre.8 checks showed that
+Liferay runs import tasks of its own at startup -- five, before
+`ecopulsebatch` had even started -- so the count was met by the wrong tasks.
+`PRE8_LOG` below is that boot, verbatim apart from elided neighbours; the batch
+zip has the layout and properties of the real `ecopulse-batch.zip`.
 """
 
 import tempfile
@@ -16,55 +19,162 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from ldm_core.workspace.site_initializers import (
+    batch_bundles,
+    batch_imports_done,
     deferred_dir,
     deploy_pending,
     expected_batch_tasks,
     wait_for_batch_imports,
 )
 
-STARTED = (
-    "2026-11-30 08:54:{s} INFO  [SystemExecutorServiceUtil-3]"
-    "[BatchEngineImportTaskExecutorImpl:106] Started batch engine import task {n}\n"
+_EXEC = "INFO  [{thread}][BatchEngineImportTaskExecutorImpl:{line}] "
+
+
+def started(n, thread="SystemExecutorServiceUtil-4"):
+    return (
+        f"2026-12-02 09:59:13.291 {_EXEC.format(thread=thread, line=106)}"
+        f"Started batch engine import task {n}\n"
+    )
+
+
+def finished(n, thread="SystemExecutorServiceUtil-4"):
+    return (
+        f"2026-12-02 09:59:16.903 {_EXEC.format(thread=thread, line=195)}"
+        f"Finished batch engine import task {n} in 3603ms\n"
+    )
+
+
+def bundle_started(name="ecopulsebatch"):
+    return (
+        "2026-12-02 09:59:20.958 INFO  [fileinstall-directory-watcher]"
+        f"[BundleStartStopLogger:66] STARTED {name}_7.4.13 [1515]\n"
+    )
+
+
+FW = "fileinstall-directory-watcher"
+
+# e2e-boot, v2.27.0-pre.8: Liferay's own tasks 1101-1105, then ecopulsebatch.
+LIFERAYS_OWN = (
+    started(1101)
+    + finished(1101)
+    + started(1102)
+    + started(1103)
+    + finished(1102)
+    + finished(1103)
+    + started(1104)
+    + started(1105)
 )
-FINISHED = (
-    "2026-11-30 08:54:{s} INFO  [SystemExecutorServiceUtil-3]"
-    "[BatchEngineImportTaskExecutorImpl:195] Finished batch engine import task {n} "
-    "in 4061ms\n"
+PRE8_LOG = (
+    LIFERAYS_OWN
+    + bundle_started()
+    + started(1106, FW)
+    + finished(1106, FW)
+    + started(1107, FW)
+    + finished(1107, FW)
+    + started(1108, FW)
+    + finished(1108, FW)
+    + finished(1104)
+    + finished(1105)
 )
-BOOT = "2026-11-30 08:54:30.000 INFO  [main][StartupHelperUtil:76] Server startup\n"
+ECOPULSE = [("ecopulsebatch", 3)]
 
 
-def started(n):
-    return STARTED.format(s="42.941", n=n)
-
-
-def finished(n):
-    return FINISHED.format(s="47.004", n=n)
-
-
-def _batch_zip(path, files=3):
+def _batch_zip(path, files=3, symbolic_name="ecopulsebatch"):
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("ecopulse-batch.client-extension-config.json", "{}")
         z.writestr("LCP.json", '{"id": "ecopulsebatch"}')
-        z.writestr("WEB-INF/liferay-plugin-package.properties", "name=x\n")
+        z.writestr(
+            "WEB-INF/liferay-plugin-package.properties",
+            "#Wed Nov 25 13:59:23 UTC 2026\n"
+            f"Bundle-SymbolicName={symbolic_name}\n"
+            "Liferay-Client-Extension-Batch=batch/\n"
+            "module-group-id=liferay\nname=ecopulse-batch\n",
+        )
         z.writestr("Dockerfile", "FROM scratch\n")
-        names = [
-            "01-object-definition",
-            "02-workflow-definition",
-            "03-sxp-blueprint",
-            "04-extra",
-        ]
+        names = ["01-object-definition", "02-workflow-definition", "03-sxp-blueprint"]
         for name in names[:files]:
             z.writestr(f"batch/{name}.batch-engine-data.json", "{}")
 
 
 def _plain_zip(path):
     with zipfile.ZipFile(path, "w") as z:
-        z.writestr("WEB-INF/liferay-plugin-package.properties", "name=x\n")
+        z.writestr(
+            "WEB-INF/liferay-plugin-package.properties",
+            "Bundle-SymbolicName=ecopulsetheme\n"
+            "Liferay-Client-Extension-Frontend=static/\n",
+        )
         z.writestr("static/main.js", "")
+        # A data-file-shaped name outside a declared batch folder is not one.
+        z.writestr("batch/stray.batch-engine-data.json", "{}")
+
+
+class TheBatchBundles(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.cx = Path(self._tmp.name)
+
+    def test_read_from_the_header_and_symbolic_name(self):
+        _batch_zip(self.cx / "ecopulse-batch.zip")
+        _plain_zip(self.cx / "ecopulse-theme.zip")
+        self.assertEqual(ECOPULSE, batch_bundles(self.cx))
+        self.assertEqual(3, expected_batch_tasks(self.cx))
+
+    def test_no_batch_extension_expects_nothing(self):
+        _plain_zip(self.cx / "ecopulse-theme.zip")
+        self.assertEqual(0, expected_batch_tasks(self.cx))
+
+
+class TheLogCheck(unittest.TestCase):
+    """`batch_imports_done` against the pre.8 boot, cut at each moment."""
+
+    def test_liferays_own_tasks_do_not_count(self):
+        """The pre.8 miss: three Finished lines before ecopulsebatch started."""
+        done, finished, expected = batch_imports_done(LIFERAYS_OWN, ECOPULSE)
+        self.assertFalse(done)
+        self.assertEqual((0, 3), (finished, expected))
+
+    def test_liferays_own_tasks_all_finished_are_still_not_the_batch(self):
+        """Five finished tasks of Liferay's, none of them ecopulsebatch's."""
+        log = LIFERAYS_OWN + finished(1104) + finished(1105)
+        self.assertFalse(batch_imports_done(log, ECOPULSE)[0])
+
+    def test_not_done_while_the_batch_runs(self):
+        upto_1107 = PRE8_LOG[: PRE8_LOG.index(started(1108, FW))]
+        self.assertFalse(batch_imports_done(upto_1107, ECOPULSE)[0])
+
+    def test_done_when_its_tasks_have_finished(self):
+        self.assertTrue(batch_imports_done(PRE8_LOG, ECOPULSE)[0])
+
+    def test_a_task_started_after_the_bundle_is_waited_for(self):
+        """Liferay's or another's: whatever started since must have finished."""
+        log = PRE8_LOG + started(1109)
+        self.assertFalse(batch_imports_done(log, ECOPULSE)[0])
+        self.assertTrue(batch_imports_done(log + finished(1109), ECOPULSE)[0])
+
+    def test_a_task_from_before_the_bundle_finishing_later_does_not_count(self):
+        log = LIFERAYS_OWN + bundle_started() + finished(1104) + finished(1105)
+        done, finished_count, _ = batch_imports_done(log, ECOPULSE)
+        self.assertFalse(done)
+        self.assertEqual(0, finished_count)
+
+    def test_every_batch_bundle_must_have_started(self):
+        bundles = [*ECOPULSE, ("veridianbatch", 1)]
+        self.assertFalse(batch_imports_done(PRE8_LOG, bundles)[0])
+        log = PRE8_LOG + bundle_started("veridianbatch") + started(1110, FW)
+        self.assertFalse(batch_imports_done(log, bundles)[0])
+        self.assertTrue(batch_imports_done(log + finished(1110, FW), bundles)[0])
+
+    def test_a_similarly_named_bundle_is_not_the_anchor(self):
+        log = bundle_started("ecopulsebatchextra")
+        for n in (1201, 1202, 1203):
+            log += started(n, FW) + finished(n, FW)
+        self.assertFalse(batch_imports_done(log, ECOPULSE)[0])
 
 
 class _Project(unittest.TestCase):
+    STARTED_AT = "2026-12-02T09:58:00.123456789Z"
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -73,8 +183,6 @@ class _Project(unittest.TestCase):
         self.cx.mkdir(parents=True)
         self.manager = MagicMock()
         self.meta = {"container_name": "proj"}
-
-    STARTED_AT = "2026-11-30T08:54:20.123456789Z"
 
     def logs(self, *answers, started_at=STARTED_AT):
         """Each log read returns the next answer; the last one repeats."""
@@ -91,17 +199,6 @@ class _Project(unittest.TestCase):
         return reads
 
 
-class TheExpectedTaskCount(_Project):
-    def test_one_task_per_batch_data_file(self):
-        _batch_zip(self.cx / "ecopulse-batch.zip")
-        _plain_zip(self.cx / "ecopulse-theme.zip")
-        self.assertEqual(3, expected_batch_tasks(self.cx))
-
-    def test_no_batch_extension_expects_nothing(self):
-        _plain_zip(self.cx / "ecopulse-theme.zip")
-        self.assertEqual(0, expected_batch_tasks(self.cx))
-
-
 class TheWait(_Project):
     def wait(self, **kw):
         with patch("time.sleep"):
@@ -109,52 +206,33 @@ class TheWait(_Project):
                 self.manager, self.root, self.cx, self.meta, **kw
             )
 
-    def test_it_waits_until_every_task_has_finished(self):
+    def test_it_waits_through_liferays_own_tasks_to_the_batch(self):
         _batch_zip(self.cx / "ecopulse-batch.zip")
-        reads = self.logs(
-            BOOT + started(201),
-            BOOT + started(201) + finished(201) + started(202),
-            BOOT + finished(201) + finished(202) + finished(203),
-        )
+        reads = self.logs(LIFERAYS_OWN, LIFERAYS_OWN + bundle_started(), PRE8_LOG)
         self.assertTrue(self.wait())
-        self.assertEqual(3, len(reads), "returned before the third task finished")
+        self.assertEqual(3, len(reads), "returned before the batch had finished")
         self.assertEqual(
             ["docker", "logs", "--since", self.STARTED_AT, "proj"], reads[0]
         )
 
     def test_only_this_boots_log_is_read(self):
         """A restarted container's log holds earlier runs' finished tasks."""
-        _batch_zip(self.cx / "ecopulse-batch.zip", files=1)
-        reads = self.logs(finished(201))
+        _batch_zip(self.cx / "ecopulse-batch.zip")
+        reads = self.logs(PRE8_LOG)
         self.wait()
         self.assertTrue(reads)
         for argv in reads:
             self.assertEqual(self.STARTED_AT, argv[argv.index("--since") + 1])
 
     def test_without_a_start_time_the_whole_log_is_read(self):
-        _batch_zip(self.cx / "ecopulse-batch.zip", files=1)
-        reads = self.logs(finished(201), started_at="Error: No such object")
+        _batch_zip(self.cx / "ecopulse-batch.zip")
+        reads = self.logs(PRE8_LOG, started_at="Error: No such object")
         self.assertTrue(self.wait())
         self.assertEqual(["docker", "logs", "proj"], reads[0])
 
-    def test_started_lines_alone_do_not_count(self):
-        _batch_zip(self.cx / "ecopulse-batch.zip", files=1)
-        reads = self.logs(started(201), started(201) + finished(201))
-        self.assertTrue(self.wait())
-        self.assertEqual(2, len(reads))
-
-    def test_the_thread_name_does_not_matter(self):
-        _batch_zip(self.cx / "ecopulse-batch.zip", files=1)
-        self.logs(
-            "2026-11-30 09:10:01.000 INFO  [Refresh Thread: Equinox Container: "
-            "19e9eb3a-0000][BatchEngineImportTaskExecutorImpl:195] Finished batch "
-            "engine import task 204 in 12ms\n"
-        )
-        self.assertTrue(self.wait())
-
-    def test_a_task_that_never_finishes_times_out(self):
+    def test_a_batch_that_never_starts_times_out(self):
         _batch_zip(self.cx / "ecopulse-batch.zip")
-        self.logs(started(201))
+        self.logs(LIFERAYS_OWN + finished(1104) + finished(1105))
         with patch("ldm_core.workspace.site_initializers.UI") as ui:
             self.assertFalse(self.wait(timeout=0, poll=0))
         warned = " ".join(str(c.args[0]) for c in ui.warning.call_args_list)
@@ -163,9 +241,11 @@ class TheWait(_Project):
     def test_a_failed_task_is_reported(self):
         _batch_zip(self.cx / "ecopulse-batch.zip", files=1)
         self.logs(
-            "2026-11-30 08:54:44.000 ERROR [SystemExecutorServiceUtil-3]"
-            "[BatchEngineImportTaskExecutorImpl:180] Unable to update batch engine "
-            "import task {batchEngineImportTaskId=201}\n" + finished(201)
+            bundle_started()
+            + started(1106, FW)
+            + "2026-12-02 09:59:21.400 ERROR [fileinstall-directory-watcher]"
+            "[BatchEngineImportTaskExecutorImpl:180] Unable to update batch "
+            "engine import task {batchEngineImportTaskId=1106}\n" + finished(1106, FW)
         )
         with patch("ldm_core.workspace.site_initializers.UI") as ui:
             self.assertTrue(self.wait())
@@ -186,11 +266,7 @@ class TheDeploymentWaits(_Project):
         _plain_zip(staged / "ecopulse-site-initializer.zip")
         landed = self.cx / "ecopulse-site-initializer.zip"
         seen_early = []
-        answers = [
-            started(201),
-            finished(201) + finished(202) + started(203),
-            finished(201) + finished(202) + finished(203),
-        ]
+        answers = [LIFERAYS_OWN, LIFERAYS_OWN + bundle_started(), PRE8_LOG]
 
         def run(argv, **_kw):
             if "inspect" in argv:
