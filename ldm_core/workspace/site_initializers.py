@@ -41,6 +41,7 @@ import json
 import re
 import time
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -212,20 +213,27 @@ def pending(root: Path) -> list[Path]:
     return sorted(target_dir.glob("*.zip"))
 
 
-#: One task per data file: a batch client extension's zip carries them under
-#: ``batch/``. Read out of a real built artifact --
-#: ``ldm-cx-samples/client-extensions/ecopulse-batch`` ships three
-#: (``01-object-definition``, ``02-workflow-definition``, ``03-sxp-blueprint``)
-#: and Liferay logs three import tasks for it.
+#: One task per data file. A batch client extension names its data folder in
+#: ``Liferay-Client-Extension-Batch`` and its bundle in ``Bundle-SymbolicName``
+#: (``WEB-INF/liferay-plugin-package.properties``). Read out of the real
+#: ``ecopulse-batch.zip``: ``Bundle-SymbolicName=ecopulsebatch``,
+#: ``Liferay-Client-Extension-Batch=batch/``, three data files, three tasks.
+BATCH_HEADER = "Liferay-Client-Extension-Batch"
 BATCH_DATA_SUFFIX = ".batch-engine-data.json"
 
 #: ``BatchEngineImportTaskExecutorImpl`` logs, at INFO (DXP 2026.q1.14-lts)::
 #:
+#:   ... [SystemExecutorServiceUtil-3][BatchEngineImportTaskExecutorImpl:106]
+#:   Started batch engine import task 201
 #:   ... [SystemExecutorServiceUtil-3][BatchEngineImportTaskExecutorImpl:195]
 #:   Finished batch engine import task 201 in 4061ms
 #:
 #: The thread name and the line number vary, so neither is matched. It logs
 #: ``Finished`` even when the task failed -- after logging the ERROR below.
+_BATCH_STARTED = re.compile(
+    r"BatchEngineImportTaskExecutorImpl\b[^\]]*\]\s*"
+    r"Started batch engine import task (\d+)"
+)
 _BATCH_FINISHED = re.compile(
     r"BatchEngineImportTaskExecutorImpl\b[^\]]*\]\s*"
     r"Finished batch engine import task (\d+)"
@@ -239,20 +247,85 @@ BATCH_WAIT_SECONDS = 300
 BATCH_POLL_SECONDS = 5
 
 
-def expected_batch_tasks(cx_dir: Path) -> int:
-    """How many batch import tasks the deployed client extensions will run."""
-    total = 0
+def _plugin_properties(archive: zipfile.ZipFile) -> dict[str, str]:
+    try:
+        raw = archive.read(PLUGIN_PACKAGE_PROPERTIES).decode("utf-8", errors="replace")
+    except KeyError:
+        return {}
+    props: dict[str, str] = {}
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, _, value = stripped.partition("=")
+        props[key.strip()] = value.strip()
+    return props
+
+
+def batch_bundles(cx_dir: Path) -> list[tuple[str | None, int]]:
+    """``(Bundle-SymbolicName, data files)`` for each deployed batch extension."""
+    bundles: list[tuple[str | None, int]] = []
     for archive_path in sorted(Path(cx_dir).glob("*.zip")):
         try:
             with zipfile.ZipFile(archive_path, "r") as archive:
-                total += sum(
+                props = _plugin_properties(archive)
+                folder = props.get(BATCH_HEADER)
+                if not folder:
+                    continue
+                folder = folder.rstrip("/") + "/"
+                count = sum(
                     1
                     for name in archive.namelist()
-                    if name.startswith("batch/") and name.endswith(BATCH_DATA_SUFFIX)
+                    if name.startswith(folder) and name.endswith(BATCH_DATA_SUFFIX)
                 )
         except Exception:
             continue
-    return total
+        if count:
+            bundles.append((props.get("Bundle-SymbolicName") or None, count))
+    return bundles
+
+
+def expected_batch_tasks(cx_dir: Path) -> int:
+    """How many batch import tasks the deployed client extensions will run."""
+    return sum(count for _name, count in batch_bundles(cx_dir))
+
+
+def _bundle_started_at(log: str, name: str) -> int | None:
+    """Offset of ``STARTED <name>_<version>`` in ``log``, or None."""
+    match = re.search(
+        r"BundleStartStopLogger\b[^\]]*\]\s*STARTED " + re.escape(name) + r"_",
+        log,
+    )
+    return match.start() if match else None
+
+
+def batch_imports_done(
+    log: str, bundles: Sequence[tuple[str | None, int]]
+) -> tuple[bool, int, int]:
+    """``(done, finished, expected)`` for this boot's log. LDM-#2578.
+
+    Liferay runs import tasks of its own during startup, before any batch
+    extension starts -- five of them in the pre.8 checks, so a plain count of
+    ``Finished`` lines was met before ``ecopulsebatch`` had started. Only
+    tasks STARTED after the batch bundles' own ``STARTED`` lines count, and
+    every one of those must have finished: a task of Liferay's that starts
+    meanwhile is waited for too, rather than counted in place of ours.
+    """
+    expected = sum(count for _name, count in bundles)
+    anchors = []
+    for name, _count in bundles:
+        if name is None:
+            anchors.append(0)
+            continue
+        offset = _bundle_started_at(log, name)
+        if offset is None:
+            return False, 0, expected
+        anchors.append(offset)
+    window = log[min(anchors) :] if anchors else log
+    started = set(_BATCH_STARTED.findall(window))
+    finished = set(_BATCH_FINISHED.findall(window)) & started
+    done = len(finished) >= expected and started <= finished
+    return done, len(finished), expected
 
 
 def _portal_container(project_meta: dict, root: Path) -> tuple[list[str], str]:
@@ -317,12 +390,15 @@ def wait_for_batch_imports(
     published loses its mappings -- seen as EcoPulse's Energy Sector page
     rendering "Sector Name" in 2 of 7 boots.
 
-    Counts ``Finished`` lines against the data files deployed, rather than
+    Counts finished tasks against the data files deployed, rather than
     waiting for "no task running": the tasks run one after another with gaps
     of a few hundred ms between them, when nothing is running yet more is to
-    come. Returns False on timeout; the caller deploys anyway, as before.
+    come. Only tasks after the batch bundles started count (see
+    `batch_imports_done`). Returns False on timeout; the caller deploys
+    anyway, as before.
     """
-    expected = expected_batch_tasks(cx_dir)
+    bundles = batch_bundles(cx_dir)
+    expected = sum(count for _name, count in bundles)
     if expected == 0:
         return True
 
@@ -333,7 +409,7 @@ def wait_for_batch_imports(
     started_at = _portal_started_at(manager, project_meta, root)
     while True:
         log = _read_portal_log(manager, project_meta, root, started_at)
-        finished = set(_BATCH_FINISHED.findall(log))
+        done, finished, _expected = batch_imports_done(log, bundles)
         if _BATCH_FAILED in log and not warned_failure:
             warned_failure = True
             UI.warning(
@@ -341,12 +417,12 @@ def wait_for_batch_imports(
                 "log: 'Unable to update batch engine import task'). Site "
                 "initializers that use what it imports may be incomplete."
             )
-        if len(finished) >= expected:
+        if done:
             return True
         if time.monotonic() >= deadline:
             UI.warning(
                 f"Batch imports did not finish within {int(timeout)}s "
-                f"({len(finished)} of {expected} tasks); deploying the site "
+                f"({finished} of {expected} tasks); deploying the site "
                 "initializer(s) anyway."
             )
             return False
