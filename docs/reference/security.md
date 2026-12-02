@@ -10,6 +10,8 @@ LDM binds certain infrastructure components to `0.0.0.0` (all interfaces) instea
 - **Gogo Shell Exposure**: To allow telnet access to the Liferay OSGi console, the Gogo shell listener is bound to `0.0.0.0` inside the container network.
 - **Wildcard Port Verification**: When checking if a port is available on the host (in `check_port`), LDM binds a test socket to the address it was asked about -- `0.0.0.0` for the shared infrastructure ports, so that a conflict on any local interface is caught rather than only the one LDM happens to probe. This prevents port allocation conflicts when starting proxy and database containers. The bind test alone is **not** sufficient, and previously this entry claimed a guarantee it does not have: Windows permits a bind to `127.0.0.1:P` to succeed while another socket holds `0.0.0.0:P`, which is exactly how Docker Desktop publishes a container port. LDM-#1417 therefore added a connect probe that runs *before* the bind and treats a reachable listener as conclusive. That probe makes an outbound connection to the port under test and closes it immediately -- it never listens, so it adds no exposure of its own.
 
+**Not among them: client extension services.** A service client extension on a project without SSL publishes a host port so a browser on this machine can reach it. That port is bound where Liferay's own port is -- the project host name's resolved address, or `127.0.0.1` -- never `0.0.0.0`. Until LDM-#2581 it was `0.0.0.0`, which exposed extensions that take object and workflow action calls, and hold OAuth credentials, to the whole local network while the portal stayed on loopback. To publish them more widely on purpose, set `bind_ip` in the project's meta.
+
 **Mitigation**: These bindings are only active while the LDM stack is running. In a standard home/office network, this exposure is limited to the local subnet. Users requiring stricter isolation should use a firewall or VPN.
 
 ## 2. Ignored Security Scans (Bandit/Audit Disclosures)
@@ -231,4 +233,4 @@ f7e5b56e5e4e6e94fe5de5424e66fef84be863f385
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-25* | *Last Reviewed: 2026-11-25*
+*Last Updated: 2026-12-02* | *Last Reviewed: 2026-12-02*
