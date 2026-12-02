@@ -208,6 +208,57 @@ class StatusReportsOnlyThisProjectsTunnel(_Start):
         self.assertIsNone(payload["public_url"])
         self.assertFalse(payload["active"])
 
+    def test_the_subdomain_the_client_was_started_with_comes_first(self, _run):
+        """The gateway may lease another name; the project records the requested one."""
+        from ldm_core.handlers.share_status_json import live_tunnel_subdomain
+
+        api = {
+            "info": {
+                "client_subdomain": "e2e-boot",
+                "subdomain": {"assigned": "e2e-boot-x7", "requested": "e2e-boot"},
+            },
+            "state": {"assigned": "e2e-boot-x7"},
+        }
+        self.assertEqual("e2e-boot", live_tunnel_subdomain(api))
+
+    def test_json_status_is_not_active_when_the_client_says_not_running(self, mock_run):
+        """LDM-#2573: the installed client answers for a tunnel that is not there."""
+        from ldm_core.handlers.share_status_json import build_share_status_payload
+
+        self.meta = {"share_subdomain": "e2e-boot2", "share_provider": "lfr-tunnel"}
+        self.service._get_tunnel_api_state = MagicMock(return_value=self.OTHER)  # type: ignore[method-assign]
+        self.service._get_binary_path = MagicMock(return_value=__file__)  # type: ignore[method-assign]
+        mock_run.return_value = _completed(stdout='{"running": false}')
+        payload = build_share_status_payload(self.service, "proj")
+        self.assertTrue(
+            any("-status-json" in c.args[0] for c in mock_run.call_args_list),
+            "the installed client must have been asked",
+        )
+        self.assertFalse(payload["active"])
+        self.assertIsNone(payload["source"])
+        self.assertEqual(payload["status"], "inactive")
+
+    def test_json_status_is_active_when_the_client_reports_its_tunnel(self, mock_run):
+        from ldm_core.handlers.share_status_json import build_share_status_payload
+
+        self.meta = {"share_subdomain": "e2e-boot2", "share_provider": "lfr-tunnel"}
+        self.service._get_tunnel_api_state = MagicMock(return_value={})  # type: ignore[method-assign]
+        self.service._get_binary_path = MagicMock(return_value=__file__)  # type: ignore[method-assign]
+        mock_run.return_value = _completed(
+            stdout=json.dumps(
+                {
+                    "running": True,
+                    "status": "healthy",
+                    "connection_state": "connected",
+                    "public_urls": ["https://e2e-boot2.lfr-demo.online"],
+                }
+            )
+        )
+        payload = build_share_status_payload(self.service, "proj")
+        self.assertTrue(payload["active"])
+        self.assertEqual(payload["source"], "native-client")
+        self.assertEqual(payload["public_url"], "https://e2e-boot2.lfr-demo.online")
+
     def test_json_status_reports_this_projects_own_tunnel(self, mock_run):
         from ldm_core.handlers.share_status_json import build_share_status_payload
 

@@ -4444,7 +4444,7 @@ def safe_rmtree(path):
             raise e
 
 
-def helper_container_flags(purpose):
+def helper_container_flags(purpose, name=None):
     """`docker run` flags marking a container as an LDM throwaway (LDM-#1506).
 
     LDM runs short-lived alpine containers to chown volumes, probe writability
@@ -4465,17 +4465,49 @@ def helper_container_flags(purpose):
         purpose (str): short slug for what the helper does, e.g. "chown".
             Surfaces in `docker ps --filter label=...` so a stray explains
             itself.
+        name (str | None): an explicit container name, so a caller can
+            remove the container itself when the run times out before it
+            starts (LDM-#2574). See `remove_helper_container`.
 
     Returns:
         list[str]: flags to splice in after "run".
     """
-    return [
+    flags = [
         "--rm",
         "--label",
         "com.liferay.ldm.managed=true",
         "--label",
         f"com.liferay.ldm.helper={purpose}",
     ]
+    if name:
+        flags += ["--name", name]
+    return flags
+
+
+def helper_container_name(purpose):
+    """A unique name for one helper run, e.g. ``ldm-helper-chown-1a2b3c4d5e6f``."""
+    import uuid
+
+    return f"ldm-helper-{purpose}-{uuid.uuid4().hex[:12]}"
+
+
+def remove_helper_container(name, docker_prefix=None):
+    """Remove a helper container by name; never raises (LDM-#2574).
+
+    `--rm` fires only when a container EXITS. A `docker run` cut off by its
+    timeout while the daemon is still creating the container leaves it in
+    `created` state for good -- found after the v2.27.0-pre.7 share checks,
+    where three projects started one after another and a 15s chown helper ran
+    out of time. Removing it by the name it was given is exact: it cannot
+    touch another run's helper, which a label sweep could.
+    """
+    with contextlib.suppress(Exception):
+        run_command(
+            [*(docker_prefix or ["docker"]), "rm", "-f", name],
+            check=False,
+            capture_output=True,
+            timeout=15,
+        )
 
 
 LDM_VOLUME_LABEL_MANAGED = "com.liferay.ldm.managed"
@@ -4690,13 +4722,14 @@ def reclaim_volume_permissions(
     # (the remote-mapped case), and re-wrapping it in a local Path type
     # would resolve it against this host's path conventions instead.
     mount_source = str(path) if is_remote else Path(path).as_posix()
+    helper_name = helper_container_name("chown")
 
     try:
         res = run_command(
             [
                 *(docker_prefix or ["docker"]),
                 "run",
-                *helper_container_flags("chown"),
+                *helper_container_flags("chown", name=helper_name),
                 "-v",
                 f"{mount_source}:/workspace",
                 "alpine",
@@ -4717,9 +4750,14 @@ def reclaim_volume_permissions(
         # would stop LDM deleting a project directory on precisely the
         # external drives this helper exists to serve. The honest signal goes
         # to the user instead; the control flow is unchanged.
+        if res is None:
+            # LDM-#2574: timed out or failed -- possibly before the container
+            # started, when `--rm` never fires.
+            remove_helper_container(helper_name, docker_prefix)
         _verify_reclaimed_mode(res, path, chmod_val)
         return res is not None
     except Exception:
+        remove_helper_container(helper_name, docker_prefix)
         return False
 
 
