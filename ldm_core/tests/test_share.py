@@ -2053,8 +2053,10 @@ class TestDryRunNeedsNoClientOrToken(unittest.TestCase):
         self._start(subdomain="peters", domain="lfr-demo.se")
 
     def _planned_url_line(self, notes):
-        """The "Public URL" note, with UI's mocked colour constants removed."""
-        lines = [n for n in notes if "Public URL" in n]
+        """The "Will share at" note, with UI's mocked colour constants removed.
+
+        LDM-#2552: it read "Public URL" before the tunnel existed."""
+        lines = [n for n in notes if "Will share at" in n]
         self.assertEqual(len(lines), 1, f"expected one planned-URL line: {notes}")
         return lines[0]
 
@@ -2500,7 +2502,7 @@ class TestAddressProvenance(unittest.TestCase):
                 provider="lfr-tunnel", subdomain="peters", domain="lfr-demo.se"
             )
         notes = "\n".join(str(c[0][0]) for c in mock_ui.info.call_args_list)
-        self.assertIn("Public URL", notes)
+        self.assertIn("Will share at", notes)
         self.assertIn("subdomain 'peters' from the command line", notes)
         self.assertIn("domain 'lfr-demo.se' from --domain", notes)
 

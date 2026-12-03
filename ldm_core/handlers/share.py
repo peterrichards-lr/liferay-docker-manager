@@ -1036,6 +1036,54 @@ class ShareService:
             exit_code=3,
         )
 
+    def _downstream_offline_hint(self, err_msg, project_meta, project_id, ports):
+        """What the project is doing when the gateway says 'Downstream Offline'.
+
+        LDM-#2551. A stopped project is refused before any tunnel starts
+        (`_assert_target_is_running`, LDM-#2009). That check lets a container
+        that is up but still booting through, on purpose, and then the gateway
+        reports only that the port did not answer -- which testers read as
+        "the project isn't running". Ask the project, and name the case.
+
+        Returns a tip for `UI.die`, or None when there is nothing to add.
+        """
+        if not str(err_msg or "").startswith("Downstream Offline") or not project_id:
+            return None
+        meta = project_meta or {}
+        container = (
+            meta.get("liferay_container_name")
+            or meta.get("container_name")
+            or project_id
+        )
+        target = meta.get("target")
+        # State first: an exited container can keep a stale 'healthy'
+        # (LDM-#2429), so health is read only for a running one.
+        state = self.manager.get_container_state(container, target_name=target)
+        if state not in ("running", "restarting"):
+            return (
+                f"Project '{project_id}' is not running (container '{container}' "
+                f"reports '{state}'). Start it, then share again:\n"
+                f"    ldm start {project_id}"
+            )
+        health = self.manager.get_container_status(container, target_name=target)
+        if health == "starting":
+            return (
+                f"Liferay in '{project_id}' is still starting, so nothing answers "
+                "on its port yet. Share again once it is ready:\n"
+                f"    ldm status {project_id}"
+            )
+        if health == "unhealthy":
+            return (
+                f"Liferay in '{project_id}' is failing its healthcheck. "
+                f"See why with:\n    ldm logs {project_id}"
+            )
+        port = str(ports or "8080").split(",")[0].strip()
+        return (
+            f"Project '{project_id}' is running, but nothing answered on port "
+            f"{port} on this machine. Check the port it publishes with "
+            f"'ldm status {project_id}', or name one with --ports."
+        )
+
     def resolve_share_config(  # noqa: C901, PLR0912, PLR0915
         self, project_meta=None, provider=None, domain=None, domain_source=None
     ):
@@ -1885,7 +1933,10 @@ class ShareService:
                 planned_url = f"https://{subdomain}.{share_domain}"
             else:
                 planned_url = self.resolve_public_tunnel_url(subdomain, project_id)
-            UI.info(f"Public URL: {UI.CYAN}{planned_url}{UI.COLOR_OFF}")
+            # LDM-#2552: "Will share at", not "Public URL". The tunnel does not
+            # exist yet, and when it then fails this line stays on screen above
+            # the error, where "Public URL" read as though sharing had worked.
+            UI.info(f"Will share at: {UI.CYAN}{planned_url}{UI.COLOR_OFF}")
             # LDM-#2019: and say where each half came from. Printing only the
             # resolved address answers "what" and leaves "why that one?" to a
             # code read -- which is what the reported confusion cost. The
@@ -1998,7 +2049,13 @@ class ShareService:
                             except Exception:
                                 pass
                             UI.die(
-                                "Unable to establish tunnel connection.", exit_code=3
+                                "Unable to establish tunnel connection.",
+                                # LDM-#2552: say the announced URL is not live.
+                                details=f"Nothing was shared: {planned_url} is not live.",
+                                tip=self._downstream_offline_hint(
+                                    err_msg, project_meta, project_id, ports
+                                ),
+                                exit_code=3,
                             )
                     else:
                         err_out = (
