@@ -5,6 +5,56 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.0] - 2026-12-03
+
+### Added
+
+- **`<project>.localhost` as a named host, with no sudo** (LDM-#2513). A `*.localhost` name resolves to the loopback address on its own (RFC 6761), so LDM edits the hosts file only for custom domains. A bare `--host-name myproj` becomes `myproj.localhost`, and `ldm fork` defaults to `<target>.localhost`.
+
+- **Custom share domains, per project** (LDM-#2503). `ldm share start --domain <host>` requests a domain registered to you, for that project only. It needs Liferay Tunnel v1.52.12 or later. When the gateway refuses (taken, or not registered to you), LDM quotes its message, and a refused share leaves the project's settings as they were (LDM-#2569). The Docker sidecar provider does not support custom domains yet (LDM-#2543).
+
+- **`--json` on `ldm info`, `ldm system doctor` and `ldm share status`** (LDM-#2525). The output is redacted so it is safe to paste into a ticket, and `--json` never prompts. Schemas are in the JSON output reference.
+
+- **Exit code 6, "privileged step required"** (LDM-#2517). Under `-y`, a step that needs sudo stops (or, for cleanup commands, finishes the rest first) and exits 6 instead of prompting.
+
+- **A share checks for the default admin login first** (LDM-#2526). If the instance still accepts the default credentials, an interactive share asks and `-y` exits 1. `--allow-default-credentials` overrides it.
+
+- **The share sidecar fails over between gateways** (LDM-#2536). On `lfr-tunnel` images v1.52.12 or later it elects a region instead of being pinned to one gateway, and `ldm share start` prints the address it actually registered (LDM-#2570).
+
+- **`--clean-state` now works** on `ldm run` and `ldm start` (LDM-#2564). It empties both the project's `osgi/state` folder and the live state volume.
+
+### Changed
+
+- **Static client extensions get no container** (LDM-#2534). Themes, favicons, CSS, spritemaps and custom elements built from the generated image are served by the portal from the deployed zip. An extension with its own `Caddyfile`, base image or build steps still runs as a service.
+
+- **`*.localhost` names do not turn on SSL automatically** (LDM-#2514); custom domains still do. mkcert is set up only when a project first uses SSL (LDM-#2515).
+
+- **A plain `ldm start` no longer restarts a Docker-provider tunnel** (LDM-#2526). It prints a hint to run `ldm share start`.
+
+- **LDM never runs an lfr-tunnel client outside the approved folder** (LDM-#2562). The approved location is checked before `PATH`, and any other copy is named and skipped without being run. `ldm doctor` names the client it found and its path (LDM-#2577). An explicit `LDM_LFR_TUNNEL_BIN` / `lfr_tunnel_bin` still runs, with a warning.
+
+### Fixed
+
+- **`ldm share start` could publish another project** (LDM-#2567). An SSL project on a custom host publishes no local port, so the native client was handed a port another project held. Such a share is now refused with the ways out: the lfr-tunnel-docker sidecar, `--no-ssl`, or `--ports`.
+
+- **`ldm share status` reported another project's tunnel, or "active" with none running** (LDM-#2568, LDM-#2573). It now reports a tunnel only when its subdomain is this project's, and `--json` says `"active": false` when nothing is running.
+
+- **A seed's OSGi state could hang startup on a different image build** (LDM-#2564). OSGi state now records the image it was built by and is restored only onto that image. `--vanilla` also clears seeded OSGi state.
+
+- **Held-back site initializers could import before batch client extensions finished** (LDM-#2578), so display page templates lost their object field mappings. They now wait until every batch bundle has started and every import task this boot has finished.
+
+- **Fragment overrides were overwritten by site initializers, and could resolve to the wrong service** (LDM-#2587, LDM-#2583, LDM-#2585, LDM-#2586). Overrides now wait for held-back initializers to finish. A second project's extension URLs use its own published port, a variable named after the extension's folder resolves, and an unresolved `${...}` is left out with a warning instead of written to the page.
+
+- **A client extension on an image without `curl` was never healthy, and lost its Traefik route** (LDM-#2591). The healthcheck now tries `curl`, then `wget`, then Node's `fetch`.
+
+- **Timed-out helper containers were left behind** (LDM-#2574). The volume-permission helper and the mount probe are named, and removed when their run times out or fails.
+
+- **Two `ldm init --samples` at once deleted each other's extraction** (LDM-#2576). Preparing the samples cache is now held by one LDM process at a time.
+
+### Security
+
+- **Service client extension ports were published on every interface** (LDM-#2581). They are now bound where Liferay's port is: the host name's resolved address, or `127.0.0.1`. An explicit `bind_ip` in the project meta still publishes more widely.
+
 ## [v2.27.0-pre.12] - 2026-12-02
 
 ### Fixed
