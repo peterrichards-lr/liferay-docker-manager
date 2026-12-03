@@ -1366,15 +1366,76 @@ class TestFragments(unittest.TestCase):
         m.__enter__.return_value = m
         return m
 
-    def test_only_the_published_spec_is_written(self):
-        """LDM-#2427: a PUT on the `-draft` spec changes nothing visible and
-        `/publish` is a stub, so only the published spec may be written."""
+    def test_the_published_spec_is_written_first_and_then_its_draft(self):
+        """LDM-#2427: only the published spec reaches the live page, and
+        `/publish` is a stub, so it is written first and decides success.
+
+        LDM-#2592: the draft is then written too. Left alone it kept the
+        fragment's default (pre.11: another project's service URL), and
+        publishing it from the page editor brought that back. The fixture
+        lists the draft first, so this also checks the order."""
         calls, _ = self._run_specs_patch(self._ok)
         puts = [url for method, url in calls if method == "PUT"]
-        self.assertEqual(len(puts), 1, puts)
+        self.assertEqual(len(puts), 2, puts)
         self.assertIn("/page-specifications/spec-1/", puts[0])
         self.assertIn("/page-experiences/spec-1-default/", puts[0])
+        self.assertIn("/page-specifications/spec-1-draft/", puts[1])
+        self.assertIn("/page-experiences/spec-1-draft-default/", puts[1])
         self.assertFalse(any("/publish" in url for _, url in calls))
+
+    def test_the_draft_is_left_alone_when_the_published_spec_refuses(self):
+        """LDM-#2592: the draft follows the published spec, never leads it --
+        a draft holding the override over a live page without it is the same
+        disagreement the other way round."""
+        import io
+        import urllib.error
+
+        def refuse_published(req):
+            if (
+                "/page-specifications/spec-1/" in req.full_url
+                and req.get_method() == "PUT"
+            ):
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    400,
+                    "Bad Request",
+                    {},  # type: ignore[arg-type]
+                    io.BytesIO(b'{"title": "no"}'),
+                )
+            return self._ok(req)
+
+        calls, _ = self._run_specs_patch(refuse_published)
+        puts = [url for method, url in calls if method == "PUT"]
+        self.assertTrue(puts, calls)
+        self.assertFalse(any("spec-1-draft" in url for url in puts), puts)
+
+    def test_a_refused_draft_does_not_undo_a_patched_page(self):
+        """LDM-#2592: the draft write is a courtesy. If Liferay refuses it,
+        the published page still took the override, so the run must still
+        report success -- not LDM-#2497's "refused every write"."""
+        import io
+        import urllib.error
+
+        def refuse_draft(req):
+            if "spec-1-draft" in req.full_url and req.get_method() == "PUT":
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    400,
+                    "Bad Request",
+                    {},  # type: ignore[arg-type]
+                    io.BytesIO(b'{"title": "no"}'),
+                )
+            return self._ok(req)
+
+        _, warning = self._run_specs_patch(refuse_draft)
+        fragments = self.handler.handler.fragments
+        self.assertEqual(
+            (fragments._spec_puts_sent, fragments._spec_puts_refused),
+            (1, 0),
+            "the draft's write must not enter the refusal tally",
+        )
+        messages = " ".join(str(c.args[0]) for c in warning.call_args_list)
+        self.assertIn("ldm restart", messages)
 
     def test_a_successful_put_says_the_page_may_need_a_restart(self):
         """LDM-#2427: the PUT writes the database but the rendered page stayed
