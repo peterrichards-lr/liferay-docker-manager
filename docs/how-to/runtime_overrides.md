@@ -66,10 +66,19 @@ page element back with your values merged in:
 PUT /o/headless-admin-site/v1.0/sites/{site}/page-specifications/{spec}/page-experiences/{spec}-default/page-elements/{element}
 ```
 
-It never writes the `-draft` specification: a draft change does not reach the
-live page, and `.../publish` does nothing on any DXP line, so a draft can never
-be promoted through Headless
+The published specification is the one that counts: a draft change does not
+reach the live page, and `.../publish` does nothing on any DXP line, so a draft
+can never be promoted through Headless
 ([custom-osgi-modules#57](https://github.com/peterrichards-lr/liferay-custom-osgi-modules/issues/57)).
+It is written first, and decides whether the override took.
+
+Once a page's published specification has taken the override, LDM writes the
+same values to its `-draft` specification too (LDM-#2592). Otherwise the draft
+keeps the fragment's default, and publishing the page from the page editor
+brings the default back. A refused draft write is reported but doesn't fail
+the override, and a page whose published write was refused has its draft left
+alone. The SQL fallback below already updated both, because it doesn't filter
+by layout.
 
 **Before 2026.Q4 this needs two feature flags**, both off by default.
 `LPD-35443` gates the page-specification API and `LPD-74328` is checked inside
@@ -287,4 +296,4 @@ is not landing, check these before anything else:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-02* | *Last Reviewed: 2026-12-02*
+*Last Updated: 2026-12-03* | *Last Reviewed: 2026-12-03*

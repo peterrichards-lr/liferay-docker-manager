@@ -498,17 +498,37 @@ class FragmentsService(BaseHandler):
                     if not specs_data or "items" not in specs_data:
                         continue
 
-                    for spec in specs_data["items"]:
-                        spec_erc = spec.get("externalReferenceCode")
-                        if not spec_erc:
+                    # LDM-#2427: only the published spec reaches the live
+                    # page, and `.../publish` is a stub on every line
+                    # (custom-osgi-modules#57), so a draft can never be
+                    # promoted through Headless. The published spec is
+                    # therefore patched first, and decides success.
+                    #
+                    # LDM-#2592: the draft is then patched too, but only on a
+                    # page whose published spec took the override. Left alone,
+                    # it kept the fragment's default (pre.11: plid 27 held
+                    # `http://localhost:3001`, another project's service), and
+                    # publishing it from the page editor brought that back.
+                    specs = sorted(
+                        (
+                            s
+                            for s in specs_data["items"]
+                            if s.get("externalReferenceCode")
+                        ),
+                        key=lambda s: s["externalReferenceCode"].endswith("-draft"),
+                    )
+                    page_patched = 0
+                    for spec in specs:
+                        spec_erc = spec["externalReferenceCode"]
+                        is_draft = spec_erc.endswith("-draft")
+                        if is_draft and not page_patched:
                             continue
-                        # LDM-#2427: only the published spec reaches the
-                        # live page. A PUT on the `-draft` spec succeeds and
-                        # changes nothing visible, and `.../publish` is a
-                        # stub on every line (custom-osgi-modules#57), so a
-                        # draft can never be promoted through Headless.
-                        if spec_erc.endswith("-draft"):
-                            continue
+                        # A draft write must not count towards success, nor
+                        # towards LDM-#2497's "was every write refused?".
+                        tally = (
+                            getattr(self, "_spec_puts_sent", 0),
+                            getattr(self, "_spec_puts_refused", 0),
+                        )
 
                         for experience in spec.get("pageExperiences", []):
                             experience_erc = experience.get("externalReferenceCode")
@@ -516,7 +536,7 @@ class FragmentsService(BaseHandler):
                                 continue
 
                             elements = experience.get("pageElements", [])
-                            patched_count += self._process_elements(
+                            count = self._process_elements(
                                 elements,
                                 spec_erc,
                                 experience_erc,
@@ -528,6 +548,12 @@ class FragmentsService(BaseHandler):
                                 all_discovered_keys,
                                 page_erc,
                             )
+                            if not is_draft:
+                                page_patched += count
+
+                        if is_draft:
+                            self._spec_puts_sent, self._spec_puts_refused = tally
+                    patched_count += page_patched
 
             if patched_count > 0:
                 patched_via_specs = True
