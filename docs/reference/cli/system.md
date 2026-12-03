@@ -13,6 +13,15 @@ version; a client below that floor is explained when `ldm share` runs. A
 missing client is a warning, not a failure -- sharing is optional, and the
 containerised `lfr-tunnel-docker` provider needs no host binary.
 
+The `Executable Integrity` row hashes the running binary and compares it with
+the release's `checksums.txt`: `Verified`, `TAMPERED / MISMATCH` (repair with
+`ldm system upgrade --repair`), or `Unknown Build` when the release lists no
+matching asset. The Linux and macOS release binaries are shiv zipapps -- a
+`#!/usr/bin/env python3` line followed by a zip -- and are checked like the
+Windows `.exe`; before LDM-#2566 they were reported as `Source` and not
+checked at all. `Source` now means a checkout or a pip console-script wrapper,
+and only then does doctor advise a virtual environment.
+
 For every registered remote target, `doctor` also compares the SSH user in
 `~/.ldmrc` against the user that node's Docker context actually dials, and
 reports a `DRIFTED` row when they disagree (LDM-#1797). The two are stored
@@ -179,7 +188,7 @@ ldm upgrade --beta
 
 If that window shows `[PYI-10120:ERROR] Failed to load Python DLL ... _MEI...\python313.dll`, the upgrade itself has still succeeded: check with `ldm version` in a new window. The old `ldm.exe` handed its own temporary folder to the new one, and the folder had already been deleted. Upgrades *from* the release containing LDM-#2411 clear that hand-over, so `doctor` runs.
 
-**Upgrading from a pre-release.** On a pre-release build, a plain `ldm system upgrade` offers to switch back to the stable tier and defaults to *No*. With `-y` that prompt is not asked, so the default applies: LDM stays on the pre-release and says so. To take the stable release unattended, pass `--beta` (which considers stable and pre-release versions alike) or name it with `-v vX.Y.Z`.
+**Upgrading from a pre-release.** On a pre-release build, a plain `ldm system upgrade` offers to switch back to the stable tier and defaults to *No*. With `-y` that prompt is not asked, so the default applies: LDM stays on the pre-release and says so. To take the stable release unattended, pass `--beta` (which considers stable and pre-release versions alike) or name it with `-v vX.Y.Z`. `--beta` reads GitHub's release list and also the repository's tags, resolving any newer tag directly: the list can omit a release that is already published (it did for v2.27.0-pre.11, LDM-#2590). A tag whose release is still building, a draft, or a release without your platform's binary is not offered.
 
 **The upgraded binary is writable only by its owner.** On macOS and Linux the new binary is installed with mode 755. An upgrade through `sudo` installs it owned by root, with the same mode. Releases v2.7.6 to v2.26.8 left it writable by every local user (mode 777), so anyone with an account on the machine could replace it ([GHSA-cq82-rxm7-vw5c](https://github.com/peterrichards-lr/liferay-docker-manager/security/advisories/GHSA-cq82-rxm7-vw5c)).
 
@@ -885,4 +894,4 @@ ldm target migrate win-wsl node-a
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-25* | *Last Reviewed: 2026-11-25*
+*Last Updated: 2026-12-03* | *Last Reviewed: 2026-12-03*
