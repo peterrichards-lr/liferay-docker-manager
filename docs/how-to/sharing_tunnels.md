@@ -120,7 +120,7 @@ ldm share start [project] --provider lfr-tunnel --subdomain my-subdomain --ports
   each half of it came from**:
 
   ```text
-  ℹ  Public URL: https://peters.lfr-demo.se
+  ℹ  Will share at: https://peters.lfr-demo.se
   ℹ    subdomain 'peters' from the command line, domain 'lfr-demo.se' from --domain
   ```
 
@@ -133,6 +133,15 @@ ldm share start [project] --provider lfr-tunnel --subdomain my-subdomain --ports
   ```text
   ℹ    subdomain 'peters' from the command line, domain 'dev.example.com' from ~/.ldmrc
   ```
+
+- That first line is a plan, not a result: the address is live only once
+  `🌍 Public Tunnel Active` is printed. If the tunnel fails, LDM says
+  `Nothing was shared: <address> is not live` (LDM-#2552). When the gateway
+  reports `Downstream Offline` -- nothing answered on the project's port --
+  LDM also says what the project is doing: not running (`ldm start`), Liferay
+  still starting (wait for `ldm status`), failing its healthcheck
+  (`ldm logs`), or running with nothing on that port (check `--ports`)
+  (LDM-#2551). A stopped project is refused before any tunnel starts.
 
 - If `--ports` is omitted, LDM shares the project's own port -- the `port` in
   its `meta`, 8080 unless you chose another -- and says so:
@@ -239,7 +248,7 @@ ldm share start my-project --domain dev.example.com
 ```
 
 ```text
-ℹ  Public URL: https://dev.example.com
+ℹ  Will share at: https://dev.example.com
 ```
 
 What LDM does with it (LDM-#2503):
@@ -843,4 +852,4 @@ If you are running the `lfr-tunnel` Go executable directly or writing custom scr
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-02* | *Last Reviewed: 2026-12-02*
+*Last Updated: 2026-12-03* | *Last Reviewed: 2026-12-03*
