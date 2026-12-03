@@ -1,0 +1,4 @@
+# gitleaks false positives, by fingerprint (docs/reference/security.md).
+# detect-secrets hash of a Docker container ID that Elasticsearch logs as its
+# node name, in an archived v2.27.0-pre.12 PowerShell 7 verification report.
+.secrets.baseline:generic-api-key:241
