@@ -196,6 +196,18 @@ def _rewrite_oauth_urls_in_zip(  # noqa: C901, PLR0912, PLR0915
             if not isinstance(data, dict):
                 return
 
+            # LDM-#2588: what decides whether the zip is rewritten. The guards
+            # below test `"localhost" in value`, which an address this has
+            # already rewritten -- `<ext>.<project>.localhost` -- still
+            # satisfies, and `.serviceScheme=https` was marked modified even
+            # when it already said https. So every `ldm run` and every
+            # `share start` repacked each OAuth extension with a new
+            # buildTimestamp, and Liferay restarted it, re-ran its batch import
+            # and re-imported every site initializer over the pages.
+            import copy
+
+            original = copy.deepcopy(data)
+
             for _key, block in data.items():
                 if isinstance(block, dict) and block.get("type") in _OAUTH_BLOCK_TYPES:
                     service_address = block.get(".serviceAddress", "")
@@ -257,6 +269,10 @@ def _rewrite_oauth_urls_in_zip(  # noqa: C901, PLR0912, PLR0915
                         f"localhost after the rewrite to {external_url}: "
                         + ", ".join(stranded)
                     )
+
+            # The flags above say a guard fired; only a changed value is a
+            # reason to touch the zip Liferay watches.
+            modified = data != original
 
             if modified:
                 import time
