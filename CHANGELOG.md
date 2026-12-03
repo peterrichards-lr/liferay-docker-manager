@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.1-pre.1] - 2026-12-03
+
+### Fixed
+
+- **`ldm doctor` never checked the Linux or macOS release binary** (LDM-#2566). Both are shiv zipapps, a `#!/usr/bin/env python3` line followed by a zip, and the rule for pip console-script wrappers called any shebang file "Source". So doctor hashed nothing and advised activating a virtual environment. It now recognises shiv's layout and checks the binary against the release's `checksums.txt`, the pre-release's own for a `-pre.N` build.
+- **`ldm system upgrade --beta` could miss a published release** (LDM-#2590). It read only GitHub's release list, which omitted v2.27.0-pre.11 for over 20 minutes after it was published. It now also reads the repository's tags and fetches a newer release directly, skipping one still building, a draft, or one without your platform's binary.
+- **`ldm share start` printed "Public URL" before the tunnel existed** (LDM-#2552), and the line stayed above the error when the start failed. It now reads "Will share at", and a failed start says the address is not live.
+- **"Downstream Offline" now says what the project is doing** (LDM-#2551): not running, Liferay still starting, failing its healthcheck, or running with nothing on the port. A stopped project was already refused before any tunnel started; a project still booting is let through and then failed with the gateway's wording only.
+- **Fragment overrides now patch the page's draft too** (LDM-#2592). The draft kept the fragment's default -- on a second project, the first project's service URL -- and publishing the page from the editor brought it back. The published page is still written first and alone decides whether the override took.
+
 ## [v2.27.0] - 2026-12-03
 
 ### Added

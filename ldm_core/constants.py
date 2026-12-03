@@ -103,6 +103,22 @@ RELEASE_ANNOUNCEMENTS = {
     # LDM-#1663: a patch needs its OWN key, or the banner shows no
     # announcements for it (LDM-#2412); `release.py --promote` refuses a
     # stable X.Y.Z (Z > 0) without one.
+    "2.27.1": [
+        (
+            "ldm doctor checks the macOS and Linux binary",
+            "The Executable Integrity row now verifies the release binary "
+            "against checksums.txt instead of reporting it as Source.",
+        ),
+        (
+            "ldm system upgrade --beta finds every release",
+            "A release GitHub's list leaves out is found through its tag.",
+        ),
+        (
+            "Clearer ldm share start failures",
+            "Says the address is not live, and whether the project is "
+            "stopped, still starting or not answering.",
+        ),
+    ],
     "2.27": [
         (
             "<project>.localhost needs no sudo",
