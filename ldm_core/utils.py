@@ -3459,6 +3459,38 @@ def get_docker_socket_path():
     return "/var/run/docker.sock"
 
 
+def shiv_zipapp_version(path):
+    """The LDM version inside a shiv zipapp at ``path``, or None if it is not one.
+
+    LDM-#2566. shiv writes a shebang, then a zip holding its ``_bootstrap``
+    package and an ``environment.json``; a pip console-script wrapper is a
+    shebang and plain Python, never a zip. Returns ``""`` for a shiv zipapp
+    whose version cannot be read, so the caller still treats it as a binary.
+
+    The version comes from the packaged ``constants.py`` marker, read whole:
+    the ``-pre.N`` suffix picks a pre-release's own ``checksums.txt``.
+    """
+    import zipfile
+
+    try:
+        if not zipfile.is_zipfile(path):
+            return None
+        with zipfile.ZipFile(path) as archive:
+            names = set(archive.namelist())
+            if "environment.json" not in names or not any(
+                n.startswith("_bootstrap/") for n in names
+            ):
+                return None
+            constants = "site-packages/ldm_core/constants.py"
+            if constants not in names:
+                return ""
+            text = archive.read(constants).decode("utf-8", "replace")
+    except (OSError, zipfile.BadZipFile):
+        return None
+    match = re.search(r"^# LDM_MAGIC_VERSION:\s*(\S+)", text, re.MULTILINE)
+    return match.group(1) if match else ""
+
+
 def verify_executable_checksum(version):  # noqa: C901, PLR0911, PLR0912
     """Verifies the current binary against the official checksums.txt from GitHub."""
     exe_path = Path(sys.argv[0]).resolve()
@@ -3489,8 +3521,16 @@ def verify_executable_checksum(version):  # noqa: C901, PLR0911, PLR0912
         # checks above classify it as a compiled binary -- and its hash is then
         # compared against checksums.txt for the real binary, which it can
         # never match. Reported as tampered when nothing is wrong.
+        #
+        # LDM-#2566: except a shiv zipapp. The Linux and macOS release
+        # binaries are `#!/usr/bin/env python3` followed by a zip, so this
+        # rule called them "Source" and doctor never checked them at all.
         if content.startswith(b"#!"):
-            return "Source", True, version
+            shiv_version = shiv_zipapp_version(exe_path)
+            if shiv_version is None:
+                return "Source", True, version
+            if shiv_version:
+                version = shiv_version
 
         # 1.1 "Magic Byte" Version Extraction
         # We look for the marker in the binary content to find the TRUE version.
@@ -3694,6 +3734,52 @@ def _check_updates_fallback(cache_file, now, pre_release=False):  # noqa: C901, 
     return None, None
 
 
+def _newer_tagged_release(than, headers, find_asset_url):
+    """A published release whose tag ranks above ``than``, or None.
+
+    LDM-#2590. GitHub's release list is not a complete index: on 2026-12-02 it
+    omitted v2.27.0-pre.11 for over 20 minutes while ``releases/tags/`` served
+    it. The tags are read separately and the highest one above ``than`` is
+    resolved directly. A tag whose release is not published yet (the build
+    still running, or a draft) answers 404 there and is skipped, as is one
+    without this platform's asset.
+
+    Returns ``(release, asset_url)``. Never raises: the list's answer stands.
+    """
+    api = "https://api.github.com/repos/peterrichards-lr/liferay-docker-manager"
+    try:
+        response, _ = github_get(
+            f"{api}/git/matching-refs/tags/v", headers=headers, timeout=5
+        )
+        if response.status_code != 200:
+            return None
+        tags = [
+            ref.get("ref", "").removeprefix("refs/tags/") for ref in response.json()
+        ]
+        newer = sorted(
+            (t for t in tags if t and version_to_tuple(t.lstrip("v")) > than),
+            key=lambda t: version_to_tuple(t.lstrip("v")),
+            reverse=True,
+        )
+        # Highest first, and only a few: anything beyond is a tag that never
+        # published, which the list's own answer already covers.
+        for tag in newer[:3]:
+            release_response, _ = github_get(
+                f"{api}/releases/tags/{tag}", headers=headers, timeout=5
+            )
+            if release_response.status_code != 200:
+                continue
+            release = release_response.json()
+            if release.get("draft"):
+                continue
+            asset_url = find_asset_url(release)
+            if asset_url:
+                return release, asset_url
+    except Exception as exc:
+        UI.debug(f"Tag lookup for a newer release skipped: {exc}")
+    return None
+
+
 def check_for_updates(current_version, force=False, pre_release=False, tag=None):  # noqa: C901, PLR0911, PLR0912, PLR0915
     """Checks GitHub for the latest release of LDM."""
     cache_suffix = "_pre" if pre_release else ""
@@ -3806,6 +3892,15 @@ def check_for_updates(current_version, force=False, pre_release=False, tag=None)
                         highest_version_tuple = v_tuple
                         highest_data = release
                         highest_asset_url = asset_url
+
+                # LDM-#2590: the list can lag or omit a release that is
+                # published (v2.27.0-pre.11 was missing 22 minutes after
+                # publishing), so a newer tag is resolved directly.
+                newer = _newer_tagged_release(
+                    highest_version_tuple, headers, _find_asset_url
+                )
+                if newer:
+                    highest_data, highest_asset_url = newer
 
                 if not highest_data:
                     return None, None
