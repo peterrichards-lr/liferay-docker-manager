@@ -261,6 +261,21 @@ browser is stored in the data volume, where LDM cannot see it. `ldm doctor`'s
 licence hint names both absolute paths every time you run it. A Liferay Portal
 CE project needs no key, so it gets neither message.
 
+### Long paths on Windows
+
+`ldm import` and `ldm quickstart` create the project under the current
+directory, so a package's deepest file plus that directory decides the path
+length. Windows refuses a path over 259 characters unless long paths are
+enabled. LDM checks before extracting anything: if a file would be too long
+and long paths are off, the import stops and names the deepest file
+(LDM-#2609). Either import from a shorter directory, such as `C:\ldm`, or
+enable long paths (`HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled`
+set to `1`, or the Group Policy *Enable Win32 long paths*).
+
+After extracting, on every platform, LDM also checks that every file in the
+package was written. One that was not fails the import with its name, instead
+of disappearing.
+
 ---
 
 ## 2. Packaging Workspaces (`ldm package`)
