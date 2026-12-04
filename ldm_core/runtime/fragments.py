@@ -434,25 +434,40 @@ class FragmentsService(BaseHandler):
                     )
 
         # 1. Try specifications-based updates first
+        openapi_answered = False
         for attempt in range(max_retries):
             if not specs_supported:
                 break
             if budget_spent("page specifications"):
                 break
-            sites_data = self._api_request(
-                "GET", "/o/headless-admin-site/v1.0/sites", ext_base_url, headers
-            )
-            if not sites_data or "items" not in sites_data:
-                test_delivery = self._api_request(
-                    "GET", "/o/headless-delivery/v1.0/sites", ext_base_url, headers
-                )
-                if test_delivery and "items" in test_delivery:
+            # LDM-#2605: polling `/sites` before headless-admin-site had
+            # registered its resources logged a WebApplicationExceptionMapper
+            # ERROR per poll, and the `headless-delivery/v1.0/sites` fallback
+            # 404s on every line, so it never detected anything either. The
+            # app's OpenAPI document blocks during startup and answers once
+            # the app is ready -- measured after `/sites` answers, and never
+            # with a 404 or an ERROR -- and its paths say whether page
+            # specifications exist on this DXP at all. One request, a long
+            # read timeout: the document is ~470 KB and slow while booting.
+            if not openapi_answered:
+                support = self._page_specifications_supported(ext_base_url, headers)
+                if support is False:
                     UI.detail(
                         "Page specifications API is not supported on this instance. Falling back to legacy patcher."
                     )
                     specs_supported = False
                     break
-
+                if support is None:
+                    UI.detail(
+                        f"Waiting for Headless API to become ready (attempt {attempt + 1}/{max_retries})..."
+                    )
+                    time.sleep(5)
+                    continue
+                openapi_answered = True
+            sites_data = self._api_request(
+                "GET", "/o/headless-admin-site/v1.0/sites", ext_base_url, headers
+            )
+            if not sites_data or "items" not in sites_data:
                 UI.detail(
                     f"Waiting for Headless API to become ready (attempt {attempt + 1}/{max_retries})..."
                 )
@@ -745,8 +760,40 @@ class FragmentsService(BaseHandler):
             debug_path.write_text(json.dumps(debug_page_tree, indent=2))
             UI.detail(f"  Raw page tree written to: {debug_path}")
 
+    #: LDM-#2605: the OpenAPI document of headless-admin-site, and the route
+    #: the override writes through (verbatim from 2026.q1.14-lts).
+    OPENAPI_PATH = "/o/headless-admin-site/v1.0/openapi.json"
+    PAGE_SPECIFICATIONS_ROUTE = (
+        "/v1.0/sites/{siteExternalReferenceCode}/site-pages/"
+        "{sitePageExternalReferenceCode}/page-specifications"
+    )
+    OPENAPI_TIMEOUT = 120
+
+    def _page_specifications_supported(self, base_url, headers):
+        """True/False once headless-admin-site answers; None while it cannot.
+
+        A 404 means the app does not exist on this DXP line. A document
+        without the page-specifications route means the API predates it.
+        A timeout or a connection failure means "not yet".
+        """
+        doc = self._api_request(
+            "GET", self.OPENAPI_PATH, base_url, headers, timeout=self.OPENAPI_TIMEOUT
+        )
+        if isinstance(doc, dict) and isinstance(doc.get("paths"), dict):
+            return self.PAGE_SPECIFICATIONS_ROUTE in doc["paths"]
+        if getattr(self, "_last_http_status", None) == 404:
+            return False
+        return None
+
     def _api_request(
-        self, method, path, base_url, headers, payload=None, warn_on_refusal=False
+        self,
+        method,
+        path,
+        base_url,
+        headers,
+        payload=None,
+        warn_on_refusal=False,
+        timeout=None,
     ):
         url = f"{base_url}{path}"
         req = urllib.request.Request(url, headers=headers, method=method)
@@ -759,7 +806,9 @@ class FragmentsService(BaseHandler):
 
         self._last_http_status = None
         try:
-            with urllib.request.urlopen(req, context=ctx) as response:  # nosec B310
+            with urllib.request.urlopen(  # nosec B310
+                req, context=ctx, timeout=timeout
+            ) as response:
                 return json.loads(response.read().decode())
         except urllib.error.HTTPError as e:
             self._last_http_status = e.code
