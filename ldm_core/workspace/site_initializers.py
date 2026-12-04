@@ -100,6 +100,54 @@ def is_site_initializer_zip(zip_path: Path) -> bool:
     return False
 
 
+def is_batch_zip(zip_path: Path) -> bool:
+    """True when the built client-extension zip declares a batch import.
+
+    LDM-#2614: keyed on ``Liferay-Client-Extension-Batch``, the header
+    `batch_bundles` already reads. A zip that cannot be read is not one, for
+    the reason `is_site_initializer_zip` gives.
+    """
+    try:
+        with zipfile.ZipFile(zip_path, "r") as archive:
+            return bool(_plugin_properties(archive).get(BATCH_HEADER))
+    except Exception:
+        return False
+
+
+def should_defer_zip(zip_path: Path) -> bool:
+    """Whether a zip must not be in ``osgi/client-extensions/`` at first boot.
+
+    A site initializer fails silently when the portal starts with it present
+    (LDM-#1779). A batch extension imports while the portal is still starting,
+    and object definitions it publishes then never get their REST endpoints
+    (``/o/c/...`` answers 404, LDM-#2614). Both are deployed by
+    `deploy_pending` once the portal is healthy, batch first.
+    """
+    return is_site_initializer_zip(zip_path) or is_batch_zip(zip_path)
+
+
+def hold_back_for_first_boot(root: Path) -> list[str]:
+    """Stage every deferrable zip already in ``osgi/client-extensions/``.
+
+    LDM-#2614: for a project that has not booted yet but got its zips by a
+    path that defers nothing -- a samples package packed by an older LDM, or
+    a zip copied in by hand. Returns the names staged. Best-effort per zip: a
+    zip left in place behaves as it always did.
+    """
+    cx_dir = Path(root) / "osgi" / "client-extensions"
+    if not cx_dir.is_dir():
+        return []
+    staged: list[str] = []
+    for zip_path in sorted(cx_dir.glob("*.zip")):
+        try:
+            if zip_path.is_file() and should_defer_zip(zip_path):
+                stage_for_deferred_deploy(zip_path, Path(root))
+                staged.append(zip_path.name)
+        except Exception as exc:  # nosec B112 - leave this one where it is
+            UI.warning(f"Could not hold back '{zip_path.name}': {exc}")
+    return staged
+
+
 def rejected_dir(root: Path) -> Path:
     """Where an artifact LDM refuses to deploy is parked (LDM-#1962)."""
     return Path(root) / ".ldm" / "rejected-client-extensions"
@@ -206,7 +254,7 @@ def stage_for_deferred_deploy(zip_path: Path, root: Path) -> Path:
 
 
 def pending(root: Path) -> list[Path]:
-    """Staged site-initializer artifacts awaiting a healthy portal."""
+    """Staged artifacts (site initializers, batch extensions) awaiting a healthy portal."""
     target_dir = deferred_dir(root)
     if not target_dir.is_dir():
         return []
@@ -537,9 +585,23 @@ def deploy_pending(
     cx_dir.mkdir(parents=True, exist_ok=True)
     host_name = project_meta.get("host_name") or "localhost"
 
+    # LDM-#2614: held-back batch extensions go in first, on the running
+    # portal, so the objects they publish get their REST endpoints.
+    batches = [a for a in staged if is_batch_zip(a)]
+    staged = [a for a in staged if a not in batches]
+    deployed_batches: list[str] = []
+    if batches:
+        UI.info(
+            "Deploying batch client extension(s) held back from the first boot: "
+            + ", ".join(a.name for a in batches)
+        )
+        deployed_batches = _deploy_staged(manager, batches, cx_dir, host_name, root)
+
     # LDM-#2578: not while a batch extension is still importing what the
     # initializer's display pages map to.
     wait_for_batch_imports(manager, root, cx_dir, project_meta)
+    if not staged:
+        return deployed_batches
 
     # LDM-#2587: what this boot has already initialised, so the wait below
     # counts only the sites these artifacts create. An unreadable log (no
@@ -560,8 +622,23 @@ def deploy_pending(
         + ", ".join(a.name for a in staged)
     )
 
+    deployed = _deploy_staged(manager, staged, cx_dir, host_name, root)
+
+    if deployed and baseline is not None:
+        UI.info(
+            f"Waiting for {len(deployed)} site initializer(s) to finish before "
+            "applying fragment overrides..."
+        )
+        wait_for_site_initializers(manager, root, project_meta, baseline, len(deployed))
+    return deployed_batches + deployed
+
+
+def _deploy_staged(
+    manager: Any, artifacts: Sequence[Path], cx_dir: Path, host_name: str, root: Path
+) -> list[str]:
+    """Move staged zips into ``osgi/client-extensions/``, rewriting OAuth URLs."""
     deployed: list[str] = []
-    for artifact in staged:
+    for artifact in artifacts:
         try:
             rewrite = getattr(
                 getattr(manager, "workspace", None), "_rewrite_oauth_urls_in_zip", None
@@ -582,13 +659,6 @@ def deploy_pending(
             deployed.append(artifact.name)
         except Exception as exc:
             UI.error(
-                f"  ! Failed to deploy deferred site initializer {artifact.name}: {exc}"
+                f"  ! Failed to deploy deferred client extension {artifact.name}: {exc}"
             )
-
-    if deployed and baseline is not None:
-        UI.info(
-            f"Waiting for {len(deployed)} site initializer(s) to finish before "
-            "applying fragment overrides..."
-        )
-        wait_for_site_initializers(manager, root, project_meta, baseline, len(deployed))
     return deployed

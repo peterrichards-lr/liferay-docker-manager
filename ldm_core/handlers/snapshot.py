@@ -286,7 +286,7 @@ class SnapshotService(BaseHandler):
         strictly better than aborting after the data is already on disk.
         """
         from ldm_core.workspace.site_initializers import (
-            is_site_initializer_zip,
+            should_defer_zip,
             stage_for_deferred_deploy,
         )
 
@@ -300,7 +300,8 @@ class SnapshotService(BaseHandler):
         staged = []
         for zip_path in sorted(cx_dir.glob("*.zip")):
             try:
-                if not is_site_initializer_zip(zip_path):
+                # LDM-#2614: batch extensions are held back too.
+                if not should_defer_zip(zip_path):
                     continue
                 stage_for_deferred_deploy(zip_path, Path(root))
                 staged.append(zip_path.name)

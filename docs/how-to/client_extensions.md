@@ -190,12 +190,14 @@ To monitor live deployment logs and hot-reloading events:
 ldm logs -f
 ```
 
-## 4. Site Initializers Are Deployed After the First Boot
+## 4. Site Initializers and Batch Extensions Are Deployed After the First Boot
 
-A **site-initializer** client extension is the one CX type LDM does *not* hand
-to Liferay during `ldm import`. It is staged under
+**Site-initializer** and **batch** client extensions are the CX types LDM does
+*not* hand to Liferay before a project's first boot. They are staged under
 `<project>/.ldm/deferred-client-extensions/` and copied into
-`osgi/client-extensions/` once the portal reports healthy.
+`osgi/client-extensions/` once the portal reports healthy: batch extensions
+first, then site initializers. Why batch extensions are included is covered
+below, under *Batch extensions*.
 
 ### Why
 
@@ -238,7 +240,7 @@ place in the artifact.
 ### What you will see
 
 ```text
-  + Held back Site Initializer until first boot completes: my-site-initializer.zip
+  + Held back until first boot completes: my-site-initializer.zip
 ```
 
 ...during `ldm import`, and then, once the portal is healthy:
@@ -246,6 +248,29 @@ place in the artifact.
 ```text
 Deploying site initializer(s) held back from the first boot: my-site-initializer.zip
 ```
+
+### Batch extensions
+
+A batch client extension present in `osgi/client-extensions/` as a fresh
+portal starts imports during startup. On 2 of 4 ldm-cx-samples CI boots, the
+object definitions it created were approved, but their REST endpoints were
+never registered: `/o/c/<object>` answered 404 for the rest of the run, and
+redeploying the batch on the running portal brought them back at once
+([LDM-#2614](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2614)).
+LDM detects one by `Liferay-Client-Extension-Batch` in the same properties
+file, and holds it back with the site initializers:
+
+```text
+Deploying batch client extension(s) held back from the first boot: my-batch.zip
+```
+
+They are held back wherever a zip is written before the first boot (`ldm
+import`, a snapshot restore, a stateless package), and once more just before
+a new project's stack starts, for a zip that arrived some other way, such as a
+samples package packed by an older LDM. That last step applies only to a
+project LDM created and that has not completed a boot yet (the
+`first_boot_pending` key in its meta). An existing project's extensions are
+never moved, because Liferay would import them again.
 
 When the project also deploys a batch client extension, the initializer waits
 for its import first, so a display page template is never imported before the
@@ -390,4 +415,4 @@ optimistic.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-02* | *Last Reviewed: 2026-12-02*
+*Last Updated: 2026-12-04* | *Last Reviewed: 2026-12-04*

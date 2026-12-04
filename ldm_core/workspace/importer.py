@@ -776,6 +776,7 @@ def _hydrate_ldm_package_to_project(
         from ldm_core.pipelines.run import (
             CREATION_ANNOUNCEMENT_PENDING,
             CREATION_MODES_KEPT,
+            FIRST_BOOT_PENDING,
         )
 
         # The run pipeline announces a new project's infrastructure when it
@@ -786,6 +787,8 @@ def _hydrate_ldm_package_to_project(
         project_meta[CREATION_ANNOUNCEMENT_PENDING] = (
             "true" if resolve_afresh else CREATION_MODES_KEPT
         )
+        # LDM-#2614: its portal has not booted yet.
+        project_meta[FIRST_BOOT_PENDING] = "true"
     self.manager.write_meta(project_path, project_meta)
 
     UI.detail(

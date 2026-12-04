@@ -239,7 +239,7 @@ project:
   custom element -- ships only its descriptors there, since its zip is already
   in the package. Its `Dockerfile` is left out too, so an older LDM does not
   mistake it for a container;
-- site initializers, in `.ldm/deferred-client-extensions/`, so that the
+- site initializers and batch extensions, in `.ldm/deferred-client-extensions/`, so that the
   importer's Liferay first starts without them and LDM deploys them once it
   is healthy. This includes one `ldm link` is still holding back;
 - `deploy/`, `osgi/modules/`, `osgi/configs/` and `configs/`;
@@ -407,4 +407,4 @@ ldm re-seed demo              # Total project reset to Day Zero (Seeded)
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*
+*Last Updated: 2026-12-04* | *Last Reviewed: 2026-12-04*

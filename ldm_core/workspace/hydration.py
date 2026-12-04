@@ -14,7 +14,7 @@ from ldm_core.utils import (
 )
 from ldm_core.workspace.metadata import warn_erc_list_gaps
 from ldm_core.workspace.site_initializers import (
-    is_site_initializer_zip,
+    should_defer_zip,
     stage_for_deferred_deploy,
 )
 
@@ -270,11 +270,10 @@ def _sync_cx_artifact(
 
     # LDM-#1779: ...unless it is a site initializer and the portal has not
     # booted yet, in which case it is staged for post-readiness deployment.
-    if defer_site_initializers and is_site_initializer_zip(root_zip_path):
+    # LDM-#2614: a batch extension too.
+    if defer_site_initializers and should_defer_zip(root_zip_path):
         stage_for_deferred_deploy(root_zip_path, paths["root"])
-        UI.detail(
-            f"  + Held back Site Initializer until first boot completes: {zip_path.name}"
-        )
+        UI.detail(f"  + Held back until first boot completes: {zip_path.name}")
         return
 
     safe_move(str(root_zip_path), str(dest_zip))

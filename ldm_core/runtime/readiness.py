@@ -16,6 +16,22 @@ from ldm_core.workspace.site_initializers import (
 )
 
 
+def _clear_first_boot_pending(manager, root_path, project_meta):
+    """The first boot is over once its held-back extensions are in. LDM-#2614."""
+    from ldm_core.pipelines.run import FIRST_BOOT_PENDING
+
+    if not isinstance(project_meta, dict) or FIRST_BOOT_PENDING not in project_meta:
+        return
+    project_meta.pop(FIRST_BOOT_PENDING, None)
+    try:
+        meta = manager.read_meta(root_path) or {}
+        if FIRST_BOOT_PENDING in meta:
+            meta.pop(FIRST_BOOT_PENDING, None)
+            manager.write_meta(root_path, meta)
+    except Exception as exc:
+        UI.debug(f"Could not clear {FIRST_BOOT_PENDING}: {exc}")
+
+
 class Milestone(NamedTuple):
     """One recognisable phase of a Liferay boot (LDM-#2169).
 
@@ -1355,6 +1371,7 @@ class ReadinessService(BaseHandler):
                         deploy_pending_site_initializers(
                             self.manager, root_path, paths, project_meta
                         )
+                        _clear_first_boot_pending(self.manager, root_path, project_meta)
                         self._assert_search_can_answer(project_meta, root_path)
 
                     self.manager.runtime.fragments._patch_fragment_overrides(
