@@ -103,6 +103,23 @@ RELEASE_ANNOUNCEMENTS = {
     # LDM-#1663: a patch needs its OWN key, or the banner shows no
     # announcements for it (LDM-#2412); `release.py --promote` refuses a
     # stable X.Y.Z (Z > 0) without one.
+    "2.27.2": [
+        (
+            "Samples and packages come up complete",
+            "Batch extensions and deploy/ fragment collections are held back "
+            "until the portal is up, so objects get their APIs and the "
+            "collections exist.",
+        ),
+        (
+            "Fragment overrides write only on change",
+            "A run no longer rewrites a page that already carries them.",
+        ),
+        (
+            "Clearer share and validation messages",
+            "The share tip names the port; stock static extensions are no "
+            "longer reported for having no external port.",
+        ),
+    ],
     "2.27.1": [
         (
             "ldm doctor checks the macOS and Linux binary",
