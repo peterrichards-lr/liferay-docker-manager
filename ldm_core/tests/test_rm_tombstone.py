@@ -147,6 +147,34 @@ class TestArchiveProjectConfig:
         # Newest by name, which is newest by time given the stamp format.
         assert kept[-1].name.endswith(f"{TOMBSTONE_KEEP + 4:06d}.tar.gz")
 
+    def test_a_new_archive_survives_a_full_store_of_later_sorting_names(
+        self, tmp_path, store
+    ):
+        """LDM-#2630: pruning sorted by filename, so with 50 archives named
+        `test-naming-...` held, `ldm down cxspre -d` wrote `cxspre-...`,
+        pruned it at once as the "oldest", and printed its path anyway."""
+        import os
+
+        from ldm_core.utils import TOMBSTONE_KEEP
+
+        store.mkdir(parents=True)
+        for i in range(TOMBSTONE_KEEP):
+            old = store / f"test-naming-x-20261120-{i:06d}.tar.gz"
+            old.write_bytes(b"old")
+            os.utime(old, (1_000_000 + i, 1_000_000 + i))
+        root = tmp_path / "cxspre"
+        root.mkdir()
+        (root / "meta").write_text("TAG=2026.q1.14-lts\n")
+
+        target = archive_project_config(root, timestamp="20261204-141609")
+
+        assert target is not None and target.is_file()
+        assert target.name == "cxspre-20261204-141609.tar.gz"
+        names = sorted(p.name for p in store.glob("*.tar.gz"))
+        assert len(names) == TOMBSTONE_KEEP
+        # The oldest by age went, not the new one.
+        assert "test-naming-x-20261120-000000.tar.gz" not in names
+
     def test_declares_only_config_shaped_members(self):
         assert TOMBSTONE_MEMBERS == ("meta", "files", "osgi/configs", "routes")
         assert "data" not in TOMBSTONE_MEMBERS
