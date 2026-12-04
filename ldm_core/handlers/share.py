@@ -1077,11 +1077,35 @@ class ShareService:
                 f"Liferay in '{project_id}' is failing its healthcheck. "
                 f"See why with:\n    ldm logs {project_id}"
             )
+        return self._running_port_hint(meta, project_id, container, ports)
+
+    def _running_port_hint(self, meta, project_id, container, ports):
+        """`_downstream_offline_hint` for a running, healthy project."""
         port = str(ports or "8080").split(",")[0].strip()
-        return (
+        head = (
             f"Project '{project_id}' is running, but nothing answered on port "
-            f"{port} on this machine. Check the port it publishes with "
-            f"'ldm status {project_id}', or name one with --ports."
+            f"{port} on this machine."
+        )
+        # LDM-#2604: this used to send the user to `ldm status`, which shows
+        # no port at all -- and an SSL project has none to show.
+        if not self._publishes_direct_port(meta):
+            return (
+                f"{head} It publishes no local port: it is served over SSL as "
+                f"https://{meta.get('host_name')} through LDM's proxy only. "
+                "Run it without SSL, which publishes its port:\n"
+                f"    ldm run {project_id} --no-ssl\n"
+                "or name a local port that serves it with --ports."
+            )
+        published = str(meta.get("port") or 8080)
+        if published != port:
+            return (
+                f"{head} The project publishes port {published}:\n"
+                f"    ldm share start {project_id} --ports {published}"
+            )
+        return (
+            f"{head} That is the port it publishes; see what Docker maps with:\n"
+            f"    docker port {container}\n"
+            "or name another local port with --ports."
         )
 
     def resolve_share_config(  # noqa: C901, PLR0912, PLR0915
