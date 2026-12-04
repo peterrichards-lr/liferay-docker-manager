@@ -731,8 +731,14 @@ class ArchiveSnapshotService:
                 except Exception:
                     pass
 
+            # LDM-#2608: `.ldm` is in _ARCHIVE_DIR_NAMES, so the walk above
+            # normally carries this file already. Adding it again wrote a
+            # second member of the same name into every stateful package.
+            # Kept as a fallback for when that walk skipped `.ldm`.
             fragment_overrides = paths["root"] / ".ldm" / "fragment-overrides.json"
-            if fragment_overrides.exists():
+            if fragment_overrides.exists() and (
+                ".ldm/fragment-overrides.json" not in tar.getnames()
+            ):
                 try:
                     UI.detail("Adding .ldm/fragment-overrides.json to archive...")
                     tar.add(fragment_overrides, arcname=".ldm/fragment-overrides.json")
