@@ -383,6 +383,15 @@ CREATION_ANNOUNCEMENT_PENDING = "creation_announcement_pending"
 #: announcement must not call a kept mode "default" -- it may not be.
 CREATION_MODES_KEPT = "kept"
 
+#: LDM-#2614: meta key marking a project whose portal has not yet completed a
+#: first boot. Set when the project is created (here, or by the `.ldmp`
+#: import), cleared by readiness once the client extensions held back from
+#: that boot are deployed. While it is set, batch and site-initializer zips
+#: are kept out of `osgi/client-extensions/` until the portal is healthy.
+#: Never back-filled: an existing project's extensions are already imported,
+#: and moving them out would make Liferay import them again (LDM-#2588).
+FIRST_BOOT_PENDING = "first_boot_pending"
+
 
 def announce_creation(manager, context, db_mode, started):
     """The end-of-run announcement and tip, for a project created now.
@@ -679,6 +688,7 @@ class ProjectInitializationStage(PipelineStage):
             from ldm_core.constants import VERSION
 
             project_meta["ldm_version"] = VERSION
+            project_meta[FIRST_BOOT_PENDING] = "true"
 
             UI.print_banner()
             if getattr(manager.args, "vanilla", False):
@@ -3016,6 +3026,27 @@ def _warn_if_remote_disk_low(target_context) -> None:
     )
 
 
+def _hold_back_for_first_boot(paths, project_meta):
+    """Keep batch and site-initializer zips out of the first boot. LDM-#2614.
+
+    The pack and import paths already park them, but a zip can arrive by a
+    path that does not: a samples package packed by an older LDM, or one
+    copied in by hand. `deploy_pending` puts them back once the portal is
+    healthy, batch first.
+    """
+    if not isinstance(project_meta, dict) or not paths:
+        return
+    if str(project_meta.get(FIRST_BOOT_PENDING, "")).lower() != "true":
+        return
+    from ldm_core.workspace.site_initializers import hold_back_for_first_boot
+
+    staged = hold_back_for_first_boot(paths["root"])
+    if staged:
+        UI.detail(
+            "  + Held back until the portal is ready (LDM-#2614): " + ", ".join(staged)
+        )
+
+
 class ExecutionStage(PipelineStage):
     """Boots dependencies, checks readiness, and starts Liferay."""
 
@@ -3141,6 +3172,7 @@ class ExecutionStage(PipelineStage):
 
         if not no_up:
             _warn_if_imported_without_licence(manager, paths, project_meta)
+            _hold_back_for_first_boot(paths, project_meta)
 
         # LDM-#1264: portal patches must be copied in *after* the container
         # exists but *before* it boots -- OSGi resolves bundles at startup, so

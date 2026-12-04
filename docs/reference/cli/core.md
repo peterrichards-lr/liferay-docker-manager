@@ -555,7 +555,9 @@ too early:
   healthy yet. On the consumer's machine, Liferay starts without it, and
   `ldm run` or `ldm wait` deploys it once the portal is healthy. Present at
   first boot against an empty database, it fails silently and creates no
-  site.
+  site. Batch extensions are packaged there too: imported during a fresh
+  portal's startup, the objects they create can be left without REST
+  endpoints (LDM-#2614).
 
 | | Stateful (default) | Stateless (`--stateless`) |
 | --- | --- | --- |
@@ -1118,4 +1120,4 @@ The following flags can be passed to almost any command:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*
+*Last Updated: 2026-12-04* | *Last Reviewed: 2026-12-04*

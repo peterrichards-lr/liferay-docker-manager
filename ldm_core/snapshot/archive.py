@@ -17,7 +17,7 @@ from ldm_core.workspace.metadata import folder_cx_is_service
 from ldm_core.workspace.site_initializers import (
     DEFERRED_DIRNAME,
     deferred_dir,
-    is_site_initializer_zip,
+    should_defer_zip,
 )
 
 # LDM-#1579: the directory/pattern pairs that define what a project ships, as
@@ -229,7 +229,8 @@ def _stateless_site_initializers(root):
     cx_dir = root / "osgi" / "client-extensions"
     if cx_dir.is_dir():
         for zip_path in sorted(cx_dir.glob("*.zip")):
-            if zip_path.is_file() and is_site_initializer_zip(zip_path):
+            # LDM-#2614: batch extensions are parked with them.
+            if zip_path.is_file() and should_defer_zip(zip_path):
                 chosen[zip_path.name] = zip_path
     parked = deferred_dir(root)
     if parked.is_dir():

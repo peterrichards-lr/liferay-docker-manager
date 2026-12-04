@@ -49,9 +49,13 @@ ldm import <source-path-or-url>
 ### Site Initializers Are Held Back
 
 `ldm import` deploys every built client extension it finds into
-`osgi/client-extensions/` — with one exception. A **site-initializer** client
-extension is staged under `<project>/.ldm/deferred-client-extensions/` instead,
-and deployed once the portal reports healthy.
+`osgi/client-extensions/` — with two exceptions. **Site-initializer** and
+**batch** client extensions are staged under
+`<project>/.ldm/deferred-client-extensions/` instead, and deployed once the
+portal reports healthy, batch first. A batch imported during a fresh portal's
+startup can leave the objects it creates without REST endpoints
+([LDM-#2614](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2614));
+the site-initializer case follows.
 
 A site initializer present at the first boot of a fresh database dies inside
 `SiteInitializerClientExtension.addingBundle` with an NPE from
@@ -409,4 +413,4 @@ after asking, or straight away with `-y`.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-24* | *Last Reviewed: 2026-11-24*
+*Last Updated: 2026-12-04* | *Last Reviewed: 2026-12-04*
