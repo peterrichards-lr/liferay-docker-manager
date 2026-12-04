@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.2-pre.1] - 2026-12-04
+
+### Fixed
+
+- **Object REST APIs could answer 404 after a first boot** (LDM-#2614). A batch client extension present as a fresh portal started imported its object definitions during startup, and on 2 of 4 ldm-cx-samples CI boots the objects were created but `/o/c/...` never registered. Batch extensions are now held back from a project's first boot with the site initializers, and deployed first once the portal is healthy, before the batch wait and the initializers. A new project is also checked just before its first start, which covers a samples package packed by an older LDM.
+- **Fragment collections in `deploy/` were lost on a first boot** (LDM-#2619). Liferay imported them while the portal was still starting, refused them ("Someone may be trying to circumvent the permission checker"), and still logged them as deployed. They are now held back with the batch extensions and put back in `deploy/` once the portal is healthy, before the site initializers. Nothing else in `deploy/` moves.
+- **Fragment overrides were rewritten on every run** (LDM-#2606). Both the published layout and its draft were patched, and versioned, even when they already held the override, with restart advice each time. A layout is now written only when a value differs.
+- **`ldm share start`'s "nothing answered" tip pointed to `ldm status`**, which shows no port (LDM-#2604). It now names the port the project publishes, or says an SSL project publishes none and offers `--no-ssl` or `--ports`.
+- **The validator reported every stock static client extension** (LDM-#2607): "loadBalancer defined but no ports are marked as 'external: true'", a warning in doctor and an error in the import analyzer. A static extension declares no ports by design, and adding one brings its container back. It is no longer reported.
+- **A stateful package held `.ldm/fragment-overrides.json` twice** (LDM-#2608).
+- **`checksums.txt` listed `../compatibility.json`** (LDM-#2611), so `sha256sum -c` failed on a downloaded release. It is now listed under its published name.
+
 ## [v2.27.1] - 2026-12-04
 
 ### Fixed
