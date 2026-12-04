@@ -1293,7 +1293,9 @@ class TestFragments(unittest.TestCase):
         self.assertFalse(any("other-site" in p for p in called_urls))
         self.assertTrue(any("my-site" in p for p in called_urls))
 
-    def _run_specs_patch(self, put_response, timeout=5, elements_present=True):
+    def _run_specs_patch(
+        self, put_response, timeout=5, elements_present=True, current=None
+    ):
         """Drives the page-specification route with a draft and a published
         spec carrying the same element, as q1 LTS and q3.0 return them
         (custom-osgi-modules#57). Returns (calls, UI.warning mock); the
@@ -1308,6 +1310,15 @@ class TestFragments(unittest.TestCase):
         )
 
         def spec(erc):
+            # LDM-#2606: `current` maps a spec to the value its element
+            # already holds for `myField`, as Liferay returns it.
+            definition: dict = {"fragment": {"key": "my-frag"}}
+            if current and erc in current:
+                definition["fragmentInstance"] = {
+                    "fragmentConfigurationFieldValues": {
+                        "myField": {"type": "Text", "value": current[erc]}
+                    }
+                }
             return {
                 "externalReferenceCode": erc,
                 "pageExperiences": [
@@ -1316,7 +1327,7 @@ class TestFragments(unittest.TestCase):
                         "pageElements": [
                             {
                                 "externalReferenceCode": "elem-1",
-                                "definition": {"fragment": {"key": "my-frag"}},
+                                "definition": definition,
                             }
                         ]
                         if elements_present
@@ -1436,6 +1447,37 @@ class TestFragments(unittest.TestCase):
         )
         messages = " ".join(str(c.args[0]) for c in warning.call_args_list)
         self.assertIn("ldm restart", messages)
+
+    def test_an_override_already_in_place_is_not_written_again(self):
+        """LDM-#2606: both layouts were re-patched (and re-versioned) on every
+        run, though the value had not changed. Nothing to write means no
+        PUT, no restart advice and no fallback."""
+        calls, warning = self._run_specs_patch(
+            self._ok, current={"spec-1": "myValue", "spec-1-draft": "myValue"}
+        )
+        puts = [url for method, url in calls if method == "PUT"]
+        self.assertEqual([], puts)
+        messages = " ".join(str(c.args[0]) for c in warning.call_args_list)
+        self.assertNotIn("ldm restart", messages)
+        self.db_fallback.assert_not_called()
+
+    def test_only_the_layout_that_differs_is_written(self):
+        """The published page holds the override; its draft still has the
+        fragment's default (the LDM-#2592 case), so only the draft changes."""
+        calls, _ = self._run_specs_patch(
+            self._ok,
+            current={"spec-1": "myValue", "spec-1-draft": "http://localhost:3001"},
+        )
+        puts = [url for method, url in calls if method == "PUT"]
+        self.assertEqual(1, len(puts), puts)
+        self.assertIn("/page-specifications/spec-1-draft/", puts[0])
+
+    def test_a_changed_value_is_written(self):
+        calls, _ = self._run_specs_patch(
+            self._ok, current={"spec-1": "old", "spec-1-draft": "old"}
+        )
+        puts = [url for method, url in calls if method == "PUT"]
+        self.assertEqual(2, len(puts), puts)
 
     def test_a_successful_put_says_the_page_may_need_a_restart(self):
         """LDM-#2427: the PUT writes the database but the rendered page stayed

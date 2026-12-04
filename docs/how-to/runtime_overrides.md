@@ -80,6 +80,11 @@ the override, and a page whose published write was refused has its draft left
 alone. The SQL fallback below already updated both, because it doesn't filter
 by layout.
 
+A specification whose element already holds every override value is not
+written at all (LDM-#2606), so a second `ldm run` changes neither layout and
+gives no restart advice. Before, both layouts were rewritten, and their
+modified dates moved, on every run.
+
 **Before 2026.Q4 this needs two feature flags**, both off by default.
 `LPD-35443` gates the page-specification API and `LPD-74328` is checked inside
 the `PUT`; with either off, Liferay answers 400 `UnsupportedOperationException`.
@@ -296,4 +301,4 @@ is not landing, check these before anything else:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-03* | *Last Reviewed: 2026-12-03*
+*Last Updated: 2026-12-04* | *Last Reviewed: 2026-12-04*
