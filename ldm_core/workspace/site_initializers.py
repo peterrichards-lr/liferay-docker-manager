@@ -440,6 +440,13 @@ def _portal_container(project_meta: dict, root: Path) -> tuple[list[str], str]:
     return prefix, liferay_container_of(project_meta) or Path(root).name
 
 
+#: LDM-#2628: every Docker call the first-boot waits make is bounded. Their
+#: deadlines are checked between polls, so one `docker logs` that stalled (a
+#: slow CI runner) blocked a run for 39 minutes, past every deadline. A call
+#: that times out reads as "nothing yet" and the loop reaches its deadline.
+DOCKER_READ_TIMEOUT = 60
+
+
 def _portal_started_at(manager: Any, project_meta: dict, root: Path) -> str | None:
     """The container's ``.State.StartedAt``, or None (LDM-#2346's reading).
 
@@ -455,6 +462,7 @@ def _portal_started_at(manager: Any, project_meta: dict, root: Path) -> str | No
             manager.run_command(
                 [*prefix, "inspect", "-f", "{{.State.StartedAt}}", container],
                 check=False,
+                timeout=DOCKER_READ_TIMEOUT,
             )
         )
     except Exception:
@@ -472,6 +480,7 @@ def _read_portal_log(
             check=False,
             capture_output=True,
             merge_stderr=True,
+            timeout=DOCKER_READ_TIMEOUT,
         )
     except Exception:
         return ""
