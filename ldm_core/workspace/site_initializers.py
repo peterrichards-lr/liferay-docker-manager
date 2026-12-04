@@ -73,6 +73,32 @@ def deferred_dir(root: Path) -> Path:
     return Path(root) / ".ldm" / DEFERRED_DIRNAME
 
 
+#: LDM-#2619: fragment-collection zips held back from ``deploy/``. Kept apart
+#: from `DEFERRED_DIRNAME` because they go back to a different directory.
+DEFERRED_DEPLOY_DIRNAME = "deferred-deploy"
+
+
+def deferred_deploy_dir(root: Path) -> Path:
+    """Where fragment-collection zips wait out a project's first boot."""
+    return Path(root) / ".ldm" / DEFERRED_DEPLOY_DIRNAME
+
+
+def is_fragment_collection_zip(zip_path: Path) -> bool:
+    """True for a fragment-collection export (``collection.json`` inside).
+
+    LDM-#2619. Liferay's ``FragmentFileInstaller`` takes a zip whose
+    collections carry ``collection.json`` and whose fragments carry
+    ``fragment.json``. Anything else in ``deploy/`` -- the activation key, an
+    LPKG, a WAR -- must never be held back. Unreadable means "not one".
+    """
+    try:
+        with zipfile.ZipFile(zip_path, "r") as archive:
+            names = {Path(n).name for n in archive.namelist()}
+    except Exception:
+        return False
+    return "collection.json" in names or "fragment.json" in names
+
+
 def is_site_initializer_zip(zip_path: Path) -> bool:
     """True when the built client-extension zip declares a site initializer.
 
@@ -134,17 +160,37 @@ def hold_back_for_first_boot(root: Path) -> list[str]:
     a zip copied in by hand. Returns the names staged. Best-effort per zip: a
     zip left in place behaves as it always did.
     """
-    cx_dir = Path(root) / "osgi" / "client-extensions"
-    if not cx_dir.is_dir():
-        return []
+    from ldm_core.utils import safe_move
+
     staged: list[str] = []
-    for zip_path in sorted(cx_dir.glob("*.zip")):
-        try:
-            if zip_path.is_file() and should_defer_zip(zip_path):
-                stage_for_deferred_deploy(zip_path, Path(root))
-                staged.append(zip_path.name)
-        except Exception as exc:  # nosec B112 - leave this one where it is
-            UI.warning(f"Could not hold back '{zip_path.name}': {exc}")
+    cx_dir = Path(root) / "osgi" / "client-extensions"
+    if cx_dir.is_dir():
+        for zip_path in sorted(cx_dir.glob("*.zip")):
+            try:
+                if zip_path.is_file() and should_defer_zip(zip_path):
+                    stage_for_deferred_deploy(zip_path, Path(root))
+                    staged.append(zip_path.name)
+            except Exception as exc:  # nosec B112 - leave this one where it is
+                UI.warning(f"Could not hold back '{zip_path.name}': {exc}")
+
+    # LDM-#2619: a fragment collection in deploy/ is imported while the
+    # portal is still starting, before the company's `com.liferay.fragment`
+    # resource permission exists. The import is refused ("Someone may be
+    # trying to circumvent the permission checker"), Liferay still logs
+    # "Deployed ... successfully", and the collection never exists.
+    deploy_dir = Path(root) / "deploy"
+    if deploy_dir.is_dir():
+        for zip_path in sorted(deploy_dir.glob("*.zip")):
+            try:
+                if zip_path.is_file() and is_fragment_collection_zip(zip_path):
+                    target = deferred_deploy_dir(root)
+                    target.mkdir(parents=True, exist_ok=True)
+                    if (target / zip_path.name).exists():
+                        (target / zip_path.name).unlink()
+                    safe_move(str(zip_path), str(target / zip_path.name))
+                    staged.append(zip_path.name)
+            except Exception as exc:  # nosec B112 - leave this one where it is
+                UI.warning(f"Could not hold back '{zip_path.name}': {exc}")
     return staged
 
 
@@ -578,7 +624,8 @@ def deploy_pending(
     ``localhost`` URLs on a project served under a custom host name.
     """
     staged = pending(root)
-    if not staged:
+    fragments = sorted(deferred_deploy_dir(root).glob("*.zip"))
+    if not staged and not fragments:
         return []
 
     cx_dir = paths["cx"]
@@ -600,6 +647,15 @@ def deploy_pending(
     # LDM-#2578: not while a batch extension is still importing what the
     # initializer's display pages map to.
     wait_for_batch_imports(manager, root, cx_dir, project_meta)
+
+    # LDM-#2619: fragment collections, once the company's permissions exist,
+    # and before the initializers whose pages may use them.
+    deployed_fragments: list[str] = []
+    if fragments:
+        deployed_fragments = _deploy_fragment_collections(
+            manager, root, paths, project_meta, fragments
+        )
+    deployed_batches += deployed_fragments
     if not staged:
         return deployed_batches
 
@@ -662,3 +718,77 @@ def _deploy_staged(
                 f"  ! Failed to deploy deferred client extension {artifact.name}: {exc}"
             )
     return deployed
+
+
+#: ``FragmentFileInstaller`` logs, once it has imported a zip (DXP
+#: 2026.q1.14-lts, ldm-cx-samples CI run 47327089336)::
+#:
+#:   ... [fileinstall-directory-watcher][FragmentFileInstaller:88]
+#:   Deployed responsive-menus.zip successfully
+#:
+#: It logs this even when the import was refused, so it marks "processed",
+#: not "imported". On a held-back first boot the refusal cannot happen.
+FRAGMENT_WAIT_SECONDS = 120
+
+
+def _fragment_deployed(log: str, name: str) -> bool:
+    return (
+        re.search(
+            r"FragmentFileInstaller\b[^\]]*\]\s*Deployed "
+            + re.escape(name)
+            + r" successfully",
+            log,
+        )
+        is not None
+    )
+
+
+def _deploy_fragment_collections(
+    manager: Any,
+    root: Path,
+    paths: dict,
+    project_meta: dict,
+    fragments: Sequence[Path],
+    timeout: float = FRAGMENT_WAIT_SECONDS,
+    poll: float = BATCH_POLL_SECONDS,
+) -> list[str]:
+    """Put held-back fragment zips back in ``deploy/`` and wait for the import.
+
+    LDM-#2619. ``deploy/`` is the mounted auto-deploy directory, scanned at
+    runtime, so dropping a zip there is the stock route. Returns the names
+    put back. Waits until Liferay logs each one as deployed, so the site
+    initializers that follow can use the fragments; on timeout it warns and
+    carries on, as the batch wait does.
+    """
+    from ldm_core.utils import safe_move
+
+    deploy_dir = Path(paths.get("deploy") or Path(root) / "deploy")
+    deploy_dir.mkdir(parents=True, exist_ok=True)
+    UI.info(
+        "Deploying fragment collection(s) held back from the first boot: "
+        + ", ".join(f.name for f in fragments)
+    )
+    deployed: list[str] = []
+    for artifact in fragments:
+        try:
+            safe_move(str(artifact), str(deploy_dir / artifact.name))
+            deployed.append(artifact.name)
+        except Exception as exc:
+            UI.error(f"  ! Failed to deploy fragment collection {artifact.name}: {exc}")
+    if not deployed:
+        return deployed
+
+    started_at = _portal_started_at(manager, project_meta, root)
+    deadline = time.monotonic() + timeout
+    while True:
+        log = _read_portal_log(manager, project_meta, root, started_at)
+        if log and all(_fragment_deployed(log, name) for name in deployed):
+            return deployed
+        if not log or time.monotonic() >= deadline:
+            if log:
+                UI.warning(
+                    f"Fragment collection(s) not reported deployed within "
+                    f"{int(timeout)}s: {', '.join(deployed)}. Continuing."
+                )
+            return deployed
+        time.sleep(poll)
