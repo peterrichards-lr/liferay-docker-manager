@@ -137,8 +137,11 @@ seed -- while the four above came to roughly 20 KB. Copying the gigabyte would
 defeat the delete, whose purpose is to free the space; copying the kilobytes
 costs nothing and preserves the only record of how the project was configured.
 
-The newest 50 archives are kept and older ones pruned, which at that size costs
-about a megabyte.
+The newest 50 archives, by the time they were written, are kept and older ones
+pruned, which at that size costs about a megabyte. The archive just written is
+never pruned, and the path LDM prints always names a file that exists. Before
+LDM-#2630, "newest" was decided by filename, so a project whose name sorted early
+had its archive pruned the moment it was written.
 
 ### Credentials are removed by default
 
