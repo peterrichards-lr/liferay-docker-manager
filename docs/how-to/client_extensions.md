@@ -272,6 +272,25 @@ project LDM created and that has not completed a boot yet (the
 `first_boot_pending` key in its meta). An existing project's extensions are
 never moved, because Liferay would import them again.
 
+### Fragment collections in `deploy/`
+
+A fragment-collection zip in `deploy/` is imported by Liferay's
+`FragmentFileInstaller` while a fresh portal is still starting, before the
+company's fragment permission exists. The import is refused ("Someone may be
+trying to circumvent the permission checker"), Liferay still logs `Deployed
+... successfully`, and the collection never appears
+([LDM-#2619](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2619)).
+So on a new project's first boot LDM parks those zips in
+`.ldm/deferred-deploy/`, recognised by the `collection.json` or
+`fragment.json` they carry. Nothing else in `deploy/` moves, the activation
+key included. Once the portal is healthy, after the batch imports and before
+the site initializers, LDM puts them back in `deploy/` (scanned at runtime)
+and waits for Liferay to log each one as deployed:
+
+```text
+Deploying fragment collection(s) held back from the first boot: my-fragments.zip
+```
+
 When the project also deploys a batch client extension, the initializer waits
 for its import first, so a display page template is never imported before the
 object fields it maps to are published

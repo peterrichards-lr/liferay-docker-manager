@@ -15,6 +15,7 @@ from ldm_core.ui import UI
 from ldm_core.utils import get_actual_home, safe_extract
 from ldm_core.workspace.metadata import folder_cx_is_service
 from ldm_core.workspace.site_initializers import (
+    DEFERRED_DEPLOY_DIRNAME,
     DEFERRED_DIRNAME,
     deferred_dir,
     should_defer_zip,
@@ -305,6 +306,21 @@ def _keep_descriptors_only(slim):
     return _filter
 
 
+def _add_parked_fragment_collections(tar, root):
+    """LDM-#2619: ship a fragment collection parked for a first boot that has
+    not happened in its own place, `deploy/`. The consumer's run parks it
+    again; an older LDM deploys it as it always did. Returns the names."""
+    parked = Path(root) / ".ldm" / DEFERRED_DEPLOY_DIRNAME
+    if not parked.is_dir():
+        return []
+    added = []
+    for f in sorted(parked.glob("*.zip")):
+        if f.is_file() and not (Path(root) / "deploy" / f.name).exists():
+            tar.add(f, arcname=f"deploy/{f.name}")
+            added.append(f"deploy/{f.name}")
+    return added
+
+
 def write_stateless_payload(root, dst):
     """Writes files.tar.gz `dst` holding only the project's assets. LDM-#2493.
 
@@ -354,6 +370,7 @@ def write_stateless_payload(root, dst):
                 else:
                     tar.add(src, arcname=rel, filter=_omit_ldm_bundles)
                 added.append(rel)
+        added.extend(_add_parked_fragment_collections(tar, root))
         for directory, pattern in STATELESS_GLOBS:
             base = root / directory
             if not base.is_dir():
