@@ -462,6 +462,7 @@ class FragmentsService(BaseHandler):
             connection_successful = True
             self._spec_puts_sent = 0
             self._spec_puts_refused = 0
+            self._spec_writes = 0
             for site in sites_data["items"]:
                 site_erc = site.get("externalReferenceCode")
                 site_key = site.get("key")
@@ -557,6 +558,11 @@ class FragmentsService(BaseHandler):
 
             if patched_count > 0:
                 patched_via_specs = True
+                if not self._spec_writes:
+                    # LDM-#2606: every override was already in place; nothing
+                    # was written, so there is nothing to restart for.
+                    UI.detail("Fragment overrides already applied; nothing to update.")
+                    break
                 # LDM-#2427: the PUT writes the database, but on q1 LTS and
                 # q3.0 the rendered page kept the old value until a restart
                 # (measured, custom-osgi-modules#57). Unmeasured on Q4.0, so
@@ -1118,6 +1124,10 @@ class FragmentsService(BaseHandler):
                                 skip_patch = True
 
                         if not skip_patch:
+                            # LDM-#2606: write only when a value differs, or
+                            # every run re-patches (and re-versions) both the
+                            # published layout and its draft for nothing.
+                            changed = False
                             for field_key, field_val in override_fields.items():
                                 if field_key in (
                                     "siteKey",
@@ -1127,14 +1137,27 @@ class FragmentsService(BaseHandler):
                                     "instanceIndex",
                                 ):
                                     continue
-                                if field_key in field_values:
-                                    field_values[field_key]["value"] = field_val
+                                current = field_values.get(field_key)
+                                if isinstance(current, dict):
+                                    if current.get("value") != field_val:
+                                        current["value"] = field_val
+                                        changed = True
                                 else:
                                     field_values[field_key] = {
                                         "type": "Text",
                                         "value": field_val,
                                     }
+                                    changed = True
 
+                            if not changed:
+                                UI.detail(
+                                    f"  -> Fragment '{matched_key}' on page '{page_name}' "
+                                    f"already carries its override (spec: {spec_erc})"
+                                )
+                                patched_count += 1
+                                skip_patch = True
+
+                        if not skip_patch:
                             if "type" not in definition:
                                 definition["type"] = "BasicFragment"
 
@@ -1162,6 +1185,7 @@ class FragmentsService(BaseHandler):
                                     f"  -> Patched configuration for fragment '{matched_key}' on page '{page_name}' (spec: {spec_erc})"
                                 )
                                 patched_count += 1
+                                self._spec_writes = getattr(self, "_spec_writes", 0) + 1
                     except Exception as e:
                         UI.debug(f"Could not patch element {element_erc}: {e}")
 
