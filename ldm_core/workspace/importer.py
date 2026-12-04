@@ -242,6 +242,40 @@ def _unanswered_lookup(api_resp, github_token):
     return UnansweredReleaseLookup(f"GitHub answered HTTP {status}", None, 3)
 
 
+#: LDM-#2610: lets the verify scripts serve a fake release from a local web
+#: server, so quickstart-from-a-URL is tested without the public internet.
+GITHUB_API_OVERRIDE_ENV = "LDM_GITHUB_API_URL"
+_LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def github_api_base():
+    """``(base, overridden)`` for the release lookup.
+
+    The override is a test hook, so it is honoured only for a loopback
+    address: a stray value can never redirect `ldm quickstart` to another
+    machine. Anything else is ignored, with a warning.
+    """
+    from urllib.parse import urlparse
+
+    from ldm_core.utils import UI
+
+    default = "https://api.github.com"
+    raw = os.environ.get(GITHUB_API_OVERRIDE_ENV, "").strip()
+    if not raw:
+        return default, False
+    host = urlparse(raw).hostname or ""
+    if host not in _LOOPBACK_HOSTS:
+        UI.warning(
+            f"Ignoring {GITHUB_API_OVERRIDE_ENV}={raw}: only a loopback address "
+            "(127.0.0.1, localhost) is accepted."
+        )
+        return default, False
+    UI.warning(
+        f"Using {raw} instead of GitHub for the release lookup ({GITHUB_API_OVERRIDE_ENV})."
+    )
+    return raw.rstrip("/"), True
+
+
 def _check_github_release_for_package(self, owner, repo, source_path):
     """Look up the latest release's .ldmp.
 
@@ -259,12 +293,20 @@ def _check_github_release_for_package(self, owner, repo, source_path):
     sha_asset = None
     unanswered = None
 
-    api_url = f"https://api.github.com/repos/{owner}/{repo}/releases/latest"
+    base, overridden = github_api_base()
+    api_url = f"{base}/repos/{owner}/{repo}/releases/latest"
     try:
-        # LDM-#2382: anonymous first, with the credential added for a 404
-        # (a private repository) or a rate limit. Reports which credential, if
-        # any, the lookup succeeded with, so the download below reuses it.
-        api_resp, github_token = github_get(api_url, timeout=20)
+        if overridden:
+            # LDM-#2610: a local test server is never sent a credential, and
+            # neither are the asset downloads that follow (token stays None).
+            import requests
+
+            api_resp = requests.get(api_url, timeout=20)
+        else:
+            # LDM-#2382: anonymous first, with the credential added for a 404
+            # (a private repository) or a rate limit. Reports which credential,
+            # if any, the lookup succeeded with, so the download below reuses it.
+            api_resp, github_token = github_get(api_url, timeout=20)
         if api_resp.status_code == 200:
             release_data = api_resp.json()
             assets = release_data.get("assets", [])
