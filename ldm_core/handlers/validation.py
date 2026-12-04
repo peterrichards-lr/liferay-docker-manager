@@ -68,8 +68,18 @@ class ClientExtensionAnalyzer:
         # 3. Load Balancer / External Port Consistency
         has_lb = "loadBalancer" in data
         has_external_port = any(p.get("external") for p in ports if isinstance(p, dict))
+        # LDM-#2607: a static extension (themeCSS, customElement, ...) asks for
+        # the CDN and declares no ports -- the shape `cx_is_service` reads as
+        # static (LDM-#2534). Nothing listens, so there is no port to mark
+        # external, and adding one would bring its container back.
+        load_balancer = data.get("loadBalancer")
+        is_static_cdn = (
+            isinstance(load_balancer, dict)
+            and load_balancer.get("cdn") is True
+            and not ports
+        )
 
-        if has_lb and not has_external_port:
+        if has_lb and not has_external_port and not is_static_cdn:
             errors.append(
                 "loadBalancer defined but no ports are marked as 'external: true'."
             )
