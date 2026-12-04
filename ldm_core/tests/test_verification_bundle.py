@@ -25,10 +25,14 @@ what most of this file pins.
 
 import importlib.util
 import re
+import shutil
+import subprocess  # nosec B404
 import unittest
 import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+import yaml
 
 _REPO = Path(__file__).resolve().parent.parent.parent
 _BUILDER = _REPO / "scripts" / "build_verification_bundle.py"
@@ -407,6 +411,74 @@ class TheReleaseWorkflowPublishesIt(unittest.TestCase):
             line for line in text.splitlines() if "sha256sum ldm-linux" in line
         )
         self.assertIn("verification-bundle.zip", sums_line)
+
+
+class ChecksumsVerifyAsPublished(unittest.TestCase):
+    """LDM-#2611: `sha256sum -c checksums.txt` passes in a folder of assets.
+
+    Runs the release job's real "Generate Checksums" script against dummy
+    files laid out as CI has them (binaries in bin-temp/, compatibility.json
+    at the root), then checks the result the way a user does: every asset
+    downloaded into one flat folder.
+    """
+
+    def _step_script(self):
+        root = Path(__file__).resolve().parent.parent.parent
+        ci = yaml.safe_load(
+            (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        )
+        for job in ci["jobs"].values():
+            for step in job.get("steps", []):
+                if step.get("name") == "Generate Checksums":
+                    return step["run"]
+        raise AssertionError("no 'Generate Checksums' step in ci.yml")
+
+    def test_every_line_verifies_in_a_flat_download_folder(self):
+        if not shutil.which("sha256sum"):
+            self.skipTest("sha256sum is not available")
+        with TemporaryDirectory() as tmp:
+            workspace = Path(tmp) / "workspace"
+            bin_temp = workspace / "bin-temp"
+            bin_temp.mkdir(parents=True)
+            for name in (
+                "ldm-linux",
+                "ldm-macos-arm64",
+                "ldm-macos-x86_64",
+                "ldm-windows.exe",
+                "verification-bundle.zip",
+                "install_verification.sh",
+                "install_verification.ps1",
+            ):
+                (bin_temp / name).write_text(name, encoding="utf-8")
+            (workspace / "compatibility.json").write_text("{}", encoding="utf-8")
+
+            subprocess.run(
+                ["bash", "-e", "-c", self._step_script()],
+                cwd=workspace,
+                check=True,
+            )
+
+            downloads = Path(tmp) / "downloads"
+            downloads.mkdir()
+            for f in bin_temp.iterdir():
+                shutil.copy(f, downloads / f.name)
+            shutil.copy(workspace / "compatibility.json", downloads)
+
+            names = [
+                line.split(None, 1)[1].strip()
+                for line in (downloads / "checksums.txt").read_text().splitlines()
+            ]
+            self.assertIn("compatibility.json", names)
+            for name in names:
+                self.assertNotIn("/", name, f"{name} is not a published asset name")
+            result = subprocess.run(
+                ["sha256sum", "-c", "checksums.txt"],
+                cwd=downloads,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

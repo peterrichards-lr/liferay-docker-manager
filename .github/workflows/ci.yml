@@ -624,7 +624,11 @@ jobs:
         shell: bash
         run: |
           cd bin-temp
-          sha256sum ldm-linux ldm-macos-arm64 ldm-macos-x86_64 ldm-windows.exe verification-bundle.zip install_verification.sh install_verification.ps1 ../compatibility.json > checksums.txt
+          sha256sum ldm-linux ldm-macos-arm64 ldm-macos-x86_64 ldm-windows.exe verification-bundle.zip install_verification.sh install_verification.ps1 > checksums.txt
+          # LDM-#2611: compatibility.json is published from the repository
+          # root, so hash it there under its published name -- as
+          # `../compatibility.json` the line fails a user's `sha256sum -c`.
+          (cd .. && sha256sum compatibility.json) >> checksums.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
