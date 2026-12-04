@@ -190,6 +190,17 @@ ldm run demo -t <the tag from meta>
 tar -xzf ~/.ldm/removed/demo-20260914-071500.tar.gz -C ~/ldm/demo
 ```
 
+## A new project never boots on another project's volumes
+
+`ldm down` keeps a project's named volumes, and Docker reuses any volume whose
+name matches. A project created later under the same name would therefore boot
+its first boot on the old project's database. Before a new project's first
+boot, LDM checks the volumes it declares. If one already exists and its
+`com.liferay.ldm.project.uuid` label names a different project, the run stops,
+names the volume, its owner and when it was created, and gives the
+`docker volume rm` command (LDM-#2629). LDM never removes the volume itself:
+whether that data is still needed is your decision.
+
 ## `package` (Portable Package Export)
 
 Bundles a project snapshot (code elements, database backup, document library, and Elasticsearch indices), or with `--stateless` only the project's assets, into a single portable `.ldmp` package (tarball) alongside a `.ldmp.sha256` checksum file. This package is ideal for sharing local environments with other developers or releasing template stacks via GitHub Releases.
