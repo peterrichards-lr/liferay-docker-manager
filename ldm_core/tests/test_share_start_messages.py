@@ -33,6 +33,9 @@ class ProjectManager(MockManager):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name) / "demo"
         self.root.mkdir()
+        # `_publishes_direct_port` asks the composer whether SSL is on.
+        self.composer = MagicMock()
+        self.composer._is_ssl_active.return_value = False
 
     def detect_project_path(self, project_id=None):
         # cmd_start names the project after its folder.
@@ -110,6 +113,32 @@ class DownstreamOfflineNamesTheProjectsState(unittest.TestCase):
         tip = self.tip(ProjectManager(state="running", health="healthy"))
         self.assertIn("running, but nothing answered on port 8080", tip)
         self.assertIn("--ports", tip)
+
+    def test_the_running_tip_never_points_at_ldm_status(self):
+        """LDM-#2604: `ldm status` shows no port."""
+        tip = self.tip(ProjectManager(state="running", health="healthy"))
+        self.assertNotIn("ldm status", tip)
+        self.assertIn("docker port demo", tip)
+
+    def test_a_port_other_than_the_published_one_names_the_published_one(self):
+        manager = ProjectManager(state="running", health="healthy")
+        service = ShareService(manager)
+        tip = service._downstream_offline_hint(OFFLINE, {"port": 8081}, "demo", "18999")
+        self.assertIn("nothing answered on port 18999", tip)
+        self.assertIn("ldm share start demo --ports 8081", tip)
+
+    def test_an_ssl_project_is_told_it_publishes_no_port(self):
+        """The case seen verifying v2.27.1-pre.1: --ports onto an SSL project."""
+        manager = ProjectManager(state="running", health="healthy")
+        manager.composer = MagicMock()
+        manager.composer._is_ssl_active.return_value = True
+        service = ShareService(manager)
+        meta = {"host_name": "aica-e2e.demo", "port": 8080}
+        tip = service._downstream_offline_hint(OFFLINE, meta, "demo", "18999")
+        self.assertIn("publishes no local port", tip)
+        self.assertIn("https://aica-e2e.demo", tip)
+        self.assertIn("ldm run demo --no-ssl", tip)
+        self.assertNotIn("ldm status", tip)
 
     def test_a_project_that_stopped_after_the_pre_flight(self):
         """Read the state, not the health: an exited container can keep a

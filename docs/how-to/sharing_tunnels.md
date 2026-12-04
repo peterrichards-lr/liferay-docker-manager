@@ -140,8 +140,10 @@ ldm share start [project] --provider lfr-tunnel --subdomain my-subdomain --ports
   reports `Downstream Offline` -- nothing answered on the project's port --
   LDM also says what the project is doing: not running (`ldm start`), Liferay
   still starting (wait for `ldm status`), failing its healthcheck
-  (`ldm logs`), or running with nothing on that port (check `--ports`)
-  (LDM-#2551). A stopped project is refused before any tunnel starts.
+  (`ldm logs`), or running with nothing on that port. In that last case it
+  names the port the project publishes, or says it publishes none when it is
+  an SSL project served through LDM's proxy (LDM-#2551, LDM-#2604). A stopped
+  project is refused before any tunnel starts.
 
 - If `--ports` is omitted, LDM shares the project's own port -- the `port` in
   its `meta`, 8080 unless you chose another -- and says so:
@@ -852,4 +854,4 @@ If you are running the `lfr-tunnel` Go executable directly or writing custom scr
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-03* | *Last Reviewed: 2026-12-03*
+*Last Updated: 2026-12-04* | *Last Reviewed: 2026-12-04*
