@@ -2,6 +2,7 @@ import errno
 import json
 import os
 import re
+import sys
 import tarfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -304,6 +305,100 @@ def _keep_descriptors_only(slim):
         return None
 
     return _filter
+
+
+#: LDM-#2609: Windows' classic path limit. MAX_PATH is 260 including the
+#: terminating NUL, so 259 characters is the longest path that works without
+#: long-path support.
+WINDOWS_MAX_PATH = 259
+
+
+def _windows_long_paths_enabled():
+    """True/False from the registry, or None when it cannot be read."""
+    try:
+        import importlib
+
+        # Imported by name: a Windows-only module mypy cannot type on the
+        # other platforms it runs on.
+        winreg = importlib.import_module("winreg")
+
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem"
+        ) as key:
+            value, _kind = winreg.QueryValueEx(key, "LongPathsEnabled")
+        return value == 1
+    except Exception:
+        return None
+
+
+def _longest_member_path(target_root, members):
+    longest = ""
+    for m in members:
+        if m.isfile():
+            full = str(Path(target_root) / m.name)
+            if len(full) > len(longest):
+                longest = full
+    return longest
+
+
+def refuse_paths_too_long_for_windows(target_root, members, platform=None):
+    """Refuse a restore whose files cannot be written on this Windows host.
+
+    LDM-#2609. A package's deepest member plus the directory it lands in
+    (`ldm quickstart` and `ldm import` use the current directory) can pass
+    MAX_PATH. Without long-path support that file is not written, and before
+    `fail_if_members_missing` nothing said so. Allowed through when the
+    registry says long paths are on; the post-extract check still catches a
+    process that cannot use them.
+    """
+    platform = platform or sys.platform
+    if platform != "win32":
+        return
+    longest = _longest_member_path(target_root, members)
+    if len(longest) <= WINDOWS_MAX_PATH:
+        return
+    if _windows_long_paths_enabled() is True:
+        return
+    UI.die(
+        f"This package has a file whose path would be {len(longest)} characters "
+        f"here, over Windows' {WINDOWS_MAX_PATH}-character limit, so it could "
+        "not be written.",
+        details=f"Deepest file: {longest}",
+        tip=(
+            "Restore it into a shorter directory (for example C:\\ldm), or enable "
+            "long paths: set HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem"
+            "\\LongPathsEnabled to 1 (Group Policy: 'Enable Win32 long paths') "
+            "and run the command again."
+        ),
+    )
+
+
+def fail_if_members_missing(target_root, members):
+    """Fail the restore when a file in the archive was not written. LDM-#2609."""
+    if os.environ.get("LDM_DRY_RUN", "").lower() == "true":
+        return
+    target_root = Path(target_root)
+    missing = [
+        m.name for m in members if m.isfile() and not (target_root / m.name).exists()
+    ]
+    if not missing:
+        return
+    shown = ", ".join(missing[:10]) + (
+        f" and {len(missing) - 10} more" if len(missing) > 10 else ""
+    )
+    longest = max(len(str(target_root / name)) for name in missing)
+    tip = None
+    if sys.platform == "win32" and longest > WINDOWS_MAX_PATH:
+        tip = (
+            f"The longest is {longest} characters, over Windows' "
+            f"{WINDOWS_MAX_PATH}-character limit. Restore into a shorter "
+            "directory, or enable Win32 long paths."
+        )
+    UI.die(
+        f"The restore did not write {len(missing)} file(s) from the archive.",
+        details=f"Missing: {shown}",
+        tip=tip,
+    )
 
 
 def _add_parked_fragment_collections(tar, root):
@@ -943,10 +1038,18 @@ class ArchiveSnapshotService:
 
                 members.append(m)
 
+            # LDM-#2609: refused before anything is written, not discovered
+            # afterwards in a half-restored project.
+            refuse_paths_too_long_for_windows(target_root, members)
             tar.errorlevel = (
                 0  # Robustness: suppress non-fatal OSErrors (like copystat failures)
             )
             safe_extract(tar, target_root, members=members)
+            # LDM-#2609: errorlevel 0 also swallows a failed file WRITE --
+            # tarfile logs it at debug level and carries on -- so a member
+            # that could not be created (MAX_PATH on Windows, among others)
+            # vanished while the restore reported success. Check the result.
+            fail_if_members_missing(target_root, members)
 
             # 2. Extract search_backup if present
             has_search = any(
