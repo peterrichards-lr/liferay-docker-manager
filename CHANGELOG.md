@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.2-pre.2] - 2026-12-04
+
+### Fixed
+
+- **A first boot could hang for ever in the site-initializer wait** (LDM-#2628). The wait checked its 300 s deadline between polls, but each poll's `docker logs` had no timeout; on a slow CI runner one call stalled and the run printed nothing for 39 minutes. Every Docker call the first-boot waits make is now bounded, so they always reach their deadlines.
+- **The fragment-override step logged ERRORs while Liferay was starting** (LDM-#2605). It polled `/o/headless-admin-site/v1.0/sites` before the app was ready, and fell back to a `headless-delivery` route that 404s on every line. It now waits on the app's OpenAPI document, which answers only once the app is ready, and which also says whether page specifications exist on this DXP.
+- **A new project could boot on another project's database** (LDM-#2629). `ldm down` keeps named volumes, and a project created later under the same name reused them silently. A new project now refuses to start on a volume labelled with another project's uuid, and names it with the `docker volume rm` command. LDM never deletes it.
+- **`ldm down -d` could name an archive that does not exist** (LDM-#2630). Old archives were pruned by filename, so a project whose name sorted early lost its archive the moment it was written. They are now pruned by age, and the new one is always kept.
+- **On Windows, an import could drop a file whose path was too long without saying so** (LDM-#2609). A restore now refuses, before writing anything, a package whose deepest file would exceed 259 characters while long paths are off, and on every platform it fails, naming the file, if any file was not written.
+
+### Added
+
+- **`LDM_GITHUB_API_URL`**, a test hook for the verify scripts (LDM-#2610). It points the `ldm quickstart <repo-url>` release lookup at a local server, for a loopback address only, and never sends it a credential.
+
 ## [v2.27.2-pre.1] - 2026-12-04
 
 ### Fixed
