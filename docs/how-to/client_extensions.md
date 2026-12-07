@@ -291,6 +291,12 @@ and waits for Liferay to log each one as deployed:
 Deploying fragment collection(s) held back from the first boot: my-fragments.zip
 ```
 
+A project created by `ldm import` counts as new whether the package came from
+a local file or a GitHub release, and so does one an import overwrites. Before
+v2.27.2 a local `ldm import <file.ldmp>` did not, so its fragment collections
+were imported mid-startup and refused
+([LDM-#2639](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2639)).
+
 When the project also deploys a batch client extension, the initializer waits
 for its import first, so a display page template is never imported before the
 object fields it maps to are published
@@ -434,4 +440,4 @@ optimistic.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-04* | *Last Reviewed: 2026-12-04*
+*Last Updated: 2026-12-07* | *Last Reviewed: 2026-12-07*
