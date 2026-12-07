@@ -4375,15 +4375,33 @@ def tombstone_dir():
     return get_actual_home() / ".ldm" / "removed"
 
 
-def _prune_tombstones(keep=TOMBSTONE_KEEP):
-    """Keeps the newest `keep` tombstones, by filename, and removes the rest."""
+def _prune_tombstones(keep=TOMBSTONE_KEEP, protect=None):
+    """Keeps the newest `keep` tombstones, by age, and removes the rest.
+
+    LDM-#2630: this sorted by FILENAME, and the files are named
+    `<project>-<timestamp>`, so "newest" meant "latest in the alphabet". With
+    50 archives already held -- an E2E run leaves `test-naming-...` ones --
+    `ldm down cxspre -d` wrote `cxspre-...`, pruned it at once as the "oldest",
+    and still printed its path. Sorted by modification time now, and the
+    archive just written (`protect`) is never removed.
+    """
     store = tombstone_dir()
     if not store.is_dir():
         return
-    archives = sorted(store.glob("*.tar.gz"))
-    for stale in archives[:-keep] if keep > 0 else archives:
+
+    def age(path):
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    archives = sorted(store.glob("*.tar.gz"), key=lambda p: (age(p), p.name))
+    stale = archives[:-keep] if keep > 0 else archives
+    for old in stale:
+        if protect is not None and old == protect:
+            continue
         with contextlib.suppress(OSError):
-            stale.unlink()
+            old.unlink()
 
 
 def _tar_add(archive, source, arcname, redactor=None):
@@ -4499,7 +4517,10 @@ def archive_project_config(root, timestamp=None, keep_credentials=False):
                 target.unlink()
         return None
 
-    _prune_tombstones()
+    _prune_tombstones(protect=target)
+    # LDM-#2630: the caller prints this path, so it must name a real file.
+    if not target.is_file():
+        return None
     return target
 
 
