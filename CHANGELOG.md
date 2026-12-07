@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.2-pre.3] - 2026-12-07
+
+### Fixed
+
+- **A local `ldm import <file.ldmp>` never marked the project for its first boot** (LDM-#2639). Only an import from a GitHub release (and `ldm quickstart`) set `first_boot_pending`, `restored_from_package` and the creation marker. So a locally imported package's `deploy/` fragment collections were imported while Liferay was starting and refused (the LDM-#2619 failure, on the path its fix never reached), it got no imported-without-a-licence warning, and no creation announcement. Both import paths now set the same markers.
+- **On Windows, doctor warned about things a Windows user cannot change** (LDM-#2637). *Filesystem Modes* reported Unix permission bits as "NOT enforced"; Docker Desktop manages container permissions there, so it now reads *Not applicable*. *Shell Completion* read `Unsupported ()`, because Windows sets no `$SHELL`; it now detects PowerShell.
+- **`ldm completion powershell` printed a broken script** (LDM-#2637). Every `$variable` had been lost since July, and it read completions from where they are not written on Windows. It now uses argcomplete's own PowerShell support, as bash, zsh and fish already did, and the quick start no longer sends Windows users to a community module.
+
+### Added
+
+- **The verification scripts now exercise what a real package depends on** (LDM-#2610). The `.ldmp` round trip carries a batch extension, a site initializer, a `deploy/` fragment collection, fragment overrides, a static extension and a `.config`, and checks each step: the package, the import, the hold-back and order on the copy's first boot, and that Liferay registered the extension and applied the configuration. The same package is imported by repository URL from a local release server, and the copy is served on a custom host with SSL. Writing the hosts file needs elevation: on Windows approve the UAC prompt; elsewhere an unelevated run reports it as skipped. A client-extension service is also booted beside the portal and must report healthy.
+
 ## [v2.27.2-pre.2] - 2026-12-04
 
 ### Fixed
