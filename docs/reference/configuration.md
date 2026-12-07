@@ -271,6 +271,7 @@ itself behaves.
 | `LDM_FAIL_ON_STALE_PATCHES` | unset | `1` fails the run on stale portal patches rather than warning. |
 | `LDM_FORWARD_PREFIXES` | — | Extra prefixes to forward into containers. See [below](#3-custom-passthrough-prefixes). |
 | `LDM_FRAGMENT_PATCH_TIMEOUT` | `0` (off) | Seconds to wait for OSGi/Site-Initializer readiness. `--fragment-patch-timeout` wins over it. |
+| `LDM_GITHUB_API_URL` | unset | Test hook: the base URL `ldm quickstart <repo-url>` reads the release from, instead of `https://api.github.com`. Honoured only for a loopback address (`127.0.0.1`, `localhost`, `::1`); anything else is ignored with a warning. No GitHub credential is ever sent to it. The verify scripts use it to test quickstart from a URL without the public internet (LDM-#2610). |
 | `LDM_HOME` | — | State directory. See [above](#state-directory-ldm_home). |
 | `LDM_HTTP_PORT` | `80` | Host HTTP port for the global proxy. |
 | `LDM_IGNORE_DOCKER` | `false` | `true` skips Docker availability checks. |
@@ -419,4 +420,4 @@ LDM mounts.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*
+*Last Updated: 2026-12-04* | *Last Reviewed: 2026-12-04*

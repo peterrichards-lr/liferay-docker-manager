@@ -59,7 +59,14 @@ LDM tries three routes in order, stopping at the first that works.
 
 ### 1. Headless API
 
-LDM reads each page's **published** page specification and `PUT`s the matching
+LDM first asks for `headless-admin-site`'s OpenAPI document
+(`/o/headless-admin-site/v1.0/openapi.json`). During startup that request waits
+until the app is ready instead of failing, so LDM no longer polls `/sites`
+early and leaves a `WebApplicationExceptionMapper` ERROR in Liferay's log for
+each try. The document also says whether this DXP has page specifications at
+all; if it doesn't, LDM goes straight to the next route (LDM-#2605).
+
+LDM then reads each page's **published** page specification and `PUT`s the matching
 page element back with your values merged in:
 
 ```text

@@ -137,8 +137,11 @@ seed -- while the four above came to roughly 20 KB. Copying the gigabyte would
 defeat the delete, whose purpose is to free the space; copying the kilobytes
 costs nothing and preserves the only record of how the project was configured.
 
-The newest 50 archives are kept and older ones pruned, which at that size costs
-about a megabyte.
+The newest 50 archives, by the time they were written, are kept and older ones
+pruned, which at that size costs about a megabyte. The archive just written is
+never pruned, and the path LDM prints always names a file that exists. Before
+LDM-#2630, "newest" was decided by filename, so a project whose name sorted early
+had its archive pruned the moment it was written.
 
 ### Credentials are removed by default
 
@@ -189,6 +192,17 @@ tar -tzf ~/.ldm/removed/demo-20260914-071500.tar.gz
 ldm run demo -t <the tag from meta>
 tar -xzf ~/.ldm/removed/demo-20260914-071500.tar.gz -C ~/ldm/demo
 ```
+
+## A new project never boots on another project's volumes
+
+`ldm down` keeps a project's named volumes, and Docker reuses any volume whose
+name matches. A project created later under the same name would therefore boot
+its first boot on the old project's database. Before a new project's first
+boot, LDM checks the volumes it declares. If one already exists and its
+`com.liferay.ldm.project.uuid` label names a different project, the run stops,
+names the volume, its owner and when it was created, and gives the
+`docker volume rm` command (LDM-#2629). LDM never removes the volume itself:
+whether that data is still needed is your decision.
 
 ## `package` (Portable Package Export)
 
