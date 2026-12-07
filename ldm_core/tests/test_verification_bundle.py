@@ -72,6 +72,8 @@ def _fake_repo(
         (root / "scripts" / "check_published_dxp_domain.py").write_text("# domain\n")
         (root / "scripts" / "check_startup_phases.py").write_text("# phases\n")
         (root / "scripts" / "check_roundtrip_env_leak.py").write_text("# env leak\n")
+        (root / "scripts" / "first_boot_fixtures.py").write_text("# first boot\n")
+        (root / "scripts" / "fake_github_release.py").write_text("# fake release\n")
     if with_harness:
         (root / "scripts" / "fragment_override_harness.py").write_text("# harness\n")
     if with_common:
@@ -272,14 +274,15 @@ class WhatItRefusesToBuild(BundleTestCase):
 
         self.assertIn("verify_e2e_refactor.ps1", str(ctx.exception))
 
-    def test_the_optional_harness_may_be_absent(self):
-        """Optional means optional -- its absence must not block a release."""
+    def test_a_missing_harness_is_an_error(self):
+        """LDM-#2610: first_boot_fixtures.py imports the harness's builders, so
+        a bundle without it fails the round trip on an ImportError."""
         repo = _fake_repo(self.base / "noharness", with_harness=False)
 
-        names = self._names(self.mod.build("v9.9.9", self.out, root=repo))
+        with self.assertRaises(FileNotFoundError) as ctx:
+            self.mod.build("v9.9.9", self.out, root=repo)
 
-        self.assertNotIn("fragment_override_harness.py", names)
-        self.assertIn("verify_e2e_refactor.sh", names)
+        self.assertIn("fragment_override_harness.py", str(ctx.exception))
 
 
 class TheRealRepositoryBuilds(unittest.TestCase):
