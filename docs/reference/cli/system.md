@@ -208,6 +208,7 @@ ldm system completion           # Auto-detect your shell
 ldm system completion zsh       # Generate setup for Zsh specifically
 ldm system completion bash      # Generate setup for Bash
 ldm system completion fish      # Generate setup for Fish
+ldm system completion powershell  # Generate setup for PowerShell
 
 # Legacy flat form (still works):
 ldm completion
@@ -216,7 +217,7 @@ ldm completion
 **Setup Summary:**
 
 1. Run `ldm system completion` to get the command for your shell.
-2. Add the provided command to your shell profile (`.zshrc`, `.bashrc`, or `config.fish`).
+2. Add the provided command to your shell profile (`.zshrc`, `.bashrc`, `config.fish`, or PowerShell's `$PROFILE`). `ldm system setup-completion` does this for you.
 3. Restart your terminal.
 
 This enables TAB completion for all commands, namespaces, subcommands, and project names.
@@ -894,4 +895,4 @@ ldm target migrate win-wsl node-a
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-03* | *Last Reviewed: 2026-12-03*
+*Last Updated: 2026-12-07* | *Last Reviewed: 2026-12-07*
