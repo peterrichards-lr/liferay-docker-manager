@@ -406,6 +406,11 @@ class ProjectSetupStage(PipelineStage):
 
         manager.verify_runtime_environment(paths)
 
+        from ldm_core.utils import resolve_meta_file_path
+
+        # LDM-#2639: decided before anything below writes meta, as the hydrate
+        # path decides it (LDM-#2267).
+        had_meta = resolve_meta_file_path(project_path).exists()
         project_meta = manager.read_meta(project_path) or {}
         if manifest.get("tag"):
             project_meta["tag"] = manifest["tag"]
@@ -488,6 +493,26 @@ class ProjectSetupStage(PipelineStage):
 
         self._record_linked_workspace(context, project_meta)
         self._resolve_cloud_project_id(context, project_meta)
+
+        if is_ldmp:
+            # LDM-#2639: the markers the GitHub/quickstart path sets. Without
+            # `first_boot_pending` the first boot does not hold back the
+            # package's deploy/ fragment collections, and Liferay refuses them
+            # mid-startup (LDM-#2619). An overwrite restores over the project,
+            # resetting it, so it is a first boot too -- the hydrate path's
+            # `--replace`. Its modes are kept, which is what the marker says.
+            from ldm_core.workspace.importer import mark_imported_package
+
+            is_new_project = not had_meta or bool(context.get("is_brand_new"))
+            mark_imported_package(
+                project_meta,
+                is_new_project=is_new_project,
+                # Overwritten: "Y" interactively, or by default with -y (which
+                # sets nothing). Only "skip existing" ("N") keeps the project.
+                is_replacement=not is_new_project
+                and context.get("overwrite") is not False,
+                resolve_afresh=is_new_project,
+            )
 
         manager.write_meta(project_path, project_meta)
 

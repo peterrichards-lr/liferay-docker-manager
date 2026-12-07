@@ -13,16 +13,32 @@ from ldm_core.utils import (
 )
 
 
+def detect_shell():
+    """The user's shell, as one of bash/zsh/fish/powershell or a raw name.
+
+    LDM-#2637: read from $SHELL, which Windows never sets -- so on native
+    Windows every caller saw an empty name, doctor printed "Unsupported ()"
+    and `ldm completion` refused, although PowerShell completion is supported.
+    $SHELL still wins where it is set (Git Bash and MSYS set it on Windows);
+    only when it is absent on native Windows is PowerShell assumed, the
+    default shell there. cmd.exe cannot be told apart and has no completion
+    to offer either way.
+    """
+    raw = os.environ.get("SHELL", "").replace("\\", "/")
+    shell = raw.split("/")[-1].lower()
+    if shell.endswith(".exe"):
+        shell = shell[:-4]
+    if shell == "pwsh":
+        shell = "powershell"
+    if not shell and sys.platform == "win32":
+        shell = "powershell"
+    return shell
+
+
 def is_completion_enabled(self):
     """Checks if completion setup is present in the user's shell profile."""
     home = get_actual_home()
-    # Use SHELL if available, otherwise fallback to empty string
-    raw_shell = os.environ.get("SHELL", "").lower()
-
-    # Get just the binary name (e.g. /bin/zsh -> zsh)
-    shell = raw_shell.split("/")[-1] if "/" in raw_shell else raw_shell
-    if shell.endswith(".exe"):
-        shell = shell[:-4]
+    shell = detect_shell()
 
     # Define profile files based on shell
     profiles = []
@@ -79,14 +95,8 @@ def _refresh_man_symlink(self):
 
 def run_completion(handler, target_shell=None):
     """Displays instructions or outputs shellcode for enabling completion."""
-    # Detect active shell if not provided
-    active_shell = os.environ.get("SHELL", "").split("/")[-1].lower()
-    if active_shell.endswith(".exe"):
-        active_shell = active_shell[:-4]
-
-    # Normalize pwsh to powershell for internal logic
-    if active_shell == "pwsh":
-        active_shell = "powershell"
+    # Detect active shell if not provided (LDM-#2637: PowerShell on Windows)
+    active_shell = detect_shell()
 
     # Refresh man symlink so 'man ldm' setup is always ready
     _refresh_man_symlink(handler)
@@ -119,26 +129,13 @@ def run_completion(handler, target_shell=None):
                 )
                 return
             if target_shell == "powershell":
-                # PowerShell doesn't have native argcomplete support, so we provide a bridge script
-                print("# LDM PowerShell Completion Bridge")
+                # LDM-#2637: argcomplete generates PowerShell natively. The
+                # hand-written bridge this replaces had lost every $variable
+                # (it printed " = {" and "param(, , , , )") since 2026-07-10,
+                # and read completions from stdout, where argcomplete does not
+                # write them on Windows -- it uses a temp file, as this does.
                 print(
-                    "if (-not (Get-Command ldm -ErrorAction SilentlyContinue)) { return }"
-                )
-                print(" = {")
-                print("    param(, , , , )")
-                print("    $env:COMP_LINE = $commandAst.ToString()")
-                print("    $env:COMP_POINT = $cursorPosition")
-                print("    $env:_ARGCOMPLETE = 1")
-                print("    $results = & ldm 2>$null")
-                print("    $results | ForEach-Object {")
-                print(
-                    "        [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)"
-                )
-                print("    }")
-                print("    Remove-Item Env:COMP_LINE, Env:COMP_POINT, Env:_ARGCOMPLETE")
-                print("}")
-                print(
-                    "Register-ArgumentCompleter -Native -CommandName ldm -ScriptBlock $scriptblock"
+                    argcomplete.shellcode(["ldm"], shell="powershell")  # nosec B604
                 )
                 return
         except Exception as e:
@@ -178,15 +175,23 @@ def run_completion(handler, target_shell=None):
         print("\n    ldm completion powershell | Out-String | Invoke-Expression\n")
         profile = "Microsoft.PowerShell_profile.ps1"
 
-    UI.info(
-        f"To support native {UI.BOLD}man ldm{UI.COLOR_OFF}, add this to the same file:"
-    )
-    print('\n    export MANPATH="$MANPATH:$HOME/.ldm/man"\n')
+    if shell == "powershell":
+        # LDM-#2637: no `man` on Windows (`ldm man` opens the page itself),
+        # and the profile is wherever $PROFILE says, not under ~.
+        UI.info(
+            f"Open it with {UI.CYAN}notepad $PROFILE{UI.COLOR_OFF}, then start a "
+            "new PowerShell window for the change to take effect."
+        )
+    else:
+        UI.info(
+            f"To support native {UI.BOLD}man ldm{UI.COLOR_OFF}, add this to the same file:"
+        )
+        print('\n    export MANPATH="$MANPATH:$HOME/.ldm/man"\n')
 
-    UI.info(
-        f"Restart your terminal or source your profile ({UI.CYAN}~/{profile}{UI.COLOR_OFF}) "
-        "for the changes to take effect."
-    )
+        UI.info(
+            f"Restart your terminal or source your profile ({UI.CYAN}~/{profile}{UI.COLOR_OFF}) "
+            "for the changes to take effect."
+        )
 
     # LDM-#1504: position matters, and "add this to your startup profile" does
     # not say so. nvm's bash_completion, the gcloud SDK's completion.zsh.inc

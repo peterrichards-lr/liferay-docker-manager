@@ -31,8 +31,9 @@ WHAT GOES IN, AND WHY EACH
                                     a verifier's download
     common/                         the actual gap: Elasticsearch
                                     and session configuration
-    fragment_override_harness.py     the optional LDM-#1618 arm, so it travels
-                                    with the suite it belongs to
+    fragment_override_harness.py     the LDM-#1618 arm, so it travels with the
+                                    suite it belongs to; required since
+                                    LDM-#2610, whose fixtures reuse its builders
     MANIFEST.txt                    what this bundle is, which tag it came from,
                                     and what each member is for
     SHA256SUMS                      so the contents can be checked independently
@@ -81,9 +82,18 @@ REQUIRED_FILES = (
     # LDM-#2372: the .ldmp round trip's environment-leak check, shared by both
     # halves the same way.
     "scripts/check_roundtrip_env_leak.py",
+    # LDM-#2610: the first-boot hold-back fixtures and checks, shared by both
+    # halves. They import the fragment-override harness's site-initializer
+    # builders, so the harness is no longer optional: a bundle without it
+    # would fail the round trip on an ImportError.
+    "scripts/first_boot_fixtures.py",
+    "scripts/fragment_override_harness.py",
+    # LDM-#2610: the loopback "latest release" the round trip's import by URL
+    # is pointed at through LDM_GITHUB_API_URL.
+    "scripts/fake_github_release.py",
 )
 REQUIRED_DIRS = ("common",)
-OPTIONAL_FILES = ("scripts/fragment_override_harness.py",)
+OPTIONAL_FILES: tuple[str, ...] = ()
 
 BUNDLE_NAME = "verification-bundle.zip"
 

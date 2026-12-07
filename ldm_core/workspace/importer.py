@@ -726,6 +726,41 @@ def apply_package_kind(manifest, project_meta) -> None:
         project_meta.pop(PACKAGE_KIND_KEY, None)
 
 
+def mark_imported_package(
+    project_meta, *, is_new_project, is_replacement, resolve_afresh
+) -> None:
+    """The meta keys every `.ldmp` import writes, whichever path imported it.
+
+    LDM-#2639: there are two import paths -- this module's
+    `_hydrate_ldm_package_to_project` (a GitHub release, quickstart) and
+    `pipelines/import_pipeline.ProjectSetupStage` (a local file) -- and only
+    the first set these. A local import therefore booted with its `deploy/`
+    fragment collections in place (LDM-#2619's failure), no licence warning
+    and no creation announcement. One helper, so the two cannot drift again.
+    """
+    # Read by `is_restored_from_package` for the imported-without-a-licence
+    # warning at `ldm run` and in doctor.
+    project_meta["restored_from_package"] = "true"
+    if not (is_new_project or is_replacement):
+        return
+    from ldm_core.pipelines.run import (
+        CREATION_ANNOUNCEMENT_PENDING,
+        CREATION_MODES_KEPT,
+        FIRST_BOOT_PENDING,
+    )
+
+    # The run pipeline announces a new project's infrastructure when it sees
+    # no meta -- which this project already has by its first boot. The marker
+    # carries "new" across to that boot (LDM-#2163's announcement must ship
+    # with the mode change, or the change is silent and the isolated-mode tip
+    # goes quiet with it).
+    project_meta[CREATION_ANNOUNCEMENT_PENDING] = (
+        "true" if resolve_afresh else CREATION_MODES_KEPT
+    )
+    # LDM-#2614: its portal has not booted yet.
+    project_meta[FIRST_BOOT_PENDING] = "true"
+
+
 def _hydrate_ldm_package_to_project(
     self, project_path, project_name, manifest, temp_extract_dir
 ):
@@ -790,7 +825,6 @@ def _hydrate_ldm_package_to_project(
             "ssl": final_ssl,
             "host_name": final_host_name,
             "last_run": datetime.now().isoformat(),
-            "restored_from_package": "true",
             "package_includes_database": str(
                 manifest.get("includes_database", "false")
             ).lower(),
@@ -814,23 +848,12 @@ def _hydrate_ldm_package_to_project(
         project_meta["ldm_version"] = VERSION
         for key in ("database_mode", "search_mode", "use_shared_search"):
             project_meta.pop(key, None)
-    if is_new_project or is_replacement:
-        from ldm_core.pipelines.run import (
-            CREATION_ANNOUNCEMENT_PENDING,
-            CREATION_MODES_KEPT,
-            FIRST_BOOT_PENDING,
-        )
-
-        # The run pipeline announces a new project's infrastructure when it
-        # sees no meta -- which this project already has by its first boot.
-        # The marker carries "new" across to that boot (LDM-#2163's
-        # announcement must ship with the mode change, or the change is
-        # silent and the isolated-mode tip goes quiet with it).
-        project_meta[CREATION_ANNOUNCEMENT_PENDING] = (
-            "true" if resolve_afresh else CREATION_MODES_KEPT
-        )
-        # LDM-#2614: its portal has not booted yet.
-        project_meta[FIRST_BOOT_PENDING] = "true"
+    mark_imported_package(
+        project_meta,
+        is_new_project=is_new_project,
+        is_replacement=is_replacement,
+        resolve_afresh=resolve_afresh,
+    )
     self.manager.write_meta(project_path, project_meta)
 
     UI.detail(
