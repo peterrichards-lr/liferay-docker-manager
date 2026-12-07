@@ -18,7 +18,7 @@ from ldm_core.constants import (
     SCRIPT_DIR,
     VERSION,
 )
-from ldm_core.diagnostics.completions import is_completion_enabled
+from ldm_core.diagnostics.completions import detect_shell, is_completion_enabled
 from ldm_core.diagnostics.info import _get_env_info
 from ldm_core.ui import UI
 from ldm_core.utils import (
@@ -366,6 +366,22 @@ class DoctorRunner:
         import stat
         import tempfile
 
+        # LDM-#2637: on native Windows Python's chmod sets only the read-only
+        # bit, so the probe cannot pass on any filesystem, and the advice it
+        # leads to (remount with uid=/gid=) does not exist there. Nor does the
+        # problem: as above, Docker Desktop translates ownership regardless of
+        # mode. WSL reports linux and keeps the probe -- a drvfs mount such as
+        # /mnt/c genuinely discards modes.
+        if sys.platform == "win32":
+            self.results.append(
+                (
+                    "Filesystem Modes",
+                    "Not applicable (Windows: Docker Desktop manages container permissions)",
+                    True,
+                )
+            )
+            return
+
         probe_root = Path.cwd()
         try:
             with tempfile.TemporaryDirectory(dir=probe_root) as probe_dir:
@@ -683,12 +699,16 @@ class DoctorRunner:
         self._check_gui_dependencies()
 
         # 1.1 Shell Completion Check
+        self._check_shell_completion()
 
+    def _check_shell_completion(self):
+        """Whether tab-completion is set up for the user's shell."""
         if is_completion_enabled(self.handler):
             self.results.append(("Shell Completion", "Enabled (Active)", True))
         else:
-            shell = os.environ.get("SHELL", "").split("/")[-1]
-            if shell in ["bash", "zsh", "fish"]:
+            # LDM-#2637: PowerShell on Windows, which never sets $SHELL.
+            shell = detect_shell()
+            if shell in ["bash", "zsh", "fish", "powershell"]:
                 self.results.append(
                     ("Shell Completion", f"Not Enabled ({shell})", "warn")
                 )
@@ -698,7 +718,7 @@ class DoctorRunner:
                 )
             else:
                 self.results.append(
-                    ("Shell Completion", f"Unsupported ({shell})", "warn")
+                    ("Shell Completion", f"Unsupported ({shell or 'unknown'})", "warn")
                 )
 
     def _check_gui_dependencies(self):

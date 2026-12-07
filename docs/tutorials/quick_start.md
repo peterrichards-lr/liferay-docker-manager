@@ -420,26 +420,26 @@ ldm completion fish | source
 
 ### **For PowerShell (Windows)**
 
-Standard `argcomplete` requires a community module to bridge with PowerShell.
+LDM generates PowerShell completion itself, so no extra module is needed. The
+quickest way is to let LDM add it to your profile (`$PROFILE`), keeping a
+backup of the file:
 
-1. Install the `PowerShell-Argcomplete` module:
+```powershell
+ldm system setup-completion
+```
 
-   ```powershell
-   Install-Module -Name PowerShell-Argcomplete -Scope CurrentUser
-   ```
+Or add it by hand. Open your profile with `notepad $PROFILE`, add this line and
+save:
 
-2. Register the completion for `ldm` in your PowerShell Profile (`$PROFILE`):
+```powershell
+ldm completion powershell | Out-String | Invoke-Expression
+```
 
-   ```powershell
-   # Open your profile in notepad
-   notepad $PROFILE
-   ```
+Then open a new PowerShell window. `ldm system doctor` reports **Shell
+Completion: Enabled** once it is in place.
 
-   Add this line to the file and save:
-
-   ```powershell
-   Register-Argcomplete ldm
-   ```
+> Before v2.27.2 this did not work on Windows: `ldm completion` did not
+> recognise PowerShell, and the script it printed was broken (LDM-#2637).
 
 ## Step 3: Restart your Terminal
 
@@ -745,4 +745,4 @@ LDM binaries use **"Magic Byte" detection** to accurately report their checksum 
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-25* | *Last Reviewed: 2026-11-25*
+*Last Updated: 2026-12-07* | *Last Reviewed: 2026-12-07*
