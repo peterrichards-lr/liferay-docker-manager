@@ -569,8 +569,15 @@ class BothHalvesRunItInTheRoundTrip(unittest.TestCase):
                     ) : at(marks["copy_call"]) + len(marks["copy_call"])
                 ]
                 self.assertNotIn(marks["copy_guessed"], copy_block, name)
-                self.assertLess(at(marks["booted_gate"]), at(marks["copy_resolve"]))
-                self.assertLess(at(marks["copy_resolve"]), at(marks["copy_call"]))
+                # The lookup that feeds THIS call: the nearest one before it.
+                # LDM-#2610 added a shared helper carrying the same text near
+                # the top of the section, so the first occurrence is no longer
+                # the copy's.
+                resolve = section.rindex(
+                    marks["copy_resolve"], 0, at(marks["copy_call"])
+                )
+                self.assertLess(at(marks["booted_gate"]), resolve)
+                self.assertLess(resolve, at(marks["copy_call"]))
                 # The package is checked before import can strip anything.
                 self.assertLess(at(marks["package_call"]), at(marks["import"]))
                 # The copy is checked after the boot that renders its compose,
@@ -602,8 +609,13 @@ class BothHalvesRunItInTheRoundTrip(unittest.TestCase):
     def test_both_halves_check_the_package_kinds(self):
         """LDM-#2493/#2445: the stateful package's manifest is read, and a
         --stateless package is packed and read, while the source still exists
-        (before the stop) and before import; neither clears the round-trip
-        flag, so the round trip proceeds; the stateless package is removed."""
+        and before import; neither clears the round-trip flag, so the round
+        trip proceeds; the stateless package is removed.
+
+        LDM-#2610: the source is STOPPED before both packs. A stopped project
+        still exists, and a running one would consume the fragment collection
+        the fixtures put in deploy/ before `ldm package` read it. Packing a
+        stopped project was measured working on 2026-12-07."""
         for name, marks in HALVES.items():
             with self.subTest(script=name):
                 section = self._section(name)
@@ -616,7 +628,8 @@ class BothHalvesRunItInTheRoundTrip(unittest.TestCase):
                 ):
                     self.assertIn(marks[key], section, f"{name}: no {key}")
                 self.assertLess(at(marks["stateless_pack"]), at(marks["import"]))
-                self.assertLess(at(marks["stateless_pack"]), at(marks["stop"]))
+                self.assertLess(at(marks["stop"]), at(marks["package_call"]))
+                self.assertLess(at(marks["stop"]), at(marks["stateless_pack"]))
                 self.assertLess(
                     at(marks["stateless_pack"]), at(marks["stateless_kind_call"])
                 )

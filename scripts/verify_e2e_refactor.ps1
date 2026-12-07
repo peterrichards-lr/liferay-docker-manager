@@ -4582,6 +4582,11 @@ exit 1
     # by ldm_core/tests/test_seeded_flag_survives_behaviour.py, which runs
     # EnvironmentSetupStage against a real temp project and writes the context
     # back as the later stages do.
+    #
+    # LDM-#2610 (item 6) re-examined this on 2026-12-07 and kept it: this note
+    # is the recorded decision. An opt-in seed check was considered and
+    # dropped -- a check no verification run enables proves nothing. Parity
+    # with the bash half.
     Write-Host "[INFO] Seeded-flag survival (LDM-#1509) is covered by test_seeded_flag_survives_behaviour.py --"
     Write-Host "       it cannot be exercised here without a real first-boot seed download."
 
@@ -5700,7 +5705,15 @@ ${cxSvcName}-oauth:
             "external": true,
             "port": ${cxSvcPort}
         }
-    ]
+    ],
+    "readinessProbe": {
+        "httpGet": {
+            "path": "/ready",
+            "port": ${cxSvcPort}
+        },
+        "initialDelaySeconds": 5,
+        "timeoutSeconds": 5
+    }
 }
 "@ | Out-File -FilePath "cxsvc-build/$cxSvcName/LCP.json" -Encoding ascii
 
@@ -5712,12 +5725,19 @@ ${cxSvcName}-oauth:
     # the deployment that reported this). A fixture without them cannot be
     # shadowed, so the runtime check below would pass against the very mount
     # that broke a live container.
-    @'
+    (@'
 FROM alpine
 RUN mkdir -p /opt/liferay/routes
 RUN printf 'module.exports = () => "alive";\n' > /opt/liferay/routes/app.cjs
-CMD ["sleep", "3600"]
-'@ | Out-File -FilePath "cxsvc-build/$cxSvcName/Dockerfile" -Encoding ascii
+RUN printf '#!/bin/sh\nread -r _request\nprintf "HTTP/1.0 200 OK\\r\\nContent-Length: 6\\r\\n\\r\\nready\\n"\n' > /respond && chmod +x /respond
+CMD ["nc", "-lk", "-p", "PORT_PLACEHOLDER", "-e", "/respond"]
+'@).Replace("PORT_PLACEHOLDER", $cxSvcPort) | Out-File -FilePath "cxsvc-build/$cxSvcName/Dockerfile" -Encoding ascii
+    # LDM-#2610 / #2591: the image above SERVES, on its declared port, so the
+    # readinessProbe above can pass. Stock alpine has no curl -- #2591's case,
+    # so the healthcheck must fall through to wget -- and no httpd applet
+    # either (busybox-extras, which would need the internet). 'nc -lk -e' runs
+    # a two-line responder per connection; measured answering wget on
+    # 2026-12-07. Parity with the bash half.
 
     # The fixture is checked BEFORE it is zipped: every assertion after this
     # point is only as good as the data it runs against (LDM-#1975). The check
@@ -5867,6 +5887,33 @@ sys.exit(1 if fails else 0)
     }
     & docker compose run --rm --no-deps --entrypoint sh $cxSvcService -c 'test -f /opt/liferay/routes/app.cjs' 2>&1 | Out-Null
     $cxSvcShadowed = ($LASTEXITCODE -ne 0)
+    # LDM-#2610 / #2591: everything above runs the image once and looks inside
+    # it. Nothing STARTED the service as LDM declares it, so its healthcheck --
+    # mapped from the readinessProbe, never healthy on an image without curl
+    # (#2591) -- had never run in this suite. Started beside the running
+    # portal; LDM's mapper applies a 30s interval and 60s start period, so
+    # 120s covers the first check. Recorded here and thrown after the cleanup
+    # below, as $cxSvcShadowed is. Parity with the bash half.
+    $cxSvcHealth = "not started"
+    $cxSvcHealthDetail = ""
+    if (-not $cxSvcShadowed) {
+        $cxSvcUpRaw = & docker compose up -d --no-deps $cxSvcService 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            $cxSvcHealthDetail = ($cxSvcUpRaw | ConvertTo-LdmText)
+        }
+        else {
+            $cxSvcContainer = (& docker compose ps -q $cxSvcService 2>$null | Select-Object -First 1)
+            for ($i = 0; $i -lt 24; $i++) {
+                $cxSvcHealth = (& docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' $cxSvcContainer 2>$null | ConvertTo-LdmText).Trim()
+                if (-not $cxSvcHealth) { $cxSvcHealth = "missing" }
+                if ($cxSvcHealth -ceq "healthy" -or $cxSvcHealth -ceq "none" -or $cxSvcHealth -ceq "missing") { break }
+                Start-Sleep -Seconds 5
+            }
+            if ($cxSvcHealth -cne "healthy") {
+                $cxSvcHealthDetail = (& docker inspect -f '{{json .State.Health}}' $cxSvcContainer 2>&1 | ConvertTo-LdmText)
+            }
+        }
+    }
     # LDM-#2084: ask compose for the image ID BEFORE removing the container.
     #
     # This used to be `docker rmi -f "${cxSvcService}:latest"`, which targets a
@@ -5885,6 +5932,11 @@ sys.exit(1 if fails else 0)
     if ($cxSvcShadowed) {
         throw "The extension's own code at /opt/liferay/routes is not visible inside its container -- an LDM mount is shadowing the application (LDM-#1911)."
     }
+    if ($cxSvcHealth -cne "healthy") {
+        if ($cxSvcHealthDetail) { Write-Verdict $cxSvcHealthDetail }
+        throw "The client-extension service's health is '$cxSvcHealth', not healthy, within 120s (LDM-#2610/#2591)."
+    }
+    Write-Verdict "[SUCCESS] The client-extension service started beside the portal and passed the healthcheck LDM mapped from its readinessProbe, on an image without curl (LDM-#2610/#2591)."
     Write-Verdict "[SUCCESS] Client-extension service: routes anchored at /etc/liferay/lxc/routes with both trees addressed inside it (not over the app), domain supplied, host resolvable, and the extension's own /opt/liferay/routes code still visible inside the running container (LDM-#1911/#1918/#1944)."
     Remove-Item -Recurse -Force "cxsvc-build", "$cxSvcName.zip", "cxsvc-check.py" -ErrorAction SilentlyContinue
 
@@ -7824,6 +7876,47 @@ assert 'osgi/configs:/opt/liferay/osgi/configs' in compose, (
     $roundTripTimingOk = $true
     $roundTripBootWall = $null
     $roundTripCopyDir = ""
+    # LDM-#2610: the first-boot hold-back verdict, kept apart from
+    # $roundTripOk for the same reason. Parity with ROUNDTRIP_FIRSTBOOT_OK.
+    $script:roundTripFirstBootOk = $true
+
+    # LDM-#2610: a project's directory, asked of LDM rather than assumed.
+    # 'ldm import' places a project beside the working directory, not under
+    # $LDM_WORKSPACE, and a guessed path failed a check on every platform at
+    # v2.26.10-pre.2 (LDM-#2372). Returns "" when LDM does not know it.
+    # Parity with ldm_project_dir in verify_e2e_refactor.sh.
+    function Get-LdmProjectDir {
+        param([string]$Name)
+        try {
+            $listRaw = ConvertTo-LdmText (& $LDM_CMD list --json 2>$null)
+            $listRows = ConvertFrom-LdmJson -Raw $listRaw -Label "list --json"
+            $row = @($listRows) | Where-Object { $_.project -ceq $Name } | Select-Object -First 1
+            if ($row -and $row.path) { return [string]$row.path }
+        } catch {
+            return ""
+        }
+        return ""
+    }
+
+    # LDM-#2610: run one first_boot_fixtures.py check and record its verdict
+    # in $script:roundTripFirstBootOk. The helper is shared with the bash half,
+    # so the two cannot drift. Parity with roundtrip_firstboot_check.
+    function Invoke-RoundTripFirstBootCheck {
+        param([string]$What, [string[]]$CheckerArgs)
+        $fbRaw = & $VENV_PYTHON (Join-Path $PSScriptRoot "first_boot_fixtures.py") @CheckerArgs 2>&1
+        $fbRc = $LASTEXITCODE
+        $fbText = $fbRaw | ConvertTo-LdmText
+        foreach ($fbLine in ($fbText -split "`n")) {
+            if ($fbLine.Trim()) { Write-Verdict $fbLine.TrimEnd() }
+        }
+        if ($fbRc -eq 0) {
+            Write-Verdict "[SUCCESS] $What (LDM-#2610)."
+        }
+        else {
+            Write-Verdict "[ERROR] $What -- not as it should be; the reasons are above (LDM-#2610, exit $fbRc)."
+            $script:roundTripFirstBootOk = $false
+        }
+    }
 
     # LDM-#2372: run the shared env-leak checker and record its verdict in
     # $script:roundTripEnvOk, never in $roundTripOk. $LASTEXITCODE is the
@@ -7862,6 +7955,61 @@ assert 'osgi/configs:/opt/liferay/osgi/configs' in compose, (
         Write-Verdict "        It packs, imports and boots a second copy of the project; a failure"
         Write-Verdict "        part-way through would read as an LDM defect rather than a full disk."
         throw "Insufficient Docker disk space for the .ldmp round trip."
+    }
+
+    # LDM-#2245: stop the source before booting the imported copy.
+    #
+    # LDM-#2610: stopped BEFORE packaging, not after. The first-boot
+    # fixtures below put a fragment collection in deploy/, and a running
+    # portal consumes deploy/ within seconds -- so it would race 'ldm
+    # package'. Packaging a stopped project was measured working on
+    # 2026-12-07 (it starts the database for the dump itself).
+    #
+    # This is the only point in the suite where two complete Liferay stacks
+    # would run at once, and it is new in v2.26.6-pre.1 -- every earlier
+    # version peaked at one. On an 8 GB machine the second stack never became
+    # healthy: ten consecutive probes at "Health check exceeded timeout
+    # (1m0s)", against a first stack that had been ready in 58s.
+    #
+    # This is NOT the cause of those failures. LDM-#2247 established that the
+    # shared Elasticsearch was RED with 17 unassigned primaries, so the
+    # restored stack was retrying against a cluster that would never go
+    # yellow. Reducing the peak is still right -- verifying a round trip
+    # should not need two portals at once -- but it is hygiene, not the fix.
+    #
+    # Safe here: nothing in the round trip needs the source RUNNING. The
+    # later uses of $PROJECT_NAME are the package calls, the .ldmp path,
+    # an error string, and a 'docker images' filter that reads image names
+    # rather than containers.
+    #
+    # A failed stop WARNS rather than failing the run: both stacks up is the
+    # old behaviour, which is worse but not a verification error.
+    #
+    # Parity with the LDM-#2245 block in verify_e2e_refactor.sh.
+    if ($roundTripOk) {
+        $rtStopRaw = & $LDM_CMD -y stop $PROJECT_NAME 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            Write-Verdict "[INFO]  Stopped '$PROJECT_NAME' so the imported copy boots alone (LDM-#2245)."
+        } else {
+            Write-Verdict "[WARN]  Could not stop '$PROJECT_NAME' before the round trip (LDM-#2245); both stacks will run."
+            Write-RoundTripOutput -Label "ldm stop" -Raw $rtStopRaw
+        }
+    }
+
+    # LDM-#2610: what AICA's package carries -- a batch extension, a site
+    # initializer, a fragment collection in deploy/ and fragment overrides --
+    # so the round trip carries it too. LDM's side is asserted: the package
+    # holds them, the import parks them, the copy's first boot deploys them in
+    # order. Liferay importing them is the same on every OS and is checked in
+    # CI by the fragment-override harness and the ldm-cx-samples boots.
+    # Parity with the bash half.
+    if ($roundTripOk) {
+        $fixtureRaw = & $VENV_PYTHON (Join-Path $PSScriptRoot "first_boot_fixtures.py") build (Join-Path $LDM_WORKSPACE $PROJECT_NAME) 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            Write-Verdict "[ERROR] Could not build the first-boot fixtures (LDM-#2610)."
+            Write-RoundTripOutput -Label "first_boot_fixtures.py build" -Raw $fixtureRaw
+            $script:roundTripFirstBootOk = $false
+        }
     }
 
     if (Test-Path $ROUNDTRIP_PKG_DIR) { Remove-Item -Recurse -Force $ROUNDTRIP_PKG_DIR -ErrorAction SilentlyContinue }
@@ -7973,6 +8121,9 @@ assert 'osgi/configs:/opt/liferay/osgi/configs' in compose, (
     if ($roundTripOk) {
         Invoke-RoundTripKindCheck -What "The stateful package $PROJECT_NAME.ldmp" -CheckerArgs @("--stateful-manifest", $roundTripPkg)
     }
+    if ($roundTripOk) {
+        Invoke-RoundTripFirstBootCheck -What "The package $PROJECT_NAME.ldmp carries the first-boot fixtures, and its fragment overrides once" -CheckerArgs @("check-package", $roundTripPkg)
+    }
     $roundTripStatelessDir = Join-Path $ROUNDTRIP_PKG_DIR "stateless"
     New-Item -ItemType Directory -Path $roundTripStatelessDir -Force | Out-Null
     $roundTripStatelessPkg = Join-Path $roundTripStatelessDir "$PROJECT_NAME.ldmp"
@@ -8007,38 +8158,91 @@ assert 'osgi/configs:/opt/liferay/osgi/configs' in compose, (
         }
     }
 
-    # LDM-#2245: stop the source before booting the imported copy.
-    #
-    # This is the only point in the suite where two complete Liferay stacks
-    # would run at once, and it is new in v2.26.6-pre.1 -- every earlier
-    # version peaked at one. On an 8 GB machine the second stack never became
-    # healthy: ten consecutive probes at "Health check exceeded timeout
-    # (1m0s)", against a first stack that had been ready in 58s.
-    #
-    # This is NOT the cause of those failures. LDM-#2247 established that the
-    # shared Elasticsearch was RED with 17 unassigned primaries, so the
-    # restored stack was retrying against a cluster that would never go
-    # yellow. Reducing the peak is still right -- verifying a round trip
-    # should not need two portals at once -- but it is hygiene, not the fix.
-    #
-    # Safe here: nothing after 'ldm package' needs the source RUNNING. The
-    # only later uses of $PROJECT_NAME are the package call, the .ldmp path,
-    # an error string, and a 'docker images' filter that reads image names
-    # rather than containers.
-    #
-    # A failed stop WARNS rather than failing the run: both stacks up is the
-    # old behaviour, which is worse but not a verification error.
-    #
-    # Parity with the LDM-#2245 block in verify_e2e_refactor.sh.
+    # LDM-#2639 / #2610: before the boot, because after it "the marker was
+    # cleared" cannot tell a cleared marker from one that was never set --
+    # which is exactly what a local import produced until #2639.
     if ($roundTripOk) {
-        $rtStopRaw = & $LDM_CMD -y stop $PROJECT_NAME 2>&1
-        if ($LASTEXITCODE -eq 0) {
-            Write-Verdict "[INFO]  Stopped '$PROJECT_NAME' so the imported copy boots alone (LDM-#2245)."
-        } else {
-            Write-Verdict "[WARN]  Could not stop '$PROJECT_NAME' before the round trip (LDM-#2245); both stacks will run."
-            Write-RoundTripOutput -Label "ldm stop" -Raw $rtStopRaw
+        Invoke-RoundTripFirstBootCheck -What "The local import marked '$ROUNDTRIP_PROJECT' for a first boot and parked its extensions" -CheckerArgs @("check-import", (Get-LdmProjectDir -Name $ROUNDTRIP_PROJECT))
+    }
+
+    # LDM-#2610: the same package imported by REPOSITORY URL, the path
+    # 'ldm quickstart' takes once it has resolved a template -- the GitHub
+    # release lookup, the asset downloads and the checksum. It needs the
+    # internet and a release this suite does not own, so LDM_GITHUB_API_URL
+    # points the lookup at scripts/fake_github_release.py on loopback instead.
+    # '--no-run': the boot is the local copy's job below.
+    #
+    # 'ldm quickstart' itself is not run: its templates come from
+    # ~/.ldm_templates.json, and this suite must not write the user's home.
+    # Parity with the bash half.
+    $roundTripUrlProject = "$PROJECT_NAME-urlimport"
+    if ($roundTripOk) {
+        $urlDir = Join-Path $ROUNDTRIP_PKG_DIR "fake-release"
+        New-Item -ItemType Directory -Path $urlDir -Force | Out-Null
+        $urlPortFile = Join-Path $urlDir "port"
+        $urlLog = Join-Path $urlDir "requests.log"
+        $urlArgs = @(
+            ('"{0}"' -f (Join-Path $PSScriptRoot "fake_github_release.py")),
+            ('"{0}"' -f $roundTripPkg),
+            "ldm-e2e/roundtrip",
+            "--port-file", ('"{0}"' -f $urlPortFile),
+            "--log", ('"{0}"' -f $urlLog)
+        )
+        $urlServer = Start-Process -FilePath $VENV_PYTHON -ArgumentList $urlArgs -PassThru -NoNewWindow
+        for ($i = 0; $i -lt 50; $i++) {
+            if ((Test-Path $urlPortFile) -and ((Get-Item $urlPortFile).Length -gt 0)) { break }
+            Start-Sleep -Milliseconds 200
+        }
+        try {
+            if (-not ((Test-Path $urlPortFile) -and ((Get-Item $urlPortFile).Length -gt 0))) {
+                Write-Verdict "[ERROR] The fake release server did not start, so the import by URL was NOT evaluated (LDM-#2610)."
+                $script:roundTripFirstBootOk = $false
+            }
+            else {
+                $env:LDM_GITHUB_API_URL = "http://127.0.0.1:" + (Get-Content -Raw $urlPortFile).Trim()
+                try {
+                    $urlImportRaw = & $LDM_CMD -y import https://github.com/ldm-e2e/roundtrip $roundTripUrlProject --port ([int]$TEST_PORT + 7) --no-run 2>&1
+                    $urlImportExit = $LASTEXITCODE
+                } finally {
+                    Remove-Item Env:\LDM_GITHUB_API_URL -ErrorAction SilentlyContinue
+                }
+                if ($urlImportExit -ne 0) {
+                    Write-Verdict "[ERROR] 'ldm import <repository-url>' failed against a release LDM itself packed (LDM-#2610)."
+                    Write-RoundTripOutput -Label "ldm import (by URL)" -Raw $urlImportRaw
+                    $script:roundTripFirstBootOk = $false
+                }
+                else {
+                    # The import must have come HERE: a lookup that went to the
+                    # real GitHub would 404 on this repository and could still
+                    # succeed by some other route, making the check vacuous.
+                    # -ccontains: exact and case-sensitive, as the bash
+                    # half's grep -qxF is.
+                    $urlSeen = @(Get-Content $urlLog -ErrorAction SilentlyContinue)
+                    $urlMissing = @()
+                    foreach ($want in @(
+                        "GET /repos/ldm-e2e/roundtrip/releases/latest",
+                        "GET /assets/$PROJECT_NAME.ldmp",
+                        "GET /assets/$PROJECT_NAME.ldmp.sha256")) {
+                        if (-not ($urlSeen -ccontains $want)) { $urlMissing += "'$want'" }
+                    }
+                    if ($urlMissing.Count -gt 0) {
+                        Write-Verdict ("[ERROR] The import by URL never asked the fake release for: " + ($urlMissing -join " ") + " (LDM-#2610).")
+                        $script:roundTripFirstBootOk = $false
+                    }
+                    else {
+                        Write-Verdict "[SUCCESS] 'ldm import <repository-url>' looked up the release, downloaded the package and its checksum, and imported it (LDM-#2610)."
+                    }
+                    Invoke-RoundTripFirstBootCheck -What "The import by URL marked '$roundTripUrlProject' for a first boot and parked its extensions" -CheckerArgs @("check-import", (Get-LdmProjectDir -Name $roundTripUrlProject))
+                }
+            }
+        } finally {
+            if ($urlServer -and -not $urlServer.HasExited) { Stop-Process -Id $urlServer.Id -Force -ErrorAction SilentlyContinue }
+            $urlProjectDir = Get-LdmProjectDir -Name $roundTripUrlProject
+            Invoke-Cleanup $LDM_CMD "-y rm $roundTripUrlProject --delete"
+            if ($urlProjectDir -and (Test-Path $urlProjectDir)) { Remove-Item -Recurse -Force $urlProjectDir -ErrorAction SilentlyContinue }
         }
     }
+
 
     if ($roundTripOk) {
         # LDM-#2200: timed, so the span LDM records can be reconciled with it.
@@ -8055,6 +8259,21 @@ assert 'osgi/configs:/opt/liferay/osgi/configs' in compose, (
             $roundTripBooted = $true
             $roundTripBootWall = [int][math]::Ceiling($rtBootClock.Elapsed.TotalSeconds)
         }
+    }
+
+    # LDM-#2610: the copy's first boot held the fixtures back and deployed
+    # them, in order, once the portal was ready. Read from what 'ldm run'
+    # printed and from the copy's tree afterwards. Parity with the bash half.
+    if ($roundTripBooted) {
+        $rtBootFile = Join-Path $ROUNDTRIP_PKG_DIR "copy-run.txt"
+        Set-Content -Path $rtBootFile -Value ($rtBootRaw | ConvertTo-LdmText) -Encoding UTF8
+        Invoke-RoundTripFirstBootCheck -What "The copy's first boot held back the batch, fragment collection and site initializer, then deployed them in order" -CheckerArgs @("check-boot", (Get-LdmProjectDir -Name $ROUNDTRIP_PROJECT), $rtBootFile)
+        # LDM-#2610: Liferay itself read the static extension and the .config.
+        # Both are processed while the portal starts, so their log lines are
+        # there by the time 'ldm run' returns. Parity with the bash half.
+        $rtPortalLog = Join-Path $ROUNDTRIP_PKG_DIR "copy-portal.log"
+        Set-Content -Path $rtPortalLog -Value ((& docker logs $ROUNDTRIP_PROJECT 2>&1) | ConvertTo-LdmText) -Encoding UTF8
+        Invoke-RoundTripFirstBootCheck -What "Liferay registered the static extension and applied the .config from osgi/configs" -CheckerArgs @("check-log", $rtPortalLog)
     }
 
     # Serving is the assertion. `ldm run` returning 0 means LDM believes it is
@@ -8161,6 +8380,90 @@ assert 'osgi/configs:/opt/liferay/osgi/configs' in compose, (
         }
     }
 
+    # LDM-#2610: a custom host name with SSL. Every other boot in this suite
+    # is localhost over HTTP, so the hosts-file write, the certificate and the
+    # SSL proxy route -- what AICA's quickstart ('--host-name aica.demo')
+    # depends on, and where Windows differs most -- had never run. The copy is
+    # reconfigured in place: one restart, no extra boot.
+    #
+    # A '.test' name, not '*.localhost': those resolve without an entry
+    # (LDM-#2513), which would skip the very write this checks. On Windows LDM
+    # raises a UAC prompt to write the hosts file -- approve it. Exit 6 means
+    # LDM needs a privileged step it could not take (LDM-#2517) and is
+    # reported as SKIPPED, never passed.
+    #
+    # The HTTPS probe trusts mkcert's own CA and nothing else, so it also
+    # proves the certificate was issued locally for this host. It is the same
+    # Python probe as the bash half, for parity.
+    $rtSslHost = "ldmrt$TEST_PORT.test"
+    $rtSslWritten = $false
+    $rtHostsFile = "C:\Windows\System32\drivers\etc\hosts"
+    $rtHostsPattern = '^127\.0\.0\.1\s+' + [regex]::Escape($rtSslHost) + '(\s|$)'
+    if ($roundTripOk -and $roundTripBooted) {
+        Write-Host ">> Verifying a custom host name with SSL on the copy (LDM-#2610)..."
+        if (-not (Get-Command mkcert -ErrorAction SilentlyContinue)) {
+            Write-Verdict "[WARNING] SKIPPED (not run): mkcert is not installed, so a host with SSL cannot be served. LDM-#2610's SSL check was NOT evaluated. This is not a pass."
+        }
+        else {
+            # Stopped first: 'ldm -y run' on a RUNNING project is the
+            # documented idempotent no-op (exit 5) and applies nothing --
+            # observed on 2026-12-07 before this stop was added.
+            Invoke-Cleanup $LDM_CMD "-y stop $ROUNDTRIP_PROJECT"
+            $sslRaw = & $LDM_CMD -y run $ROUNDTRIP_PROJECT --host-name $rtSslHost --ssl 2>&1
+            $sslRc = $LASTEXITCODE
+            if ($sslRc -eq 6) {
+                Write-Verdict "[WARNING] SKIPPED (not run): writing the hosts file needs elevation this run does not have; LDM exited 6 (LDM-#2517). LDM-#2610's SSL check was NOT evaluated. This is not a pass."
+                Write-RoundTripOutput -Label "ldm run (host + SSL)" -Raw $sslRaw
+            }
+            elseif ($sslRc -ne 0) {
+                Write-Verdict "[ERROR] Reconfiguring the copy with --host-name $rtSslHost --ssl failed (exit $sslRc, LDM-#2610)."
+                Write-RoundTripOutput -Label "ldm run (host + SSL)" -Raw $sslRaw
+                $script:roundTripFirstBootOk = $false
+            }
+            else {
+                # -cmatch: case-sensitive, as the bash half's grep -E is.
+                if (@(Get-Content $rtHostsFile -ErrorAction SilentlyContinue) -cmatch $rtHostsPattern) {
+                    $rtSslWritten = $true
+                    Write-Verdict "[SUCCESS] LDM wrote $rtSslHost into $rtHostsFile (LDM-#2610)."
+                }
+                else {
+                    Write-Verdict "[ERROR] 'ldm run' succeeded but $rtHostsFile has no entry for $rtSslHost (LDM-#2610). Was the UAC prompt declined?"
+                    $script:roundTripFirstBootOk = $false
+                }
+                $sslCa = Join-Path ((& mkcert -CAROOT 2>$null | ConvertTo-LdmText).Trim()) "rootCA.pem"
+                $sslProbe = @'
+import ssl, sys, urllib.error, urllib.request
+
+ctx = ssl.create_default_context(cafile=sys.argv[2])
+try:
+    with urllib.request.urlopen(sys.argv[1], timeout=30, context=ctx) as response:
+        print(response.status)
+except urllib.error.HTTPError as exc:
+    print(exc.code)
+except Exception:
+    print("000")
+'@
+                $sslProbeFile = Join-Path $ROUNDTRIP_PKG_DIR "https-probe.py"
+                Set-Content -Path $sslProbeFile -Value $sslProbe -Encoding ASCII
+                $sslStatus = "000"
+                $sslDeadline = (Get-Date).AddSeconds(180)
+                while ($true) {
+                    $sslStatus = ((& $VENV_PYTHON $sslProbeFile "https://$rtSslHost/c/portal/layout" $sslCa 2>$null) | ConvertTo-LdmText).Trim()
+                    if ($sslStatus -ceq "200" -or $sslStatus -ceq "302") { break }
+                    if ((Get-Date) -ge $sslDeadline) { break }
+                    Start-Sleep -Seconds 10
+                }
+                if ($sslStatus -ceq "200" -or $sslStatus -ceq "302") {
+                    Write-Verdict "[SUCCESS] The copy serves HTTP $sslStatus at https://$rtSslHost, with a certificate from the local CA, through the SSL proxy (LDM-#2610)."
+                }
+                else {
+                    Write-Verdict "[ERROR] https://$rtSslHost answered '$sslStatus', not 200/302, within 180s (LDM-#2610)."
+                    $script:roundTripFirstBootOk = $false
+                }
+            }
+        }
+    }
+
     # LDM-#2221: captured BEFORE the removal below, which is the whole point.
     # A failed boot, or a portal that never answers, leaves containers whose
     # STATE says why -- oom-killed, the health status, the failing streak and
@@ -8209,7 +8512,18 @@ assert 'osgi/configs:/opt/liferay/osgi/configs' in compose, (
     }
 
     # Removed whether or not it passed: ~1 GB per run, across six environments.
-    Invoke-Cleanup $LDM_CMD "-y rm $ROUNDTRIP_PROJECT --delete"
+    # LDM-#2610: --clean-hosts, and when this run wrote a hosts entry it must
+    # be gone afterwards. Parity with the bash half.
+    Invoke-Cleanup $LDM_CMD "-y rm $ROUNDTRIP_PROJECT --delete --clean-hosts"
+    if ($rtSslWritten) {
+        if (@(Get-Content $rtHostsFile -ErrorAction SilentlyContinue) -cmatch $rtHostsPattern) {
+            Write-Verdict "[ERROR] 'ldm rm --clean-hosts' left $rtSslHost in $rtHostsFile (LDM-#2610)."
+            $script:roundTripFirstBootOk = $false
+        }
+        else {
+            Write-Verdict "[SUCCESS] 'ldm rm --clean-hosts' removed $rtSslHost from $rtHostsFile (LDM-#2610)."
+        }
+    }
     foreach ($leftover in @((Join-Path $LDM_WORKSPACE $ROUNDTRIP_PROJECT), $ROUNDTRIP_PKG_DIR)) {
         if ($leftover -and (Test-Path $leftover)) { Remove-Item -Recurse -Force $leftover -ErrorAction SilentlyContinue }
     }
@@ -8224,6 +8538,9 @@ assert 'osgi/configs:/opt/liferay/osgi/configs' in compose, (
     }
     if (-not $roundTripTimingOk) {
         throw "The .ldmp round trip's pre_readiness_seconds check failed or could not run (LDM-#2200). The reason is recorded above."
+    }
+    if (-not $script:roundTripFirstBootOk) {
+        throw "The .ldmp round trip's first-boot hold-back check failed or could not run (LDM-#2610/#2639). The reason is recorded above."
     }
 
     } # LDM-#1975 end section: extras

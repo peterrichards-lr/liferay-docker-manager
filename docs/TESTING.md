@@ -496,6 +496,53 @@ the last status, `docker port` for the copy's container and, where `curl` is
 installed, a `curl -sv --max-time 10` of the URL, so the failure carries its own
 evidence instead of needing a re-run.
 
+**The round trip carries what a real package carries** (LDM-#2610). Before it
+packs, the suite stops the source project (a running portal consumes `deploy/`
+within seconds, which would race the pack) and adds what AICA's quickstart
+package holds: a batch extension, a site initializer, a fragment collection in
+`deploy/`, `.ldm/fragment-overrides.json`, a built static extension and a
+`.config` in `osgi/configs`. `scripts/first_boot_fixtures.py`, shared by both
+halves, then checks LDM's side at each step:
+
+* `check-package`: the package holds them all, and the overrides exactly once
+  (LDM-#2608).
+* `check-import`, straight after `ldm import` and before the boot: the copy is
+  marked `first_boot_pending` and `restored_from_package`, and its batch and
+  site initializer are parked. After the boot, "the marker was cleared" cannot
+  tell a cleared marker from one never set, which is how LDM-#2639 (a local
+  import set none of them) first passed unnoticed.
+* `check-boot`: `ldm run` deployed the held-back batch, fragment collection and
+  site initializer once the portal was ready, in that order, and left nothing
+  parked.
+* `check-log`: Liferay logged `STARTED ldmverifystatic_<version>` for the static
+  extension, and its interpolation plugin logged applying the `.config`'s PID.
+  Both happen during startup, so they need no wait.
+
+Whether Liferay then imports the batch, builds the site or renders the override
+is the same on every OS, needs a licensed DXP to see on a page, and depends on
+durations the suite does not own. That stays with
+`scripts/fragment_override_harness.py` in CI and the ldm-cx-samples boots.
+
+The same package is also imported **by repository URL**: `LDM_GITHUB_API_URL`
+points the release lookup at `scripts/fake_github_release.py` on loopback, and
+the suite checks that the lookup and both downloads really reached it.
+`ldm quickstart` is not run itself, because its templates live in
+`~/.ldm_templates.json` and the suite must not write the user's home; it takes
+the same lookup once a template is resolved.
+
+Finally the copy is reconfigured with `--host-name ldmrt<port>.test --ssl`. The
+suite checks the hosts entry is written, the portal answers over HTTPS through
+the SSL proxy with a certificate from mkcert's CA, and `ldm rm --clean-hosts`
+removes the entry again. Writing the hosts file needs elevation. On macOS and
+Linux an unelevated run gets LDM's exit 6 (LDM-#2517) and the check is reported
+**SKIPPED**, never passed. On Windows and WSL, LDM raises a UAC prompt, which
+the verifier approves.
+
+The client-extension service fixture now serves on its port with busybox
+`httpd`, declares a `readinessProbe`, and is started beside the portal. The
+suite requires Docker to report it **healthy** on an image without `curl`,
+which is the LDM-#2591 case.
+
 The run refuses **before pulling anything**, so a machine that cannot finish
 never produces a half-written report. That matters because a report which failed
 for lack of disk still reads as a defect finding, and these reports are the
@@ -958,9 +1005,10 @@ lives in the unit suite instead. Recorded here so the gap stays visible:
 * **A package manifest that under-reports being corrected from its payload, on
   the GitHub-release input** (LDM-#1579). `_import_ldm_package` is reached from
   exactly one input: a GitHub **repo** URL whose latest release carries a
-  `.ldmp` asset. The API host is hardcoded (`api.github.com`), so an end-to-end
-  exercise of *that* input would mean publishing a deliberately malformed
-  package to a real release (LDM-#1588).
+  `.ldmp` asset. An end-to-end exercise of a *malformed* package on that input
+  would mean publishing one to a real release (LDM-#1588). The happy path is
+  now exercised E2E through `LDM_GITHUB_API_URL` and a loopback release
+  (LDM-#2610), so the gap is the malformed case only.
 
   Covered instead by `ldm_core/tests/test_package_listing_recovery.py`, which
   drives the real download, checksum, extraction, verification and hydration
@@ -1141,4 +1189,4 @@ table above as the CI budget** — the workflow prints its own timings from
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-25* | *Last Reviewed: 2026-11-25*
+*Last Updated: 2026-12-07* | *Last Reviewed: 2026-12-07*
