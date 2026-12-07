@@ -3047,6 +3047,94 @@ def _hold_back_for_first_boot(paths, project_meta):
         )
 
 
+def _foreign_volumes(manager, paths, project_meta, docker_prefix):
+    """``[(volume, owner uuid, created)]`` this new project would inherit.
+
+    LDM-#2629. Only a volume that exists AND carries another project's
+    `com.liferay.ldm.project.uuid` counts: that label is exact ownership
+    (LDM-#1395). A volume with no uuid label may be one this run's own
+    restore just created, so it is not refused on a guess.
+    """
+    import json as _json
+
+    import yaml
+
+    from ldm_core.utils import LDM_VOLUME_LABEL_UUID
+
+    our_uuid = project_meta.get("uuid")
+    compose = Path(paths["root"]) / "docker-compose.yml"
+    if not our_uuid or not compose.is_file():
+        return []
+    try:
+        declared = (yaml.safe_load(compose.read_text()) or {}).get("volumes") or {}
+    except Exception:
+        return []
+    foreign = []
+    for key, spec in declared.items():
+        spec = spec if isinstance(spec, dict) else {}
+        if spec.get("external"):
+            continue
+        name = spec.get("name") or key
+        out = manager.run_command(
+            [
+                *docker_prefix,
+                "volume",
+                "inspect",
+                "--format",
+                "{{json .Labels}}|{{.CreatedAt}}",
+                name,
+            ],
+            check=False,
+            timeout=60,
+        )
+        if not out or "|" not in out:
+            continue  # absent: compose creates it, ours
+        raw_labels, _, created = out.partition("|")
+        try:
+            labels = _json.loads(raw_labels) or {}
+        except Exception:
+            continue
+        owner = labels.get(LDM_VOLUME_LABEL_UUID)
+        if owner and owner != our_uuid:
+            foreign.append((name, owner, created.strip()))
+    return foreign
+
+
+def _refuse_foreign_volumes(manager, paths, project_meta, docker_prefix):
+    """A new project must not boot on another project's data. LDM-#2629.
+
+    `ldm down` leaves named volumes behind, and compose reuses any volume
+    whose name matches, so a project created later under the same name booted
+    its "first" boot on the old project's database -- seen in the v2.27.2-pre.1
+    checks, where both site initializers then failed. Refused, never deleted:
+    removing a database is the user's decision.
+    """
+    if not isinstance(project_meta, dict) or not paths:
+        return
+    if str(project_meta.get(FIRST_BOOT_PENDING, "")).lower() != "true":
+        return
+    foreign = _foreign_volumes(manager, paths, project_meta, docker_prefix)
+    if not foreign:
+        return
+    lines = "\n".join(
+        f"  {name}  (project uuid {owner}, created {created or 'unknown'})"
+        for name, owner, created in foreign
+    )
+    names = " ".join(name for name, _o, _c in foreign)
+    UI.die(
+        "This new project would start on volumes another project left behind.",
+        details=(
+            "These already exist and belong to a different project of the same "
+            f"name:\n{lines}\nStarting now would boot on that project's data."
+        ),
+        tip=(
+            "If that data is not needed, remove the volumes and run again:\n"
+            f"    docker volume rm {names}\n"
+            "or create this project under another name."
+        ),
+    )
+
+
 class ExecutionStage(PipelineStage):
     """Boots dependencies, checks readiness, and starts Liferay."""
 
@@ -3173,6 +3261,12 @@ class ExecutionStage(PipelineStage):
         if not no_up:
             _warn_if_imported_without_licence(manager, paths, project_meta)
             _hold_back_for_first_boot(paths, project_meta)
+            _refuse_foreign_volumes(
+                manager,
+                paths,
+                project_meta,
+                _patch_docker_prefix(manager, target_context),
+            )
 
         # LDM-#1264: portal patches must be copied in *after* the container
         # exists but *before* it boots -- OSGi resolves bundles at startup, so
