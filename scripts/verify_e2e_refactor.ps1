@@ -810,6 +810,32 @@ function Get-RunningProjectsExcept {
     )
 }
 
+function Get-ProxySslHostPort {
+    <#
+    .SYNOPSIS
+    The host port liferay-proxy-global publishes for 443/tcp, or $null.
+
+    .DESCRIPTION
+    LDM-#2610: one JSON read, no embedded double quotes -- the LDM-#2243
+    lesson again. Windows PowerShell 5.1 strips double quotes from arguments
+    it passes to a native program, so the index template these three call
+    sites used (indexing Ports by the quoted key 443/tcp) reached
+    docker as an invalid template, the error went to 2>$null, and the port
+    read as empty. On v2.27.2-pre.5 that sent the round trip's HTTPS probe to
+    443 while the proxy was on 8443, and it has silently disabled the
+    finalizer's proxy restore on 5.1 since LDM-#2112. pwsh 7.3+ passes the
+    quotes, so it worked there.
+    #>
+    try {
+        $json = (& docker inspect liferay-proxy-global --format '{{json .NetworkSettings.Ports}}' 2>$null | Out-String).Trim()
+        if (-not $json) { return $null }
+        $ports = $json | ConvertFrom-Json
+        $binding = @($ports.'443/tcp')[0]
+        if ($binding -and $binding.HostPort) { return [string]$binding.HostPort }
+    } catch { }
+    return $null
+}
+
 function Restore-SharedInfrastructure {
     # LDM-#2100 / LDM-#2103: parity with restore_shared_infrastructure in
     # verify_e2e_refactor.sh.
@@ -823,27 +849,13 @@ function Restore-SharedInfrastructure {
     # an inline restore is skipped by exactly the failing runs that leave
     # the machine mutated.
     if ($script:ORIGINAL_SSL_PORT) {
-        $current = $null
-        try {
-            $current = (& docker inspect liferay-proxy-global `
-                --format '{{(index (index .NetworkSettings.Ports "443/tcp") 0).HostPort}}' 2>$null |
-                Out-String).Trim()
-        } catch {
-            $current = $null
-        }
+        $current = Get-ProxySslHostPort
         if ($current -and $current -ne $script:ORIGINAL_SSL_PORT) {
             Write-TrapNote "[INFO]  Restoring the global proxy to SSL port $($script:ORIGINAL_SSL_PORT) (was $current)."
             # --force as well as -y: -y is --non-interactive, and the recreate
             # guard honours --force only (LDM-#2112).
             Invoke-Cleanup $LDM_CMD "-y --force infra setup --ssl-port $($script:ORIGINAL_SSL_PORT) --force-recreate"
-            $now = $null
-            try {
-                $now = (& docker inspect liferay-proxy-global `
-                    --format '{{(index (index .NetworkSettings.Ports "443/tcp") 0).HostPort}}' 2>$null |
-                    Out-String).Trim()
-            } catch {
-                $now = $null
-            }
+            $now = Get-ProxySslHostPort
             if ($now -eq $script:ORIGINAL_SSL_PORT) {
                 Write-TrapNote "[SUCCESS] Global proxy restored to SSL port $($script:ORIGINAL_SSL_PORT)."
             } else {
@@ -8628,13 +8640,13 @@ except Exception as exc:
                 # The probe does not follow redirects (a 302 is a pass, and
                 # following one to a URL built for another port would fail
                 # it), and a connection failure says why: "000 <reason>".
-                $sslProxyPort = $null
-                try {
-                    $sslProxyPort = (& docker inspect liferay-proxy-global `
-                        --format '{{(index (index .NetworkSettings.Ports "443/tcp") 0).HostPort}}' 2>$null |
-                        Out-String).Trim()
-                } catch { $sslProxyPort = $null }
-                if (-not $sslProxyPort) { $sslProxyPort = "443" }
+                $sslProxyPort = Get-ProxySslHostPort
+                if (-not $sslProxyPort) {
+                    # Said, not silent: a port that cannot be read is how
+                    # v2.27.2-pre.5's 5.1 run probed the wrong one.
+                    Write-Verdict "[WARNING] Could not read liferay-proxy-global's published SSL port; probing 443."
+                    $sslProxyPort = "443"
+                }
                 $sslUrl = "https://${rtSslHost}:$sslProxyPort"
                 $sslStatus = "000"
                 $sslCode = "000"
@@ -8710,23 +8722,17 @@ except Exception as exc:
     # be gone afterwards. Parity with the bash half.
     Invoke-Cleanup $LDM_CMD "-y rm $ROUNDTRIP_PROJECT --delete --clean-hosts"
     if ($rtSslWritten) {
-        # LDM-#2648: on Windows LDM launches the elevated edit and returns
-        # without waiting for it, so the entry can outlive 'ldm rm' by the time
-        # the UAC prompt and the edit take -- the v2.27.2-pre.4 PowerShell 5.1
-        # run checked at once and failed. Up to 60 s, and a late removal is
-        # recorded as LDM-#2648 rather than passed silently. Parity with the
-        # bash half.
-        $rtHostsWaited = 0
-        while ((@(Get-Content $rtHostsFile -ErrorAction SilentlyContinue) -cmatch $rtHostsPattern) -and $rtHostsWaited -lt 60) {
-            Start-Sleep -Seconds 5
-            $rtHostsWaited += 5
-        }
-        if (@(Get-Content $rtHostsFile -ErrorAction SilentlyContinue) -cmatch $rtHostsPattern) {
-            Write-Verdict "[ERROR] 'ldm rm --clean-hosts' left $rtSslHost in $rtHostsFile (LDM-#2610)."
+        # LDM-#2648: LDM now waits for the elevated edit and reports its exit
+        # code, so the entry must be gone the moment 'ldm rm' returns -- and so
+        # must its extension subdomains (syntheticsvc.<host> outlived the
+        # v2.27.2-pre.5 run, because only unresolved ones were removed).
+        # Parity with the bash half.
+        $rtHostsAnyPattern = '^127\.0\.0\.1\s+(\S+\.)?' + [regex]::Escape($rtSslHost) + '(\s|$)'
+        $rtHostsLeft = @(@(Get-Content $rtHostsFile -ErrorAction SilentlyContinue) -cmatch $rtHostsAnyPattern)
+        if ($rtHostsLeft.Count -gt 0) {
+            Write-Verdict "[ERROR] 'ldm rm --clean-hosts' left entries for $rtSslHost in $rtHostsFile (LDM-#2610/#2648):"
+            foreach ($left in $rtHostsLeft) { Write-Verdict "     $left" }
             $script:roundTripFirstBootOk = $false
-        }
-        elseif ($rtHostsWaited -gt 0) {
-            Write-Verdict "[SUCCESS] 'ldm rm --clean-hosts' removed $rtSslHost from $rtHostsFile, ${rtHostsWaited}s after it returned (known: LDM-#2648, the elevated edit is not awaited) (LDM-#2610)."
         }
         else {
             Write-Verdict "[SUCCESS] 'ldm rm --clean-hosts' removed $rtSslHost from $rtHostsFile (LDM-#2610)."

@@ -8636,23 +8636,14 @@ fi
 "$LDM_CMD" -y rm "$ROUNDTRIP_PROJECT" --delete --clean-hosts >/dev/null 2>&1 || true
 rm -rf "${LDM_WORKSPACE:?}/${ROUNDTRIP_PROJECT}" "$ROUNDTRIP_PKG_DIR"
 if [ "$ROUNDTRIP_SSL_WRITTEN" = true ]; then
-    # LDM-#2648: on Windows (WSL included) LDM launches the elevated edit and
-    # returns without waiting for it, so the entry can outlive 'ldm rm' by the
-    # time the UAC prompt and the edit take. Up to 60 s, and a late removal is
-    # recorded as LDM-#2648 rather than passed silently. POSIX edits are
-    # synchronous, so there the first check decides.
-    RT_HOSTS_WAITED=0
-    while grep -Eq "^127\.0\.0\.1[[:space:]]+${ROUNDTRIP_SSL_HOST//./\\.}([[:space:]]|$)" "$ROUNDTRIP_HOSTS_FILE"; do
-        [ "$ROUNDTRIP_HOSTS_FILE" = "/etc/hosts" ] && break
-        [ "$RT_HOSTS_WAITED" -ge 60 ] && break
-        sleep 5
-        RT_HOSTS_WAITED=$((RT_HOSTS_WAITED + 5))
-    done
-    if grep -Eq "^127\.0\.0\.1[[:space:]]+${ROUNDTRIP_SSL_HOST//./\\.}([[:space:]]|$)" "$ROUNDTRIP_HOSTS_FILE"; then
-        echo "❌ ERROR: 'ldm rm --clean-hosts' left ${ROUNDTRIP_SSL_HOST} in ${ROUNDTRIP_HOSTS_FILE} (LDM-#2610)." | tee -a "$RESULTS_FILE_TMP"
+    # LDM-#2648: LDM now waits for the elevated Windows edit and reports its
+    # exit code, so the entry must be gone the moment 'ldm rm' returns -- and
+    # so must its extension subdomains (syntheticsvc.<host> outlived the
+    # v2.27.2-pre.5 Windows run, because only unresolved ones were removed).
+    if RT_HOSTS_LEFT=$(grep -E "^127\.0\.0\.1[[:space:]]+([^[:space:]]+\.)?${ROUNDTRIP_SSL_HOST//./\\.}([[:space:]]|$)" "$ROUNDTRIP_HOSTS_FILE"); then
+        echo "❌ ERROR: 'ldm rm --clean-hosts' left entries for ${ROUNDTRIP_SSL_HOST} in ${ROUNDTRIP_HOSTS_FILE} (LDM-#2610/#2648):" | tee -a "$RESULTS_FILE_TMP"
+        printf '%s\n' "$RT_HOSTS_LEFT" | sed 's/^/     /' | tee -a "$RESULTS_FILE_TMP"
         ROUNDTRIP_FIRSTBOOT_OK=false
-    elif [ "$RT_HOSTS_WAITED" -gt 0 ]; then
-        report_ok "✅ 'ldm rm --clean-hosts' removed ${ROUNDTRIP_SSL_HOST} from ${ROUNDTRIP_HOSTS_FILE}, ${RT_HOSTS_WAITED}s after it returned (known: LDM-#2648, the elevated edit is not awaited) (LDM-#2610)."
     else
         report_ok "✅ 'ldm rm --clean-hosts' removed ${ROUNDTRIP_SSL_HOST} from ${ROUNDTRIP_HOSTS_FILE} (LDM-#2610)."
     fi
