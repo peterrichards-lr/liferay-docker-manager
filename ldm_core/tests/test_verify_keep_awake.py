@@ -160,8 +160,14 @@ class TestBashKeepAwake(unittest.TestCase):
         match = re.search(r"^cleanup_test_projects\(\) \{.*?^\}", text, re.M | re.S)
         assert match, "cleanup_test_projects not found"
         cleanup = match.group(0)
-        last = [ln.strip() for ln in cleanup.splitlines() if ln.strip()][-2]
-        self.assertEqual(last, "stop_keep_awake")
+        lines = [ln.strip() for ln in cleanup.splitlines() if ln.strip()]
+        # After the teardown it protects; only the progress bar's own cleanup
+        # (LDM-#2650) may follow it.
+        self.assertIn("stop_keep_awake", lines)
+        self.assertGreater(
+            lines.index("stop_keep_awake"), lines.index("restore_shared_infrastructure")
+        )
+        self.assertEqual(lines[-2], "progress_end")
         self.assertIn("\ntrap cleanup_test_projects EXIT\n", text)
         self.assertIn('echo "Keep-awake:   $KEEP_AWAKE_STATUS"', text)
         self.assertLess(text.index("\nstart_keep_awake\n"), text.index("Keep-awake:"))
@@ -244,8 +250,12 @@ class TestPowerShellKeepAwake(unittest.TestCase):
         text = PS1_SCRIPT.read_text(encoding="utf-8")
         tail = text[text.rindex("\n} finally {") :]
         finally_block = tail[: tail.index("\n}\n") + 3]
-        last = [ln.strip() for ln in finally_block.splitlines() if ln.strip()][-2]
-        self.assertEqual(last, "Stop-KeepAwake")
+        lines = [ln.strip() for ln in finally_block.splitlines() if ln.strip()]
+        # After the reap it protects; only the progress bar's own cleanup
+        # (LDM-#2650) may follow it.
+        self.assertIn("Stop-KeepAwake", lines)
+        self.assertEqual(lines[-2], "Complete-Progress")
+        self.assertLess(lines.index("Stop-KeepAwake"), lines.index("Complete-Progress"))
         self.assertIn('Write-Output "Keep-awake: $script:KeepAwakeStatus"', text)
         self.assertLess(text.index("\nStart-KeepAwake\n"), text.index("Keep-awake:"))
 
