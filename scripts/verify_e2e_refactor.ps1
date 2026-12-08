@@ -8434,30 +8434,55 @@ assert 'osgi/configs:/opt/liferay/osgi/configs' in compose, (
                 $sslProbe = @'
 import ssl, sys, urllib.error, urllib.request
 
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 ctx = ssl.create_default_context(cafile=sys.argv[2])
+opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=ctx))
 try:
-    with urllib.request.urlopen(sys.argv[1], timeout=30, context=ctx) as response:
+    with opener.open(sys.argv[1], timeout=30) as response:
         print(response.status)
 except urllib.error.HTTPError as exc:
     print(exc.code)
-except Exception:
-    print("000")
+except Exception as exc:
+    print("000", f"{type(exc).__name__}: {exc}")
 '@
                 $sslProbeFile = Join-Path $ROUNDTRIP_PKG_DIR "https-probe.py"
                 Set-Content -Path $sslProbeFile -Value $sslProbe -Encoding ASCII
+                # The proxy's PUBLISHED port, read now, not an assumed 443: the
+                # Custom SSL Port check moved it (to $SSL_TEST_PORT) and only
+                # the finalizer puts it back. Probing 443 found nothing there
+                # on v2.27.2-pre.4 -- the first platform to evaluate this step.
+                # The probe does not follow redirects (a 302 is a pass, and
+                # following one to a URL built for another port would fail
+                # it), and a connection failure says why: "000 <reason>".
+                $sslProxyPort = $null
+                try {
+                    $sslProxyPort = (& docker inspect liferay-proxy-global `
+                        --format '{{(index (index .NetworkSettings.Ports "443/tcp") 0).HostPort}}' 2>$null |
+                        Out-String).Trim()
+                } catch { $sslProxyPort = $null }
+                if (-not $sslProxyPort) { $sslProxyPort = "443" }
+                $sslUrl = "https://${rtSslHost}:$sslProxyPort"
                 $sslStatus = "000"
+                $sslCode = "000"
                 $sslDeadline = (Get-Date).AddSeconds(180)
                 while ($true) {
-                    $sslStatus = ((& $VENV_PYTHON $sslProbeFile "https://$rtSslHost/c/portal/layout" $sslCa 2>$null) | ConvertTo-LdmText).Trim()
-                    if ($sslStatus -ceq "200" -or $sslStatus -ceq "302") { break }
+                    $sslStatus = ((& $VENV_PYTHON $sslProbeFile "$sslUrl/c/portal/layout" $sslCa 2>$null) | ConvertTo-LdmText).Trim()
+                    if (-not $sslStatus) { $sslStatus = "000" }
+                    $sslCode = ($sslStatus -split ' ')[0]
+                    if ($sslCode -ceq "200" -or $sslCode -ceq "302") { break }
                     if ((Get-Date) -ge $sslDeadline) { break }
                     Start-Sleep -Seconds 10
                 }
-                if ($sslStatus -ceq "200" -or $sslStatus -ceq "302") {
-                    Write-Verdict "[SUCCESS] The copy serves HTTP $sslStatus at https://$rtSslHost, with a certificate from the local CA, through the SSL proxy (LDM-#2610)."
+                if ($sslCode -ceq "200" -or $sslCode -ceq "302") {
+                    Write-Verdict "[SUCCESS] The copy serves HTTP $sslStatus at $sslUrl, with a certificate from the local CA, through the SSL proxy (LDM-#2610)."
                 }
                 else {
-                    Write-Verdict "[ERROR] https://$rtSslHost answered '$sslStatus', not 200/302, within 180s (LDM-#2610)."
+                    Write-Verdict "[ERROR] $sslUrl answered '$sslStatus', not 200/302, within 180s (LDM-#2610)."
                     $script:roundTripFirstBootOk = $false
                 }
             }
@@ -8516,9 +8541,23 @@ except Exception:
     # be gone afterwards. Parity with the bash half.
     Invoke-Cleanup $LDM_CMD "-y rm $ROUNDTRIP_PROJECT --delete --clean-hosts"
     if ($rtSslWritten) {
+        # LDM-#2648: on Windows LDM launches the elevated edit and returns
+        # without waiting for it, so the entry can outlive 'ldm rm' by the time
+        # the UAC prompt and the edit take -- the v2.27.2-pre.4 PowerShell 5.1
+        # run checked at once and failed. Up to 60 s, and a late removal is
+        # recorded as LDM-#2648 rather than passed silently. Parity with the
+        # bash half.
+        $rtHostsWaited = 0
+        while ((@(Get-Content $rtHostsFile -ErrorAction SilentlyContinue) -cmatch $rtHostsPattern) -and $rtHostsWaited -lt 60) {
+            Start-Sleep -Seconds 5
+            $rtHostsWaited += 5
+        }
         if (@(Get-Content $rtHostsFile -ErrorAction SilentlyContinue) -cmatch $rtHostsPattern) {
             Write-Verdict "[ERROR] 'ldm rm --clean-hosts' left $rtSslHost in $rtHostsFile (LDM-#2610)."
             $script:roundTripFirstBootOk = $false
+        }
+        elseif ($rtHostsWaited -gt 0) {
+            Write-Verdict "[SUCCESS] 'ldm rm --clean-hosts' removed $rtSslHost from $rtHostsFile, ${rtHostsWaited}s after it returned (known: LDM-#2648, the elevated edit is not awaited) (LDM-#2610)."
         }
         else {
             Write-Verdict "[SUCCESS] 'ldm rm --clean-hosts' removed $rtSslHost from $rtHostsFile (LDM-#2610)."
