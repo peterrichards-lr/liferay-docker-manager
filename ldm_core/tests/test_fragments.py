@@ -98,6 +98,13 @@ class MockRuntime(BaseHandler):
 
 #: LDM-#2605: the patcher asks headless-admin-site's OpenAPI document first.
 OPENAPI_DOC: dict = {"paths": {FragmentsService.PAGE_SPECIFICATIONS_ROUTE: {"get": {}}}}
+# LDM-#2605: `/o/api` lists what is registered; the probe asks it first.
+API_HOME_DOC: dict = {
+    "resources": {
+        "http://h/o/headless-admin-site"
+        + FragmentsService.PAGE_SPECIFICATIONS_ROUTE: {}
+    }
+}
 
 
 class TestFragments(unittest.TestCase):
@@ -1275,7 +1282,9 @@ class TestFragments(unittest.TestCase):
             url = req.full_url if hasattr(req, "full_url") else str(req)
             called_urls.append(url)
             m = MagicMock()
-            if url.endswith("/openapi.json"):
+            if url.endswith("/o/api"):
+                m.read.return_value = _json.dumps(API_HOME_DOC).encode()
+            elif url.endswith("/openapi.json"):
                 m.read.return_value = _json.dumps(OPENAPI_DOC).encode()
             elif "/page-elements/" in url:
                 m.read.return_value = _json.dumps({"status": "ok"}).encode()
@@ -1343,6 +1352,7 @@ class TestFragments(unittest.TestCase):
             }
 
         responses = {
+            "/o/api": API_HOME_DOC,
             "/openapi.json": OPENAPI_DOC,
             "/page-specifications": {"items": [spec("spec-1-draft"), spec("spec-1")]},
             "/site-pages": {"items": [{"externalReferenceCode": "p1", "name": "Home"}]},
@@ -1486,15 +1496,16 @@ class TestFragments(unittest.TestCase):
         puts = [url for method, url in calls if method == "PUT"]
         self.assertEqual(2, len(puts), puts)
 
-    def test_it_asks_the_openapi_document_first_and_never_headless_delivery(self):
+    def test_it_asks_the_api_home_first_and_never_headless_delivery(self):
         """LDM-#2605: no `/sites` poll before the app is ready, and no
-        fallback to a route that 404s on every line."""
+        fallback to a route that 404s on every line. The first request is
+        `/o/api`, which does not 404 while the app registers; with the route
+        listed there, the app's own openapi.json -- which does 404 on a
+        restart -- is never requested."""
         calls, _ = self._run_specs_patch(self._ok)
         gets = [url for method, url in calls if method == "GET"]
-        self.assertTrue(
-            gets[0].endswith("/o/headless-admin-site/v1.0/openapi.json"), gets
-        )
-        self.assertEqual(1, sum(u.endswith("/openapi.json") for u in gets))
+        self.assertTrue(gets[0].endswith("/o/api"), gets)
+        self.assertEqual(0, sum(u.endswith("/openapi.json") for u in gets))
         self.assertFalse(any("headless-delivery" in u for u in gets), gets)
 
     def test_a_successful_put_says_the_page_may_need_a_restart(self):
@@ -1581,56 +1592,107 @@ class TestFragments(unittest.TestCase):
         self.assertFalse(any(method == "PUT" for method, _ in calls))
 
 
-class TestOverrideWaitsOnTheOpenApiDocument(unittest.TestCase):
-    """LDM-#2605: the patcher polled `GET /o/headless-admin-site/v1.0/sites`
-    before the app had registered its resources -- each poll a
-    WebApplicationExceptionMapper ERROR in Liferay's log -- and fell back to
-    `GET /o/headless-delivery/v1.0/sites`, which 404s on every line. Measured
-    on 2026.q1.14-lts: the app's OpenAPI document blocks during startup and
-    answers 200 only after `/sites` does, never with a 404 or an ERROR."""
+class TestOverrideAsksTheApiHomeDocument(unittest.TestCase):
+    """LDM-#2605: whether page specifications exist, asked without a 404.
+
+    The first fix probed headless-admin-site's own openapi.json and read a 404
+    as "this DXP has no such app". On a RESTART the app is still registering
+    when Tomcat is up, its openapi.json 404s (a WebApplicationExceptionMapper
+    ERROR in Liferay's log), and the override fell back to the legacy patcher:
+    30 ERRORs, 5 minutes, then a database patch for an override already
+    applied (ldm-cx-samples, 2026.q1.14-lts, v2.27.2-pre.3). `/o/api` lists
+    what is registered; it can 404 while the portal starts, but Liferay logs
+    no error for that (measured on a restart that hit the race), so a 404
+    from it means "not yet" and nothing more."""
+
+    ROUTE_URL = (
+        "http://h/o/headless-admin-site" + FragmentsService.PAGE_SPECIFICATIONS_ROUTE
+    )
+    OPENAPI_URL = "http://h" + FragmentsService.APP_OPENAPI_RESOURCE
 
     def setUp(self):
         self.svc = FragmentsService.__new__(FragmentsService)
+        self.requested: list = []
 
-    def answer(self, doc=None, status=None, error=None):
+    def answer(self, routes):
+        """`routes` maps a path to a JSON body, an HTTP status or an exception."""
         import io
         import urllib.error
 
         def urlopen(req, **kwargs):
-            self.kwargs = kwargs
-            if error:
-                raise error
-            if status:
+            path = req.full_url.removeprefix("http://h")
+            self.requested.append(path)
+            body = routes.get(path, 404)
+            if isinstance(body, BaseException):
+                raise body
+            if isinstance(body, int):
                 raise urllib.error.HTTPError(
                     req.full_url,
-                    status,
+                    body,
                     "x",
                     {},  # type: ignore[arg-type]
                     io.BytesIO(b"{}"),
                 )
             m = MagicMock()
-            m.read.return_value = _json.dumps(doc).encode()
+            m.read.return_value = _json.dumps(body).encode()
             m.__enter__.return_value = m
             return m
 
         with patch("urllib.request.urlopen", side_effect=urlopen):
             return self.svc._page_specifications_supported("http://h", {})
 
-    def test_the_route_listed_means_supported(self):
-        self.assertIs(True, self.answer(OPENAPI_DOC))
+    def home(self, *keys):
+        return {"resources": {k: {} for k in keys}}
 
-    def test_one_request_with_a_long_read_timeout(self):
-        self.answer(OPENAPI_DOC)
-        self.assertEqual(FragmentsService.OPENAPI_TIMEOUT, self.kwargs["timeout"])
+    def test_the_route_listed_means_supported_without_the_document(self):
+        self.assertIs(True, self.answer({"/o/api": self.home(self.ROUTE_URL)}))
+        self.assertNotIn(FragmentsService.OPENAPI_PATH, self.requested)
 
-    def test_a_document_without_the_route_means_unsupported(self):
-        self.assertIs(False, self.answer({"paths": {"/v1.0/sites": {}}}))
+    def test_the_app_up_without_the_route_is_decided_by_its_document(self):
+        routes = {
+            "/o/api": self.home(self.OPENAPI_URL),
+            FragmentsService.OPENAPI_PATH: {"paths": {"/v1.0/sites": {}}},
+        }
+        self.assertIs(False, self.answer(routes))
 
-    def test_no_app_means_unsupported(self):
-        self.assertIs(False, self.answer(status=404))
+    def test_the_restart_race_is_not_yet_never_unsupported(self):
+        """The case pre.3 got wrong: /o/api answers, headless-admin-site is not
+        listed yet, and its openapi.json would 404."""
+        routes = {
+            "/o/api": self.home("http://h/o/headless-delivery/v1.0/sites"),
+            FragmentsService.OPENAPI_PATH: 404,
+        }
+        self.assertIsNone(self.answer(routes))
+        self.assertIsNone(self.answer(routes))
+        self.assertNotIn(FragmentsService.OPENAPI_PATH, self.requested)
 
-    def test_a_timeout_means_not_yet(self):
-        self.assertIsNone(self.answer(error=TimeoutError("timed out")))
+    def test_an_app_never_listed_is_unsupported_after_the_grace(self):
+        routes = {"/o/api": self.home("http://h/o/headless-delivery/v1.0/sites")}
+        with patch(
+            "time.monotonic",
+            side_effect=[1000.0, 1000.0 + FragmentsService.APP_REGISTRATION_GRACE],
+        ):
+            self.assertIsNone(self.answer(routes))
+            self.assertIs(False, self.answer(routes))
+
+    def test_no_home_document_yet_means_not_yet(self):
+        self.assertIsNone(self.answer({"/o/api": TimeoutError("timed out")}))
+        # Observed live on the restart that verified this fix.
+        self.assertIsNone(self.answer({"/o/api": 404}))
+
+    def test_a_long_read_timeout(self):
+        seen = {}
+
+        def urlopen(req, **kwargs):
+            seen.update(kwargs)
+            m = MagicMock()
+            m.read.return_value = _json.dumps(self.home(self.ROUTE_URL)).encode()
+            m.__enter__.return_value = m
+            return m
+
+        with patch("urllib.request.urlopen", side_effect=urlopen):
+            self.svc._page_specifications_supported("http://h", {})
+        self.assertEqual(FragmentsService.OPENAPI_TIMEOUT, seen["timeout"])
 
 
 class TestFragmentOverrideFeatureFlags(unittest.TestCase):

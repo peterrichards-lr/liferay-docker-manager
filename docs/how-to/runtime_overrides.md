@@ -59,12 +59,21 @@ LDM tries three routes in order, stopping at the first that works.
 
 ### 1. Headless API
 
-LDM first asks for `headless-admin-site`'s OpenAPI document
-(`/o/headless-admin-site/v1.0/openapi.json`). During startup that request waits
-until the app is ready instead of failing, so LDM no longer polls `/sites`
-early and leaves a `WebApplicationExceptionMapper` ERROR in Liferay's log for
-each try. The document also says whether this DXP has page specifications at
-all; if it doesn't, LDM goes straight to the next route (LDM-#2605).
+LDM first asks Liferay's API index (`/o/api`) which REST resources are
+registered. If `headless-admin-site`'s page-specifications route is listed, it
+uses it. If the app is registered without that route, LDM reads the app's
+OpenAPI document to confirm, and if this DXP has no page specifications it goes
+straight to the next route.
+
+Asking the index matters on a restart. There Tomcat is up within seconds, while
+`headless-admin-site` is still registering, and requesting the app's own
+`openapi.json` at that moment answers 404, which Liferay logs as a
+`WebApplicationExceptionMapper` ERROR. Until v2.27.2-pre.4 LDM took that 404 to
+mean "no page specifications", fell back to the legacy patcher and left about
+30 such ERRORs over five minutes. The index can answer 404 briefly too, but
+Liferay logs nothing for it, and LDM keeps waiting until the app is listed. It
+gives up only if the app is still missing 60 seconds after the index first
+answers, which is the case on a DXP without it (LDM-#2605).
 
 LDM then reads each page's **published** page specification and `PUT`s the matching
 page element back with your values merged in:
@@ -308,4 +317,4 @@ is not landing, check these before anything else:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-04* | *Last Reviewed: 2026-12-04*
+*Last Updated: 2026-12-07* | *Last Reviewed: 2026-12-07*

@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.2-pre.4] - 2026-12-07
+
+### Fixed
+
+- **Restarting a project with fragment overrides could log 30 ERRORs and take five minutes** (LDM-#2605). The pre.2 fix was right only on a project's first start. On a restart Tomcat is up within seconds, and `headless-admin-site`'s `openapi.json` answered 404 while the app was still registering, which Liferay logs as a `WebApplicationExceptionMapper` ERROR. LDM read that 404 as "no page specifications", fell back to the legacy patcher, polled for five minutes and finished with a database patch for an override that was already in place. LDM now asks Liferay's API index (`/o/api`) what is registered. That can be polled without an ERROR, and a 404 from it only means "not yet". Found by the ldm-cx-samples restart check on pre.3.
+
 ## [v2.27.2-pre.3] - 2026-12-07
 
 ### Fixed

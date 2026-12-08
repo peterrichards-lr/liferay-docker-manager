@@ -444,11 +444,11 @@ class FragmentsService(BaseHandler):
             # registered its resources logged a WebApplicationExceptionMapper
             # ERROR per poll, and the `headless-delivery/v1.0/sites` fallback
             # 404s on every line, so it never detected anything either. The
-            # app's OpenAPI document blocks during startup and answers once
-            # the app is ready -- measured after `/sites` answers, and never
-            # with a 404 or an ERROR -- and its paths say whether page
-            # specifications exist on this DXP at all. One request, a long
-            # read timeout: the document is ~470 KB and slow while booting.
+            # app's own OpenAPI document was the next probe, and on a RESTART
+            # it 404s too while the app registers (it was only ever measured
+            # on first boots). `/o/api` lists what is registered and can be
+            # polled without an ERROR, so the probe asks it -- see
+            # `_page_specifications_supported`.
             if not openapi_answered:
                 support = self._page_specifications_supported(ext_base_url, headers)
                 if support is False:
@@ -768,22 +768,74 @@ class FragmentsService(BaseHandler):
         "{sitePageExternalReferenceCode}/page-specifications"
     )
     OPENAPI_TIMEOUT = 120
+    #: LDM-#2605 (restart): Liferay's JSON home document. It lists every REST
+    #: resource registered so far, keyed by URL. On a restart Tomcat is up in
+    #: seconds, and headless-admin-site's own openapi.json answered 404 -- from
+    #: JAXRSUtils.findTargetMethod, logged by Liferay as a
+    #: WebApplicationExceptionMapper ERROR -- while the app was still
+    #: registering; the probe read that 404 as "this DXP has no such app" and
+    #: fell back to the legacy patcher, 30 ERRORs and 5 minutes later. Measured
+    #: on 2026-12-07 (2026.q1.14-lts, the samples project): `/o/api` can 404
+    #: too while the portal starts, but Liferay logs NO error for it -- a
+    #: restart whose first `/o/api` request 404ed left zero ERROR lines -- so
+    #: it is safe to poll, and a 404 from it only ever means "not yet".
+    API_HOME_PATH = "/o/api"
+    APP_PATH = "/o/headless-admin-site"
+    APP_OPENAPI_RESOURCE = "/o/headless-admin-site/v1.0/openapi.{type:json|yaml}"
+    #: How long after `/o/api` first answers an app that is still not listed
+    #: is taken to be absent from this DXP line, rather than still registering.
+    APP_REGISTRATION_GRACE = 60
 
     def _page_specifications_supported(self, base_url, headers):
-        """True/False once headless-admin-site answers; None while it cannot.
+        """True/False once it can be decided; None while it cannot.
 
-        A 404 means the app does not exist on this DXP line. A document
-        without the page-specifications route means the API predates it.
-        A timeout or a connection failure means "not yet".
+        Asks `/o/api` which resources are registered, rather than requesting
+        the app's own document and treating a 404 as an answer:
+
+        - the page-specifications route listed: supported;
+        - the app's OpenAPI resource listed but not the route: the app is up
+          without it -- fetch its document (it cannot 404 now) and decide;
+        - neither: not yet, until APP_REGISTRATION_GRACE seconds after `/o/api`
+          first answered, then unsupported (the app is not on this DXP line).
         """
-        doc = self._api_request(
-            "GET", self.OPENAPI_PATH, base_url, headers, timeout=self.OPENAPI_TIMEOUT
+        home = self._api_request(
+            "GET",
+            self.API_HOME_PATH,
+            base_url,
+            {**headers, "Accept": "application/json"},
+            timeout=self.OPENAPI_TIMEOUT,
         )
-        if isinstance(doc, dict) and isinstance(doc.get("paths"), dict):
-            return self.PAGE_SPECIFICATIONS_ROUTE in doc["paths"]
-        if getattr(self, "_last_http_status", None) == 404:
-            return False
-        return None
+        resources = home.get("resources") if isinstance(home, dict) else None
+        if not isinstance(resources, dict):
+            return None
+        if any(
+            str(key).endswith(self.APP_PATH + self.PAGE_SPECIFICATIONS_ROUTE)
+            for key in resources
+        ):
+            return True
+        if any(str(key).endswith(self.APP_OPENAPI_RESOURCE) for key in resources):
+            doc = self._api_request(
+                "GET",
+                self.OPENAPI_PATH,
+                base_url,
+                headers,
+                timeout=self.OPENAPI_TIMEOUT,
+            )
+            if isinstance(doc, dict) and isinstance(doc.get("paths"), dict):
+                return self.PAGE_SPECIFICATIONS_ROUTE in doc["paths"]
+            return None
+        return self._unlisted_app_verdict()
+
+    def _unlisted_app_verdict(self):
+        """None while headless-admin-site may still be registering; False once
+        it is still unlisted APP_REGISTRATION_GRACE seconds after `/o/api`
+        first answered -- the app is not on this DXP line."""
+        now = time.monotonic()
+        first = getattr(self, "_api_home_first_answer", None)
+        if first is None:
+            self._api_home_first_answer = now
+            return None
+        return False if now - first >= self.APP_REGISTRATION_GRACE else None
 
     def _api_request(
         self,
