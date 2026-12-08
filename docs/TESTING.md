@@ -567,10 +567,11 @@ the verifier approves.
 The HTTPS probe asks the proxy for its published port rather than assuming
 443: the Custom SSL Port check earlier in the run moves the proxy, and only the
 finalizer puts it back. It does not follow redirects (a 302 is a pass), and when
-nothing answers it records the reason, not just `000`. On Windows, LDM does not
-yet wait for the elevated hosts edit (LDM-#2648), so the suite allows the entry
-up to 60 seconds to disappear after `ldm rm` and records a late removal as that
-known issue.
+nothing answers it records the reason, not just `000`. On Windows PowerShell
+5.1 the port is read as JSON, because 5.1 strips the double quotes an index
+template needs. `ldm rm --clean-hosts` must have removed the entry by the time
+it returns: since LDM-#2648, LDM waits for the elevated Windows edit and reports
+its exit code.
 
 The client-extension service fixture now serves on its port with busybox
 `httpd`, declares a `readinessProbe`, and is started beside the portal. The

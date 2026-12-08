@@ -162,7 +162,7 @@ To protect the integrity of the application cache (`~/.shiv`) and ensure consist
 
 The tool utilizes a "Just-in-Time" elevation strategy. It runs as your standard user and only invokes `sudo` internally for specific system-level operations:
 
-- **`ldm fix-hosts`**: Requests elevation to append entries to `/etc/hosts`.
+- **`ldm fix-hosts`**: Requests elevation to append entries to `/etc/hosts`. On Windows the edit runs in an elevated PowerShell (UAC prompt) that LDM waits for; the script is passed as `-EncodedCommand`, so nothing in it is reinterpreted on the way, and its exit code decides success.
 - **`ldm upgrade`**: Requests elevation to replace the binary in system paths like `/usr/local/bin`. Uses a `cp` + `rm` pattern to handle cross-device links during replacement. On Windows, it seamlessly requests administrative privileges via UAC prompts when replacing the binary. Supports optional `--beta` flag for opting into pre-releases.
 
 This ensures that all project data and temporary files remain owned by your local user, preventing permission-related lockouts.
@@ -233,4 +233,4 @@ f7e5b56e5e4e6e94fe5de5424e66fef84be863f385
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-02* | *Last Reviewed: 2026-12-02*
+*Last Updated: 2026-12-08* | *Last Reviewed: 2026-12-08*

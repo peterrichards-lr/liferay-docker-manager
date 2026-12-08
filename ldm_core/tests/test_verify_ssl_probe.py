@@ -12,19 +12,23 @@ PowerShell half embeds the same Python, and a parity test pins the two copies
 together, so this exercises both.
 """
 
+import os
 import re
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import ClassVar
 
 from ldm_core.tests.test_verify_scripts import (
     BASH_SCRIPT,
     PS1_SCRIPT,
     _extract_function,
+    _pwsh_binary,
 )
 
 CAFILE: str | None
@@ -122,10 +126,69 @@ class TestProbeParityAndWiring(unittest.TestCase):
             'SSL_URL="https://${ROUNDTRIP_SSL_HOST}:${SSL_PROXY_PORT:-443}"', bash
         )
         self.assertIn('$sslUrl = "https://${rtSslHost}:$sslProxyPort"', ps1)
+        self.assertGreaterEqual(bash.count(fmt), 2)
+        # The PowerShell half must not pass that template at all: 5.1 strips
+        # its quotes (see TestPowerShellProxyPort). One helper reads it.
+        self.assertNotIn(f"--format '{fmt}'", ps1)
+        self.assertEqual(ps1.count("$sslProxyPort = Get-ProxySslHostPort"), 1)
+        self.assertEqual(ps1.count("$current = Get-ProxySslHostPort"), 1)
+        self.assertEqual(ps1.count("$now = Get-ProxySslHostPort"), 1)
         for text in (bash, ps1):
-            self.assertGreaterEqual(text.count(fmt), 2)
             self.assertNotIn("https://${ROUNDTRIP_SSL_HOST}/c/portal/layout", text)
             self.assertNotIn('"https://$rtSslHost/c/portal/layout"', text)
+
+
+# A stand-in for docker that behaves as the real one does with each template:
+# the JSON form answers; the index form answers only if its quotes arrived;
+# a quote-stripped index template is rejected, as docker rejects it.
+_DOCKER_STUB = """#!/bin/sh
+case "$*" in
+  *'{{json .NetworkSettings.Ports}}'*)
+    echo '{"443/tcp":[{"HostIp":"0.0.0.0","HostPort":"8443"}],"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"80"}]}' ;;
+  *'"443/tcp"'*) echo 8443 ;;
+  *) echo 'template: :1: function "tcp" not defined' >&2; exit 1 ;;
+esac
+"""
+
+_PS_PORT_HELPER = re.compile(r"^function Get-ProxySslHostPort \{.*?^\}", re.M | re.S)
+
+
+@unittest.skipIf(sys.platform == "win32", "stubbed docker is a POSIX script")
+@unittest.skipUnless(_pwsh_binary(), "pwsh/powershell not available on this machine")
+class TestPowerShellProxyPort(unittest.TestCase):
+    def _port(self, legacy):
+        helper = _extract_function(PS1_SCRIPT, _PS_PORT_HELPER)
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "docker"
+            stub.write_text(_DOCKER_STUB)
+            # lint: executable-stub -- stands in for docker on a PATH prepended for one pwsh child; it only echoes canned inspect output
+            stub.chmod(0o755)
+            mode = "Legacy" if legacy else "Standard"
+            script = Path(tmp) / "probe.ps1"
+            script.write_text(
+                f"$PSNativeCommandArgumentPassing = '{mode}'\n{helper}\n"
+                'Write-Output "PORT=[$(Get-ProxySslHostPort)]"\n',
+                encoding="utf-8",
+            )
+            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}"}
+            res = subprocess.run(
+                [_pwsh_binary(), "-NoProfile", "-NonInteractive", "-File", str(script)],
+                capture_output=True,
+                text=True,
+                check=False,
+                env=env,
+                timeout=60,
+            )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res.stdout
+
+    def test_the_port_reads_under_windows_powershell_51_argument_passing(self):
+        # Legacy is how Windows PowerShell 5.1 always passes arguments: it
+        # strips embedded double quotes. The v2.27.2-pre.5 failure.
+        self.assertIn("PORT=[8443]", self._port(legacy=True))
+
+    def test_and_under_pwsh_7(self):
+        self.assertIn("PORT=[8443]", self._port(legacy=False))
 
 
 if __name__ == "__main__":

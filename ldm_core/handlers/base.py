@@ -401,17 +401,15 @@ class BaseHandler:
                     f"Requesting permission to update Windows hosts file: {win_hosts}..."
                 )
 
-                # Command construction:
-                # 1. Use powershell (or powershell.exe in WSL)
-                # 2. Use 'Start-Process -Verb RunAs' to trigger the UAC prompt
-                # 3. Add-Content with explicit UTF8 (No BOM) for Windows DNS compatibility
-                exe = "powershell.exe" if is_wsl else "powershell"
-                cmd = [
-                    exe,
-                    "-Command",
-                    f"Start-Process powershell -Verb RunAs -ArgumentList \"Add-Content -Path {win_hosts} -Value '{content_to_add}' -Encoding UTF8\"",
-                ]
-                subprocess.run(cmd, check=True)
+                # LDM-#2648: an encoded script, run elevated through a UAC
+                # prompt and WAITED for -- see ldm_core/hosts_edit.py.
+                from ldm_core import hosts_edit
+
+                script = hosts_edit.windows_append_script(
+                    ["# Added by Liferay Docker Manager (LDM)", *new_entries]
+                )
+                if not self._run_windows_elevated(script, is_wsl):
+                    return False
 
                 if is_wsl:
                     UI.success("Windows hosts file updated via WSL interop.")
@@ -482,6 +480,37 @@ class BaseHandler:
             return []
         return found
 
+    def _run_windows_elevated(self, script, is_wsl):
+        """Run ``script`` in an elevated PowerShell and wait for it (LDM-#2648).
+
+        True only when the elevated script itself exited 0. A declined UAC
+        prompt is reported as such rather than as a generic failure.
+        """
+        from ldm_core import hosts_edit
+
+        exe = "powershell.exe" if is_wsl else "powershell"
+        res = subprocess.run(
+            [
+                exe,
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                hosts_edit.elevated_launcher(script),
+            ],
+            check=False,
+        )
+        if res.returncode == 0:
+            return True
+        if res.returncode == hosts_edit.ERROR_CANCELLED:
+            UI.error(
+                "The Windows hosts file was not changed: the UAC prompt was declined."
+            )
+        else:
+            UI.error(
+                f"The Windows hosts file was not changed: the elevated edit exited {res.returncode}."
+            )
+        return False
+
     def _remove_hosts_entries(self, hostnames=None, all_ldm=False):
         """Removes LDM-tagged entries from the system hosts file."""
         # LDM-#2513: LDM never writes a `*.localhost` entry, so removing one
@@ -498,90 +527,65 @@ class BaseHandler:
         # Construction of the PowerShell/Bash removal script
         # This script filters the hosts file for lines containing our tag (and optionally hostname)
         if is_windows or is_wsl:
-            exe = "powershell.exe" if is_wsl else "powershell"
-            win_hosts = r"C:\Windows\System32\drivers\etc\hosts"
+            # LDM-#2648: the old filter double-quoted its patterns, Windows
+            # stripped the quotes on the way into the elevated powershell.exe,
+            # and what ran was a syntax error -- the removal never worked, and
+            # nothing waited to find out. See ldm_core/hosts_edit.py.
+            from ldm_core import hosts_edit
 
-            # PS Logic: Read file, filter out lines matching criteria, write back as UTF8 (no BOM)
-            if all_ldm:
-                filter_logic = (
-                    f'where {{ $_ -notmatch "{re.escape(self.LDM_HOST_TAG)}" }}'
+            UI.detail("Requesting permission to clean Windows hosts file...")
+            script = hosts_edit.windows_remove_script(
+                hostnames, self.LDM_HOST_TAG, all_ldm=all_ldm
+            )
+            return self._run_windows_elevated(script, is_wsl)
+        # macOS / Linux
+        hosts_path = "/etc/hosts"
+        UI.detail(f"Requesting elevated privileges to clean: {hosts_path}")
+
+        try:
+            # Use sudo sed to surgically remove lines
+            sudo_prefix = ["sudo", "-n"] if self.non_interactive else ["sudo"]
+            # LDM-#1416: BSD sed (macOS) takes the backup suffix as a
+            # separate argument; GNU sed (Linux) requires it attached, and
+            # the previous `else ""` appended an *empty* argument that GNU
+            # sed reads as the script expression. Both now write a backup,
+            # so a mistaken removal is always recoverable.
+            if platform.system().lower() == "darwin":
+                cmd = [*sudo_prefix, "sed", "-i", ".ldm.bak"]
+            else:
+                cmd = [*sudo_prefix, "sed", "-i.ldm.bak"]
+
+            # ... remaining cmd logic ...
+            UI.detail(f"Command: {' '.join(cmd)}")
+
+            # LDM-#2648: the host as a whole word, then the tag -- the
+            # order LDM writes them in. The old expression wanted the host
+            # AFTER the tag and never matched an entry LDM had written.
+            from ldm_core import hosts_edit
+
+            for expr in hosts_edit.posix_remove_expressions(
+                hostnames, self.LDM_HOST_TAG, all_ldm=all_ldm
+            ):
+                cmd.extend(["-e", expr])
+
+            cmd.append(hosts_path)
+            subprocess.run(cmd, check=True)
+            return True
+        except Exception as ex:
+            if self.non_interactive and isinstance(ex, subprocess.CalledProcessError):
+                # LDM-#2517: `sudo -n` could not elevate. Cleanup, so it is
+                # deferred rather than fatal -- `ldm down` calls this BEFORE
+                # `compose down`, and stopping here would leave the
+                # containers it was removing running.
+                from ldm_core import privileged
+
+                privileged.defer(
+                    f"LDM-managed entries remain in {hosts_path}",
+                    ["sudo", *cmd[len(sudo_prefix) :]],
                 )
             else:
-                patterns = [
-                    f'($_ -match "{re.escape(self.LDM_HOST_TAG)}" -and $_ -match "{re.escape(h)}")'
-                    for h in hostnames
-                ]
-                filter_logic = f"where {{ -not ({' -or '.join(patterns)}) }}"
-
-            ps_cmd = (
-                f"$c = Get-Content -Path {win_hosts}; "
-                f"$c | {filter_logic} | Set-Content -Path {win_hosts} -Encoding UTF8"
-            )
-
-            try:
-                UI.detail("Requesting permission to clean Windows hosts file...")
-                subprocess.run(
-                    [
-                        exe,
-                        "-Command",
-                        f"Start-Process powershell -Verb RunAs -ArgumentList '{ps_cmd}'",
-                    ],
-                    check=True,
-                )
-                return True
-            except Exception as e:
-                UI.error(f"Failed to clean Windows hosts file: {e}")
-                return False
-        else:
-            # macOS / Linux
-            hosts_path = "/etc/hosts"
-            UI.detail(f"Requesting elevated privileges to clean: {hosts_path}")
-
-            try:
-                # Use sudo sed to surgically remove lines
-                sudo_prefix = ["sudo", "-n"] if self.non_interactive else ["sudo"]
-                # LDM-#1416: BSD sed (macOS) takes the backup suffix as a
-                # separate argument; GNU sed (Linux) requires it attached, and
-                # the previous `else ""` appended an *empty* argument that GNU
-                # sed reads as the script expression. Both now write a backup,
-                # so a mistaken removal is always recoverable.
-                if platform.system().lower() == "darwin":
-                    cmd = [*sudo_prefix, "sed", "-i", ".ldm.bak"]
-                else:
-                    cmd = [*sudo_prefix, "sed", "-i.ldm.bak"]
-
-                # ... remaining cmd logic ...
-                UI.detail(f"Command: {' '.join(cmd)}")
-
-                if all_ldm:
-                    cmd.append(f"/{re.escape(self.LDM_HOST_TAG)}/d")
-                else:
-                    for h in hostnames:
-                        # Remove lines matching the tag AND the specific hostname
-                        cmd.extend(
-                            ["-e", f"/{re.escape(self.LDM_HOST_TAG)}.*{re.escape(h)}/d"]
-                        )
-
-                cmd.append(hosts_path)
-                subprocess.run(cmd, check=True)
-                return True
-            except Exception as ex:
-                if self.non_interactive and isinstance(
-                    ex, subprocess.CalledProcessError
-                ):
-                    # LDM-#2517: `sudo -n` could not elevate. Cleanup, so it is
-                    # deferred rather than fatal -- `ldm down` calls this BEFORE
-                    # `compose down`, and stopping here would leave the
-                    # containers it was removing running.
-                    from ldm_core import privileged
-
-                    privileged.defer(
-                        f"LDM-managed entries remain in {hosts_path}",
-                        ["sudo", *cmd[len(sudo_prefix) :]],
-                    )
-                else:
-                    UI.error(f"Failed to clean {hosts_path}: {ex}")
-                return False
+                UI.error(f"Failed to clean {hosts_path}: {ex}")
+            return False
         return True
 
     def check_ram(self, mem_limit=None):
