@@ -968,7 +968,10 @@ class OrchestrationService(BaseHandler):
                 if host and host != "localhost":
                     # Collect subdomains as well (from extensions)
                     unresolved, _non_local = self.manager.validate_project_dns(root)[1:]
-                    # We remove the primary host and any unresolved subdomains
+                    # The primary host covers its own subdomains: removal
+                    # matches "<anything>.<host>" too (LDM-#2648), which is
+                    # what removes an extension subdomain LDM wrote -- that
+                    # one resolves, so it is never in `unresolved`.
                     to_clean = [host, *unresolved]
                     if is_dry_run:
                         UI.detail(

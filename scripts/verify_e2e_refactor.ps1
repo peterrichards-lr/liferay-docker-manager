@@ -8653,10 +8653,15 @@ except Exception as exc:
     Invoke-Cleanup $LDM_CMD "-y rm $ROUNDTRIP_PROJECT --delete --clean-hosts"
     if ($rtSslWritten) {
         # LDM-#2648: LDM now waits for the elevated edit and reports its exit
-        # code, so the entry must be gone the moment 'ldm rm' returns. Parity
-        # with the bash half.
-        if (@(Get-Content $rtHostsFile -ErrorAction SilentlyContinue) -cmatch $rtHostsPattern) {
-            Write-Verdict "[ERROR] 'ldm rm --clean-hosts' left $rtSslHost in $rtHostsFile (LDM-#2610)."
+        # code, so the entry must be gone the moment 'ldm rm' returns -- and so
+        # must its extension subdomains (syntheticsvc.<host> outlived the
+        # v2.27.2-pre.5 run, because only unresolved ones were removed).
+        # Parity with the bash half.
+        $rtHostsAnyPattern = '^127\.0\.0\.1\s+(\S+\.)?' + [regex]::Escape($rtSslHost) + '(\s|$)'
+        $rtHostsLeft = @(@(Get-Content $rtHostsFile -ErrorAction SilentlyContinue) -cmatch $rtHostsAnyPattern)
+        if ($rtHostsLeft.Count -gt 0) {
+            Write-Verdict "[ERROR] 'ldm rm --clean-hosts' left entries for $rtSslHost in $rtHostsFile (LDM-#2610/#2648):"
+            foreach ($left in $rtHostsLeft) { Write-Verdict "     $left" }
             $script:roundTripFirstBootOk = $false
         }
         else {

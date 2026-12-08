@@ -24,6 +24,13 @@ POSIX. The per-host `sed` expression looked for the host name *after* the
 `# [LDM]` tag, but LDM writes `127.0.0.1 <host> # [LDM]` -- tag last -- so it
 never matched an entry LDM had written. It now matches the host as a whole
 word followed, somewhere later on the line, by the tag.
+
+Both platforms: a name matches itself AND any subdomain of it. `ldm rm` passed
+only the extension subdomains that did not resolve -- but one LDM wrote into
+the hosts file does resolve, so it was never removed
+(`syntheticsvc.ldmrt8082.test` outlived the v2.27.2-pre.5 Windows run). A
+different name that merely ends the same way (`xldmrt8082.test`) never
+matches, and nothing without the tag is touched.
 """
 
 from __future__ import annotations
@@ -55,7 +62,7 @@ def windows_append_script(lines: list[str], path: str = WINDOWS_HOSTS) -> str:
 def windows_remove_script(
     hostnames: list[str], tag: str, all_ldm: bool = False, path: str = WINDOWS_HOSTS
 ) -> str:
-    """Drop LDM-tagged lines naming any of ``hostnames`` (or every tagged line)."""
+    """Drop LDM-tagged lines for ``hostnames`` or their subdomains, or every tagged line."""
     names = ", ".join(_ps_literal(h) for h in hostnames)
     return (
         "$ErrorActionPreference = 'Stop'\n"
@@ -68,7 +75,8 @@ def windows_remove_script(
         "    if ($line.Contains($tag)) {\n"
         "        if ($all) { $drop = $true }\n"
         "        foreach ($n in $names) {\n"
-        "            if ($line -match ('(^|\\s)' + [regex]::Escape($n) + '(\\s|$)')) { $drop = $true }\n"
+        # The name itself, or any subdomain of it: '<anything>.' + name.
+        "            if ($line -match ('(^|\\s)([^\\s]+\\.)?' + [regex]::Escape($n) + '(\\s|$)')) { $drop = $true }\n"
         "        }\n"
         "    }\n"
         "    if (-not $drop) { $line }\n"
@@ -111,4 +119,9 @@ def posix_remove_expressions(
     tag_re = _bre_escape(tag)
     if all_ldm:
         return [f"/{tag_re}/d"]
-    return [f"/[[:space:]]{_bre_escape(h)}[[:space:]].*{tag_re}/d" for h in hostnames]
+    # \([^[:space:]]*\.\)\{0,1\}: an optional "<anything>." prefix, so the
+    # host's own subdomains match too. BRE, so BSD and GNU sed agree.
+    sub = r"\([^[:space:]]*\.\)\{0,1\}"
+    return [
+        f"/[[:space:]]{sub}{_bre_escape(h)}[[:space:]].*{tag_re}/d" for h in hostnames
+    ]

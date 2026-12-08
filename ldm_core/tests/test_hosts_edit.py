@@ -20,10 +20,19 @@ TAG = "# [LDM]"
 HOSTS = (
     "127.0.0.1 localhost\n"
     "127.0.0.1 ldmrt8082.test # [LDM]\n"
-    "127.0.0.1 foo.ldmrt8082.test # [LDM]\n"
+    "127.0.0.1 syntheticsvc.ldmrt8082.test # [LDM]\n"  # an extension subdomain
+    "127.0.0.1 xldmrt8082.test # [LDM]\n"  # a different name, same ending
     "127.0.0.1 ldmrt8082.test\n"
     "127.0.0.1 other.test # [LDM]\n"
 )
+# What removing ldmrt8082.test must leave: its subdomain goes too (the
+# v2.27.2-pre.5 leftover), the look-alike and the untagged line stay.
+AFTER_REMOVE = [
+    "127.0.0.1 localhost",
+    "127.0.0.1 xldmrt8082.test # [LDM]",
+    "127.0.0.1 ldmrt8082.test",
+    "127.0.0.1 other.test # [LDM]",
+]
 
 
 def _pwsh():
@@ -58,22 +67,14 @@ class TestWindowsScripts(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, res.stderr)
 
-    def test_removal_drops_only_the_tagged_entry_for_that_host(self):
+    def test_removal_drops_the_host_and_its_subdomains_and_nothing_else(self):
         self.hosts.write_text(HOSTS, encoding="utf-8")
         self._run_encoded(
             hosts_edit.windows_remove_script(
                 ["ldmrt8082.test"], TAG, path=str(self.hosts)
             )
         )
-        self.assertEqual(
-            _lines(self.hosts),
-            [
-                "127.0.0.1 localhost",
-                "127.0.0.1 foo.ldmrt8082.test # [LDM]",  # a different host
-                "127.0.0.1 ldmrt8082.test",  # not LDM's to remove
-                "127.0.0.1 other.test # [LDM]",
-            ],
-        )
+        self.assertEqual(_lines(self.hosts), AFTER_REMOVE)
         self.assertFalse(self.hosts.read_bytes().startswith(b"\xef\xbb\xbf"))
 
     def test_removal_of_all_drops_every_tagged_line(self):
@@ -161,17 +162,9 @@ class TestPosixExpressions(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
             return res.stdout.splitlines()
 
-    def test_the_host_entry_ldm_wrote_is_matched(self):
+    def test_the_host_and_its_subdomains_ldm_wrote_are_matched(self):
         out = self._sed(hosts_edit.posix_remove_expressions(["ldmrt8082.test"], TAG))
-        self.assertEqual(
-            out,
-            [
-                "127.0.0.1 localhost",
-                "127.0.0.1 foo.ldmrt8082.test # [LDM]",
-                "127.0.0.1 ldmrt8082.test",
-                "127.0.0.1 other.test # [LDM]",
-            ],
-        )
+        self.assertEqual(out, AFTER_REMOVE)
 
     def test_all_matches_every_tagged_line(self):
         out = self._sed(hosts_edit.posix_remove_expressions([], TAG, all_ldm=True))
