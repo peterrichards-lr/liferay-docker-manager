@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.2] - 2026-12-08
+
+### Fixed
+
+- **Object REST APIs could answer 404 after a first boot** (LDM-#2614). A batch client extension present as a fresh portal started imported its object definitions during startup, and sometimes the objects were created but `/o/c/...` never registered. Batch extensions are now held back from a project's first boot with the site initializers, and deployed first once the portal is healthy. A new project is also checked just before its first start, which covers a samples package packed by an older LDM.
+- **Fragment collections in `deploy/` were lost on a first boot** (LDM-#2619). Liferay imported them while the portal was still starting, refused them, and still logged them as deployed. They are now held back with the batch extensions and put back in `deploy/` once the portal is healthy. Nothing else in `deploy/` moves.
+- **A local `ldm import <file.ldmp>` never marked the project for its first boot** (LDM-#2639), so the hold-back above, the imported-without-a-licence warning and the creation announcement were all skipped for it. Both import paths now set the same markers.
+- **Fragment overrides were rewritten on every run** (LDM-#2606), with restart advice each time. A layout is now written only when a value differs.
+- **The fragment-override step logged ERRORs while Liferay was starting** (LDM-#2605). On a restart it could log 30 of them, take five minutes, and finish with a needless database patch. LDM now asks Liferay's API index (`/o/api`) what is registered, which can be polled without an ERROR.
+- **`ldm rm --clean-hosts` never removed a host entry LDM had written** (LDM-#2648). On Windows (and from WSL) the elevated removal lost its double quotes on the way in, so it failed every time, and LDM did not wait for it, so it reported success regardless. LDM now hands the elevated PowerShell an encoded script, waits for it, and reports a declined UAC prompt or a failed edit. On macOS and Linux the removal never matched the line LDM writes. Both now also remove the extension subdomains LDM wrote for the project's host, and Windows writes the hosts file without a byte-order mark.
+- **A first boot could hang for ever in the site-initializer wait** (LDM-#2628). Every Docker call the first-boot waits make is now bounded, so they always reach their deadlines.
+- **A new project could boot on another project's database** (LDM-#2629). A project created under the name of one removed with `ldm down` reused its volumes silently. It now refuses to start on a volume labelled with another project's uuid, and names the `docker volume rm` command. LDM never deletes it.
+- **`ldm down -d` could name an archive that does not exist** (LDM-#2630). Old archives are now pruned by age, and the new one is always kept.
+- **On Windows, an import could drop a file whose path was too long without saying so** (LDM-#2609). A restore now refuses, before writing anything, a package whose deepest file would exceed 259 characters while long paths are off, and on every platform it fails, naming the file, if any file was not written.
+- **On Windows, doctor warned about things a Windows user cannot change** (LDM-#2637): *Filesystem Modes* now reads *Not applicable*, and *Shell Completion* detects PowerShell. **`ldm completion powershell`** printed a broken script; it now uses argcomplete's own PowerShell support.
+- **`ldm share start`'s "nothing answered" tip pointed to `ldm status`** (LDM-#2604). It now names the port the project publishes, or says an SSL project publishes none.
+- **The validator reported every stock static client extension** for having no external port (LDM-#2607). A static extension declares none by design; it is no longer reported.
+- **A stateful package held `.ldm/fragment-overrides.json` twice** (LDM-#2608).
+- **`checksums.txt` listed `../compatibility.json`** (LDM-#2611), so `sha256sum -c` failed on a downloaded release.
+
+### Added
+
+- **The verification scripts exercise what a real package depends on** (LDM-#2610): a `.ldmp` round trip carrying a batch extension, a site initializer, a `deploy/` fragment collection, fragment overrides, a static extension and a `.config`, imported from a file and by repository URL, and served on a custom host with SSL. They also keep the machine awake for the run (LDM-#2646), show a progress bar, and end every report with per-phase timings (LDM-#2650).
+
 ## [v2.27.2-pre.6] - 2026-12-08
 
 ### Fixed
