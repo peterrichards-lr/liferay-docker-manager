@@ -8356,6 +8356,11 @@ fi
 #
 # The HTTPS probe trusts mkcert's own CA and nothing else, so it also proves
 # the certificate was issued locally for this host.
+#
+# It does not follow redirects: a 302 is a pass in itself, and following one
+# to a URL Liferay built for another port would turn a pass into a failure.
+# A connection failure prints "000 <reason>", so the report says WHY nothing
+# answered -- a bare 000 cost a diagnosis on v2.27.2-pre.4.
 https_status_until_serving() {
     local url="$1" cafile="$2" budget="${3:-180}" pause="${4:-10}"
     local deadline status
@@ -8364,17 +8369,24 @@ https_status_until_serving() {
         status=$("$VENV_PYTHON" - "$url" "$cafile" <<'PYEOF' 2>/dev/null || echo "000"
 import ssl, sys, urllib.error, urllib.request
 
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 ctx = ssl.create_default_context(cafile=sys.argv[2])
+opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=ctx))
 try:
-    with urllib.request.urlopen(sys.argv[1], timeout=30, context=ctx) as response:
+    with opener.open(sys.argv[1], timeout=30) as response:
         print(response.status)
 except urllib.error.HTTPError as exc:
     print(exc.code)
-except Exception:
-    print("000")
+except Exception as exc:
+    print("000", f"{type(exc).__name__}: {exc}")
 PYEOF
 )
-        case "$status" in 200 | 302) break ;; esac
+        case "${status%% *}" in 200 | 302) break ;; esac
         [ "$(date +%s)" -ge "$deadline" ] && break
         sleep "$pause"
     done
@@ -8420,13 +8432,20 @@ if [ "$ROUNDTRIP_OK" = true ] && [ "$ROUNDTRIP_BOOTED" = true ]; then
                 ROUNDTRIP_FIRSTBOOT_OK=false
             fi
             SSL_CA="$(mkcert -CAROOT 2>/dev/null)/rootCA.pem"
-            SSL_STATUS=$(https_status_until_serving "https://${ROUNDTRIP_SSL_HOST}/c/portal/layout" "$SSL_CA" 180 10)
-            case "$SSL_STATUS" in
+            # The proxy's PUBLISHED port, read now, not an assumed 443: the
+            # Custom SSL Port check moved it (to $SSL_TEST_PORT) and it is only
+            # put back by the EXIT trap. Probing 443 found nothing there on
+            # v2.27.2-pre.4 -- the first platform to evaluate this step.
+            SSL_PROXY_PORT=$(docker inspect liferay-proxy-global \
+                --format '{{(index (index .NetworkSettings.Ports "443/tcp") 0).HostPort}}' 2>/dev/null || true)
+            SSL_URL="https://${ROUNDTRIP_SSL_HOST}:${SSL_PROXY_PORT:-443}"
+            SSL_STATUS=$(https_status_until_serving "${SSL_URL}/c/portal/layout" "$SSL_CA" 180 10)
+            case "${SSL_STATUS%% *}" in
                 200 | 302)
-                    report_ok "✅ The copy serves HTTP ${SSL_STATUS} at https://${ROUNDTRIP_SSL_HOST}, with a certificate from the local CA, through the SSL proxy (LDM-#2610)."
+                    report_ok "✅ The copy serves HTTP ${SSL_STATUS} at ${SSL_URL}, with a certificate from the local CA, through the SSL proxy (LDM-#2610)."
                     ;;
                 *)
-                    echo "❌ ERROR: https://${ROUNDTRIP_SSL_HOST} answered '${SSL_STATUS}', not 200/302, within 180s (LDM-#2610)." | tee -a "$RESULTS_FILE_TMP"
+                    echo "❌ ERROR: ${SSL_URL} answered '${SSL_STATUS}', not 200/302, within 180s (LDM-#2610)." | tee -a "$RESULTS_FILE_TMP"
                     ROUNDTRIP_FIRSTBOOT_OK=false
                     ;;
             esac
@@ -8482,9 +8501,23 @@ fi
 "$LDM_CMD" -y rm "$ROUNDTRIP_PROJECT" --delete --clean-hosts >/dev/null 2>&1 || true
 rm -rf "${LDM_WORKSPACE:?}/${ROUNDTRIP_PROJECT}" "$ROUNDTRIP_PKG_DIR"
 if [ "$ROUNDTRIP_SSL_WRITTEN" = true ]; then
+    # LDM-#2648: on Windows (WSL included) LDM launches the elevated edit and
+    # returns without waiting for it, so the entry can outlive 'ldm rm' by the
+    # time the UAC prompt and the edit take. Up to 60 s, and a late removal is
+    # recorded as LDM-#2648 rather than passed silently. POSIX edits are
+    # synchronous, so there the first check decides.
+    RT_HOSTS_WAITED=0
+    while grep -Eq "^127\.0\.0\.1[[:space:]]+${ROUNDTRIP_SSL_HOST//./\\.}([[:space:]]|$)" "$ROUNDTRIP_HOSTS_FILE"; do
+        [ "$ROUNDTRIP_HOSTS_FILE" = "/etc/hosts" ] && break
+        [ "$RT_HOSTS_WAITED" -ge 60 ] && break
+        sleep 5
+        RT_HOSTS_WAITED=$((RT_HOSTS_WAITED + 5))
+    done
     if grep -Eq "^127\.0\.0\.1[[:space:]]+${ROUNDTRIP_SSL_HOST//./\\.}([[:space:]]|$)" "$ROUNDTRIP_HOSTS_FILE"; then
         echo "❌ ERROR: 'ldm rm --clean-hosts' left ${ROUNDTRIP_SSL_HOST} in ${ROUNDTRIP_HOSTS_FILE} (LDM-#2610)." | tee -a "$RESULTS_FILE_TMP"
         ROUNDTRIP_FIRSTBOOT_OK=false
+    elif [ "$RT_HOSTS_WAITED" -gt 0 ]; then
+        report_ok "✅ 'ldm rm --clean-hosts' removed ${ROUNDTRIP_SSL_HOST} from ${ROUNDTRIP_HOSTS_FILE}, ${RT_HOSTS_WAITED}s after it returned (known: LDM-#2648, the elevated edit is not awaited) (LDM-#2610)."
     else
         report_ok "✅ 'ldm rm --clean-hosts' removed ${ROUNDTRIP_SSL_HOST} from ${ROUNDTRIP_HOSTS_FILE} (LDM-#2610)."
     fi

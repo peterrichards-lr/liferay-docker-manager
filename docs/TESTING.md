@@ -564,6 +564,14 @@ Linux an unelevated run gets LDM's exit 6 (LDM-#2517) and the check is reported
 **SKIPPED**, never passed. On Windows and WSL, LDM raises a UAC prompt, which
 the verifier approves.
 
+The HTTPS probe asks the proxy for its published port rather than assuming
+443: the Custom SSL Port check earlier in the run moves the proxy, and only the
+finalizer puts it back. It does not follow redirects (a 302 is a pass), and when
+nothing answers it records the reason, not just `000`. On Windows, LDM does not
+yet wait for the elevated hosts edit (LDM-#2648), so the suite allows the entry
+up to 60 seconds to disappear after `ldm rm` and records a late removal as that
+known issue.
+
 The client-extension service fixture now serves on its port with busybox
 `httpd`, declares a `readinessProbe`, and is started beside the portal. The
 suite requires Docker to report it **healthy** on an image without `curl`,
