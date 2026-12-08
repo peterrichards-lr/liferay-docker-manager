@@ -5,13 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [v2.27.2-pre.4] - 2026-12-08
+## [v2.27.2-pre.5] - 2026-12-08
+
+The `ldm` binary is unchanged from pre.4 apart from its version; this pre-release ships fixed verification scripts.
+
+### Fixed
+
+- **The verification's custom-host SSL check probed the wrong port** (LDM-#2610). An earlier check moves the shared proxy to another port and only the end of the run moves it back, so the HTTPS probe found nothing listening on 443. It now asks the proxy which port it is on, no longer follows redirects, and records why when nothing answers. Found by the pre.4 Windows verification, the first run to evaluate this step.
+- **The same check failed when Windows removed the hosts entry a few seconds late.** LDM does not yet wait for the elevated hosts edit on Windows (LDM-#2648, to be fixed in a later release), so the verification now allows up to 60 seconds and records a late removal as that known issue.
 
 ### Added
 
--
+- **The verification scripts keep the machine awake for the run** (LDM-#2646). A host that slept part-way through suspended Docker and failed the run for a reason unrelated to LDM. macOS uses `caffeinate`, Linux `systemd-inhibit` and Windows `SetThreadExecutionState`; each is released on every exit, clean or failed. Only system sleep is blocked, and the report header records whether the run was protected.
 
-## [v2.27.2-pre.4] - 2026-12-07
+## [v2.27.2-pre.4] - 2026-12-08
 
 ### Fixed
 

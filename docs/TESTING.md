@@ -311,6 +311,32 @@ proves the contract.
 This is why the surrounding checks parse `--json` rather than the rendered
 table: **parse the data, do not string-match a rendering of it.**
 
+### Keeping the host awake
+
+A full run takes an hour or more. A host that sleeps part-way through
+suspends the Docker VM, and the run fails or stalls for a reason that has
+nothing to do with LDM. Both scripts therefore hold a sleep inhibitor for the
+whole run and release it on every exit, clean or failed (LDM-#2646):
+
+| Platform | Mechanism | Released by |
+|----------|-----------|-------------|
+| macOS | `caffeinate -i -w <script pid>` | the EXIT trap / outer `finally`; also ends with the script |
+| Linux | `systemd-inhibit --what=idle:sleep ... tail --pid=<script pid>` | the same; also ends with the script |
+| Windows | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED)` | the outer `finally`; Windows also clears it when the process ends |
+
+Only system sleep is blocked: the display may still turn off and the screen
+may still lock. The outcome is recorded in the report header:
+
+```text
+Keep-awake:   active (caffeinate; released on exit)
+```
+
+It is best-effort and never fails a run. A missing or refused inhibitor (no
+logind session, SSH without polkit, WSL without systemd) is reported as
+`unavailable (...)` and the run carries on. Under WSL the header adds that the
+Windows host's own sleep is not covered: inhibiting the Linux side does not
+keep Windows awake, so keep the Windows host awake for a WSL run yourself.
+
 ### Disk accounting
 
 Every run reports what it cost (LDM-#1438):
@@ -537,6 +563,14 @@ removes the entry again. Writing the hosts file needs elevation. On macOS and
 Linux an unelevated run gets LDM's exit 6 (LDM-#2517) and the check is reported
 **SKIPPED**, never passed. On Windows and WSL, LDM raises a UAC prompt, which
 the verifier approves.
+
+The HTTPS probe asks the proxy for its published port rather than assuming
+443: the Custom SSL Port check earlier in the run moves the proxy, and only the
+finalizer puts it back. It does not follow redirects (a 302 is a pass), and when
+nothing answers it records the reason, not just `000`. On Windows, LDM does not
+yet wait for the elevated hosts edit (LDM-#2648), so the suite allows the entry
+up to 60 seconds to disappear after `ldm rm` and records a late removal as that
+known issue.
 
 The client-extension service fixture now serves on its port with busybox
 `httpd`, declares a `readinessProbe`, and is started beside the portal. The
@@ -1189,4 +1223,4 @@ table above as the CI budget** — the workflow prints its own timings from
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-07* | *Last Reviewed: 2026-12-07*
+*Last Updated: 2026-12-08* | *Last Reviewed: 2026-12-08*

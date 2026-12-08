@@ -322,6 +322,104 @@ function Get-SlugOsSuffix {
     return "powershell-7"
 }
 
+# LDM-#2646: keep the host awake for the run, and let it sleep again on ANY
+# exit. A full run takes an hour or more and verification machines were going
+# to sleep part-way through; a sleeping host suspends the Docker VM, so the run
+# failed or stalled for a reason that had nothing to do with LDM (compare
+# LDM-#2413), and the report was not a real verdict. Kept in step with the
+# bash twin's start_keep_awake / stop_keep_awake.
+#
+# Windows: SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) on this
+# thread, cleared by Stop-KeepAwake at the end of the outer `finally`, which
+# runs on a clean exit, a failure and Ctrl-C alike. Clearing it matters: run
+# with `& .\verify_e2e_refactor.ps1` the host process outlives the script, and
+# the flag would otherwise hold until the window closed. Windows clears it
+# itself when the process ends, so a killed run cannot leave it behind.
+#
+# pwsh on macOS/Linux: the same tools as the bash half, tied to $PID.
+#
+# Best-effort: a missing or refused inhibitor never fails the run, and the
+# outcome goes in the report header. System sleep only -- the display may
+# still sleep and the screen may lock.
+#
+# The flag values are decimal on purpose: 0x80000001 is an Int32 literal in
+# PowerShell, i.e. negative, and [uint32] of it throws on 5.1.
+$script:KeepAwakeStatus = "not attempted"
+$script:KeepAwakeWindows = $false
+$script:KeepAwakeProcess = $null
+function Start-KeepAwake {
+    $onWindows = ($PSVersionTable.PSEdition -eq "Desktop") -or $IsWindows
+    if ($onWindows) {
+        try {
+            if (-not ("LdmVerify.Power" -as [type])) {
+                Add-Type -Namespace LdmVerify -Name Power -MemberDefinition `
+                    '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint esFlags);'
+            }
+            # ES_CONTINUOUS (2147483648) | ES_SYSTEM_REQUIRED (1)
+            $previous = [LdmVerify.Power]::SetThreadExecutionState([uint32]2147483649)
+            if ($previous -eq 0) {
+                $script:KeepAwakeStatus = "unavailable (SetThreadExecutionState refused) -- the host may sleep during the run"
+            } else {
+                $script:KeepAwakeWindows = $true
+                $script:KeepAwakeStatus = "active (SetThreadExecutionState; released on exit)"
+            }
+        } catch {
+            $script:KeepAwakeStatus = "unavailable ($($_.Exception.Message)) -- the host may sleep during the run"
+        }
+        return
+    }
+
+    $tool = $null
+    $toolArgs = $null
+    if ($IsMacOS -and (Get-Command caffeinate -ErrorAction SilentlyContinue)) {
+        $tool = "caffeinate"
+        $toolArgs = @("-i", "-w", "$PID")
+    } elseif ($IsLinux -and (Get-Command systemd-inhibit -ErrorAction SilentlyContinue)) {
+        $tool = "systemd-inhibit"
+        $toolArgs = @("--what=idle:sleep", "--who=LDM verification",
+            "--why=LDM E2E verification run in progress", "--mode=block",
+            "tail", "--pid=$PID", "-f", "/dev/null")
+    }
+    if (-not $tool) {
+        $script:KeepAwakeStatus = "unavailable (no inhibitor found) -- the host may sleep during the run"
+        return
+    }
+    try {
+        # Neither tool writes anything while it holds, so no redirection.
+        $proc = Start-Process -FilePath $tool -ArgumentList $toolArgs -PassThru
+        # A refused inhibitor exits at once; one that holds stays running.
+        Start-Sleep -Seconds 1
+        if ($proc.HasExited) {
+            $script:KeepAwakeStatus = "unavailable ($tool refused) -- the host may sleep during the run"
+        } else {
+            $script:KeepAwakeProcess = $proc
+            $script:KeepAwakeStatus = "active ($tool; released on exit)"
+        }
+    } catch {
+        $script:KeepAwakeStatus = "unavailable ($tool could not start) -- the host may sleep during the run"
+    }
+    # WSL: this holds the Linux side only; the Windows host sleeps on its own
+    # terms and takes the WSL VM with it.
+    if ((Test-Path "/proc/version") -and
+        ((Get-Content -Raw "/proc/version" -ErrorAction SilentlyContinue) -match "microsoft")) {
+        $script:KeepAwakeStatus += "; WSL: the Windows host's own sleep is not covered"
+    }
+}
+function Stop-KeepAwake {
+    if ($script:KeepAwakeWindows) {
+        try { [void][LdmVerify.Power]::SetThreadExecutionState([uint32]2147483648) } catch { }
+        $script:KeepAwakeWindows = $false
+    }
+    if ($script:KeepAwakeProcess) {
+        try {
+            if (-not $script:KeepAwakeProcess.HasExited) { $script:KeepAwakeProcess.Kill() }
+        } catch { }
+        $script:KeepAwakeProcess = $null
+    }
+}
+
+Start-KeepAwake
+
 # Header
 & {
     Write-Output "=== LDM BINARY VERIFICATION REPORT ==="
@@ -368,6 +466,7 @@ function Get-SlugOsSuffix {
         $binaryPath = "Not Found (Exception: $($_.Exception.Message))"
     }
     Write-Output "Binary:    $binaryPath"
+    Write-Output "Keep-awake: $script:KeepAwakeStatus"
     
     $ldmVer = "Unknown"
     try {
@@ -8434,30 +8533,55 @@ assert 'osgi/configs:/opt/liferay/osgi/configs' in compose, (
                 $sslProbe = @'
 import ssl, sys, urllib.error, urllib.request
 
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 ctx = ssl.create_default_context(cafile=sys.argv[2])
+opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=ctx))
 try:
-    with urllib.request.urlopen(sys.argv[1], timeout=30, context=ctx) as response:
+    with opener.open(sys.argv[1], timeout=30) as response:
         print(response.status)
 except urllib.error.HTTPError as exc:
     print(exc.code)
-except Exception:
-    print("000")
+except Exception as exc:
+    print("000", f"{type(exc).__name__}: {exc}")
 '@
                 $sslProbeFile = Join-Path $ROUNDTRIP_PKG_DIR "https-probe.py"
                 Set-Content -Path $sslProbeFile -Value $sslProbe -Encoding ASCII
+                # The proxy's PUBLISHED port, read now, not an assumed 443: the
+                # Custom SSL Port check moved it (to $SSL_TEST_PORT) and only
+                # the finalizer puts it back. Probing 443 found nothing there
+                # on v2.27.2-pre.4 -- the first platform to evaluate this step.
+                # The probe does not follow redirects (a 302 is a pass, and
+                # following one to a URL built for another port would fail
+                # it), and a connection failure says why: "000 <reason>".
+                $sslProxyPort = $null
+                try {
+                    $sslProxyPort = (& docker inspect liferay-proxy-global `
+                        --format '{{(index (index .NetworkSettings.Ports "443/tcp") 0).HostPort}}' 2>$null |
+                        Out-String).Trim()
+                } catch { $sslProxyPort = $null }
+                if (-not $sslProxyPort) { $sslProxyPort = "443" }
+                $sslUrl = "https://${rtSslHost}:$sslProxyPort"
                 $sslStatus = "000"
+                $sslCode = "000"
                 $sslDeadline = (Get-Date).AddSeconds(180)
                 while ($true) {
-                    $sslStatus = ((& $VENV_PYTHON $sslProbeFile "https://$rtSslHost/c/portal/layout" $sslCa 2>$null) | ConvertTo-LdmText).Trim()
-                    if ($sslStatus -ceq "200" -or $sslStatus -ceq "302") { break }
+                    $sslStatus = ((& $VENV_PYTHON $sslProbeFile "$sslUrl/c/portal/layout" $sslCa 2>$null) | ConvertTo-LdmText).Trim()
+                    if (-not $sslStatus) { $sslStatus = "000" }
+                    $sslCode = ($sslStatus -split ' ')[0]
+                    if ($sslCode -ceq "200" -or $sslCode -ceq "302") { break }
                     if ((Get-Date) -ge $sslDeadline) { break }
                     Start-Sleep -Seconds 10
                 }
-                if ($sslStatus -ceq "200" -or $sslStatus -ceq "302") {
-                    Write-Verdict "[SUCCESS] The copy serves HTTP $sslStatus at https://$rtSslHost, with a certificate from the local CA, through the SSL proxy (LDM-#2610)."
+                if ($sslCode -ceq "200" -or $sslCode -ceq "302") {
+                    Write-Verdict "[SUCCESS] The copy serves HTTP $sslStatus at $sslUrl, with a certificate from the local CA, through the SSL proxy (LDM-#2610)."
                 }
                 else {
-                    Write-Verdict "[ERROR] https://$rtSslHost answered '$sslStatus', not 200/302, within 180s (LDM-#2610)."
+                    Write-Verdict "[ERROR] $sslUrl answered '$sslStatus', not 200/302, within 180s (LDM-#2610)."
                     $script:roundTripFirstBootOk = $false
                 }
             }
@@ -8516,9 +8640,23 @@ except Exception:
     # be gone afterwards. Parity with the bash half.
     Invoke-Cleanup $LDM_CMD "-y rm $ROUNDTRIP_PROJECT --delete --clean-hosts"
     if ($rtSslWritten) {
+        # LDM-#2648: on Windows LDM launches the elevated edit and returns
+        # without waiting for it, so the entry can outlive 'ldm rm' by the time
+        # the UAC prompt and the edit take -- the v2.27.2-pre.4 PowerShell 5.1
+        # run checked at once and failed. Up to 60 s, and a late removal is
+        # recorded as LDM-#2648 rather than passed silently. Parity with the
+        # bash half.
+        $rtHostsWaited = 0
+        while ((@(Get-Content $rtHostsFile -ErrorAction SilentlyContinue) -cmatch $rtHostsPattern) -and $rtHostsWaited -lt 60) {
+            Start-Sleep -Seconds 5
+            $rtHostsWaited += 5
+        }
         if (@(Get-Content $rtHostsFile -ErrorAction SilentlyContinue) -cmatch $rtHostsPattern) {
             Write-Verdict "[ERROR] 'ldm rm --clean-hosts' left $rtSslHost in $rtHostsFile (LDM-#2610)."
             $script:roundTripFirstBootOk = $false
+        }
+        elseif ($rtHostsWaited -gt 0) {
+            Write-Verdict "[SUCCESS] 'ldm rm --clean-hosts' removed $rtSslHost from $rtHostsFile, ${rtHostsWaited}s after it returned (known: LDM-#2648, the elevated edit is not awaited) (LDM-#2610)."
         }
         else {
             Write-Verdict "[SUCCESS] 'ldm rm --clean-hosts' removed $rtSslHost from $rtHostsFile (LDM-#2610)."
@@ -8664,6 +8802,9 @@ except Exception:
     } catch {
         Write-TrapNote "[WARN]  Could not reap this run's pulled images or volumes: $($_.Exception.Message)" -Color Yellow
     }
+
+    # LDM-#2646: last, so the teardown above is protected too.
+    Stop-KeepAwake
 }
 
 # LDM-#1611: exit explicitly, or a failed run reports success.
