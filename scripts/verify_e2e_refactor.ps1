@@ -322,6 +322,104 @@ function Get-SlugOsSuffix {
     return "powershell-7"
 }
 
+# LDM-#2646: keep the host awake for the run, and let it sleep again on ANY
+# exit. A full run takes an hour or more and verification machines were going
+# to sleep part-way through; a sleeping host suspends the Docker VM, so the run
+# failed or stalled for a reason that had nothing to do with LDM (compare
+# LDM-#2413), and the report was not a real verdict. Kept in step with the
+# bash twin's start_keep_awake / stop_keep_awake.
+#
+# Windows: SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) on this
+# thread, cleared by Stop-KeepAwake at the end of the outer `finally`, which
+# runs on a clean exit, a failure and Ctrl-C alike. Clearing it matters: run
+# with `& .\verify_e2e_refactor.ps1` the host process outlives the script, and
+# the flag would otherwise hold until the window closed. Windows clears it
+# itself when the process ends, so a killed run cannot leave it behind.
+#
+# pwsh on macOS/Linux: the same tools as the bash half, tied to $PID.
+#
+# Best-effort: a missing or refused inhibitor never fails the run, and the
+# outcome goes in the report header. System sleep only -- the display may
+# still sleep and the screen may lock.
+#
+# The flag values are decimal on purpose: 0x80000001 is an Int32 literal in
+# PowerShell, i.e. negative, and [uint32] of it throws on 5.1.
+$script:KeepAwakeStatus = "not attempted"
+$script:KeepAwakeWindows = $false
+$script:KeepAwakeProcess = $null
+function Start-KeepAwake {
+    $onWindows = ($PSVersionTable.PSEdition -eq "Desktop") -or $IsWindows
+    if ($onWindows) {
+        try {
+            if (-not ("LdmVerify.Power" -as [type])) {
+                Add-Type -Namespace LdmVerify -Name Power -MemberDefinition `
+                    '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint esFlags);'
+            }
+            # ES_CONTINUOUS (2147483648) | ES_SYSTEM_REQUIRED (1)
+            $previous = [LdmVerify.Power]::SetThreadExecutionState([uint32]2147483649)
+            if ($previous -eq 0) {
+                $script:KeepAwakeStatus = "unavailable (SetThreadExecutionState refused) -- the host may sleep during the run"
+            } else {
+                $script:KeepAwakeWindows = $true
+                $script:KeepAwakeStatus = "active (SetThreadExecutionState; released on exit)"
+            }
+        } catch {
+            $script:KeepAwakeStatus = "unavailable ($($_.Exception.Message)) -- the host may sleep during the run"
+        }
+        return
+    }
+
+    $tool = $null
+    $toolArgs = $null
+    if ($IsMacOS -and (Get-Command caffeinate -ErrorAction SilentlyContinue)) {
+        $tool = "caffeinate"
+        $toolArgs = @("-i", "-w", "$PID")
+    } elseif ($IsLinux -and (Get-Command systemd-inhibit -ErrorAction SilentlyContinue)) {
+        $tool = "systemd-inhibit"
+        $toolArgs = @("--what=idle:sleep", "--who=LDM verification",
+            "--why=LDM E2E verification run in progress", "--mode=block",
+            "tail", "--pid=$PID", "-f", "/dev/null")
+    }
+    if (-not $tool) {
+        $script:KeepAwakeStatus = "unavailable (no inhibitor found) -- the host may sleep during the run"
+        return
+    }
+    try {
+        # Neither tool writes anything while it holds, so no redirection.
+        $proc = Start-Process -FilePath $tool -ArgumentList $toolArgs -PassThru
+        # A refused inhibitor exits at once; one that holds stays running.
+        Start-Sleep -Seconds 1
+        if ($proc.HasExited) {
+            $script:KeepAwakeStatus = "unavailable ($tool refused) -- the host may sleep during the run"
+        } else {
+            $script:KeepAwakeProcess = $proc
+            $script:KeepAwakeStatus = "active ($tool; released on exit)"
+        }
+    } catch {
+        $script:KeepAwakeStatus = "unavailable ($tool could not start) -- the host may sleep during the run"
+    }
+    # WSL: this holds the Linux side only; the Windows host sleeps on its own
+    # terms and takes the WSL VM with it.
+    if ((Test-Path "/proc/version") -and
+        ((Get-Content -Raw "/proc/version" -ErrorAction SilentlyContinue) -match "microsoft")) {
+        $script:KeepAwakeStatus += "; WSL: the Windows host's own sleep is not covered"
+    }
+}
+function Stop-KeepAwake {
+    if ($script:KeepAwakeWindows) {
+        try { [void][LdmVerify.Power]::SetThreadExecutionState([uint32]2147483648) } catch { }
+        $script:KeepAwakeWindows = $false
+    }
+    if ($script:KeepAwakeProcess) {
+        try {
+            if (-not $script:KeepAwakeProcess.HasExited) { $script:KeepAwakeProcess.Kill() }
+        } catch { }
+        $script:KeepAwakeProcess = $null
+    }
+}
+
+Start-KeepAwake
+
 # Header
 & {
     Write-Output "=== LDM BINARY VERIFICATION REPORT ==="
@@ -368,6 +466,7 @@ function Get-SlugOsSuffix {
         $binaryPath = "Not Found (Exception: $($_.Exception.Message))"
     }
     Write-Output "Binary:    $binaryPath"
+    Write-Output "Keep-awake: $script:KeepAwakeStatus"
     
     $ldmVer = "Unknown"
     try {
@@ -8664,6 +8763,9 @@ except Exception:
     } catch {
         Write-TrapNote "[WARN]  Could not reap this run's pulled images or volumes: $($_.Exception.Message)" -Color Yellow
     }
+
+    # LDM-#2646: last, so the teardown above is protected too.
+    Stop-KeepAwake
 }
 
 # LDM-#1611: exit explicitly, or a failed run reports success.
