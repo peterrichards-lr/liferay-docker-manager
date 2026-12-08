@@ -341,7 +341,125 @@ stop_keep_awake() {
     fi
 }
 
+# LDM-#2650: a progress bar pinned to the bottom row of the terminal, so a
+# run that prints hundreds of lines over an hour shows at a glance how far it
+# has got. The console output is unchanged: everything still scrolls, inside a
+# scroll region that stops one row short of the bottom.
+#
+# Written to the terminal itself, never to stdout, so it cannot reach the
+# report, `tee`, or a `{ ... } > file` block. Off when stdout is not a
+# terminal (CI, piped), when TERM is dumb, or with LDM_VERIFY_NO_PROGRESS=1.
+# LDM_VERIFY_PROGRESS_TTY names the device to draw on; the tests point it at a
+# file, which also skips the terminal check.
+#
+# progress_phase records every milestone whether or not a bar is drawn, and
+# the EXIT trap writes them to the report as "Phase timings". The percentages
+# below are first estimates; those timings are what they should be tuned from.
+PROGRESS_ENABLED=false
+PROGRESS_PCT=0
+PROGRESS_LABEL="Preparing"
+PROGRESS_START=$(date +%s)
+PROGRESS_LOG=()
+PROGRESS_FD_OPEN=false
+progress_init() {
+    local tty="${LDM_VERIFY_PROGRESS_TTY:-/dev/tty}"
+    [ "${LDM_VERIFY_NO_PROGRESS:-}" = "1" ] && return 0
+    if [ -z "${LDM_VERIFY_PROGRESS_TTY:-}" ]; then
+        [ -t 1 ] || return 0
+        case "${TERM:-dumb}" in dumb | "") return 0 ;; esac
+    fi
+    # shellcheck disable=SC2093
+    { exec 9>"$tty"; } 2>/dev/null || return 0
+    PROGRESS_FD_OPEN=true
+    PROGRESS_ENABLED=true
+    progress_region
+    trap 'progress_region' WINCH
+    progress_draw
+}
+progress_size() {
+    # stty asks the terminal itself; tput inside $( ) sees a pipe on stdout
+    # and can answer with terminfo's 24x80 instead of the real window.
+    local size
+    size=$(stty size <"${LDM_VERIFY_PROGRESS_TTY:-/dev/tty}" 2>/dev/null || true)
+    PROGRESS_ROWS="${size% *}"
+    PROGRESS_COLS="${size#* }"
+    if [ -z "$size" ]; then
+        PROGRESS_ROWS=$(tput lines 2>/dev/null || echo "${LINES:-24}")
+        PROGRESS_COLS=$(tput cols 2>/dev/null || echo "${COLUMNS:-80}")
+    fi
+    case "$PROGRESS_ROWS" in '' | *[!0-9]*) PROGRESS_ROWS=24 ;; esac
+    case "$PROGRESS_COLS" in '' | *[!0-9]*) PROGRESS_COLS=80 ;; esac
+}
+progress_region() {
+    "$PROGRESS_ENABLED" || return 0
+    progress_size
+    # A newline then up one, so the cursor is never on the row being taken;
+    # DECSTBM homes the cursor, hence the save/restore (ESC 7 / ESC 8) around
+    # it. \e7 rather than \0337: printf would read the latter as octal 337.
+    printf '\n\033[1A\e7\033[1;%dr\e8' "$((PROGRESS_ROWS - 1))" >&9
+    progress_draw
+}
+progress_draw() {
+    "$PROGRESS_ENABLED" || return 0
+    progress_size
+    local width=20 filled bar="" i elapsed line
+    filled=$((PROGRESS_PCT * width / 100))
+    for ((i = 0; i < width; i++)); do
+        if [ "$i" -lt "$filled" ]; then bar="${bar}#"; else bar="${bar}-"; fi
+    done
+    elapsed=$(($(date +%s) - PROGRESS_START))
+    line=$(printf '[%s] %3d%%  %s   %dm%02ds' "$bar" "$PROGRESS_PCT" "$PROGRESS_LABEL" \
+        "$((elapsed / 60))" "$((elapsed % 60))")
+    line="${line:0:$((PROGRESS_COLS - 1))}"
+    printf '\e7\033[%d;1H\033[2K%s\e8' "$PROGRESS_ROWS" "$line" >&9
+}
+progress_phase() {
+    PROGRESS_PCT="$1"
+    PROGRESS_LABEL="$2"
+    PROGRESS_LOG+=("$(date +%s)|$1|$2")
+    progress_draw
+}
+progress_end() {
+    if "$PROGRESS_ENABLED"; then
+        progress_size
+        # Give the row back: clear the bar, drop the scroll region, and leave
+        # the cursor on the bottom row so the shell prompt lands below.
+        printf '\e7\033[%d;1H\033[2K\e8\033[r\033[%d;1H' "$PROGRESS_ROWS" "$PROGRESS_ROWS" >&9
+        PROGRESS_ENABLED=false
+        trap - WINCH
+    fi
+    if "$PROGRESS_FD_OPEN"; then
+        exec 9>&-
+        PROGRESS_FD_OPEN=false
+    fi
+}
+# The "Phase timings" footer: each milestone and how long the run spent in it.
+progress_timings() {
+    local n=${#PROGRESS_LOG[@]} i entry start pct label next took
+    [ "$n" -gt 0 ] || return 0
+    echo ""
+    echo "Phase timings (LDM-#2650):"
+    for ((i = 0; i < n; i++)); do
+        entry="${PROGRESS_LOG[$i]}"
+        start="${entry%%|*}"
+        pct="${entry#*|}"
+        label="${pct#*|}"
+        pct="${pct%%|*}"
+        if [ $((i + 1)) -lt "$n" ]; then
+            next="${PROGRESS_LOG[$((i + 1))]%%|*}"
+        else
+            next=$(date +%s)
+        fi
+        took=$((next - start))
+        printf '  %3d%%  %3dm%02ds  %s\n' "$pct" "$((took / 60))" "$((took % 60))" "$label"
+    done
+    took=$(($(date +%s) - PROGRESS_START))
+    printf '  total %dm%02ds\n' "$((took / 60))" "$((took % 60))"
+}
+
 start_keep_awake
+progress_init
+progress_phase 0 "Preparing the environment"
 
 {
     echo "=== LDM BINARY VERIFICATION REPORT ==="
@@ -815,6 +933,7 @@ restore_shared_infrastructure() {
 cleanup_test_projects() {
     local EXIT_CODE=$?
     set +e
+    progress_phase 98 "Cleaning up"
 
     # LDM-#1436: leave the project directory before asking LDM to delete it.
     #
@@ -1078,11 +1197,17 @@ cleanup_test_projects() {
 
     # LDM-#2646: after everything else, so the teardown above is protected too.
     stop_keep_awake
+
+    # LDM-#2650: the phase timings go in the report, then the terminal row
+    # is given back. Last, so the bar covered the teardown as well.
+    progress_timings | while IFS= read -r line; do trap_report "$line"; done
+    progress_end
 }
 
 trap cleanup_test_projects EXIT
 
 log_and_run() {
+    progress_draw
     echo ">> $1" | tee -a "$RESULTS_FILE_TMP"
     shift
     local tmp_out
@@ -1553,6 +1678,7 @@ echo "ℹ  Pre-pulling required Docker images..."
 docker pull liferay/dxp:2026.q1.7-lts --quiet
 docker pull postgres:16.2 --quiet
 
+progress_phase 4 "Global infrastructure"
 log_and_run "Initializing Infrastructure" "$LDM_CMD" -y infra setup --search
 
 # LDM-#2244: the global infra containers are labelled as LDM's. `infra setup
@@ -1589,6 +1715,7 @@ fi
 # Liferay/Docker boundary, so a change to mount or compose generation gains
 # nothing from it. Body deliberately not re-indented; see section_enabled above.
 if section_enabled guardrails; then
+progress_phase 8 "Guardrails"
 # LDM-#2100: `liferay-proxy-global` is global by name and by effect, and
 # this check moves it to a non-standard port. Nothing put it back, and
 # because LDM adopts the RUNNING container's ports when --force-recreate is
@@ -4497,6 +4624,7 @@ mkdir -p "$LDM_WORKSPACE/${PROJECT_NAME}/files"
 cd "$LDM_WORKSPACE/${PROJECT_NAME}"
 echo "{\"tag\": \"2026.q1.7-lts\", \"container_name\": \"${PROJECT_NAME}\", \"port\": ${TEST_PORT}, \"db_type\": \"postgresql\"}" > meta
 
+progress_phase 30 "Booting the test project"
 log_and_run "Running LDM Project" "$LDM_CMD" -y run . --no-wait
 
 # Wait for Health
@@ -4682,6 +4810,7 @@ echo "ℹ  Seeded-flag survival (LDM-#1509) is covered by test_seeded_flag_survi
 echo "   it cannot be exercised here without a real first-boot seed download."
 
 # Hot Deploy
+progress_phase 40 "Deploy, snapshot and restore"
 echo ">> Deploying Test OSGi Bundle..."
 mkdir -p "delayed-deploy"
 # Use a minimal OSGi bundle which the Liferay AutoDeployer natively supports
@@ -4803,6 +4932,7 @@ if [ "$SEARCH_STRIP_FAILED" = true ]; then
 fi
 report_ok "✅ Restored search settings stripped from both cascade layers; publisher properties kept."
 
+progress_phase 48 "Share, config and output checks"
 echo ">> Verifying Legacy Command Translation..."
 if "$LDM_CMD" doctor --help >/dev/null && "$LDM_CMD" infra-setup --help >/dev/null; then
     report_ok "✅ Legacy command translation verified."
@@ -5525,6 +5655,7 @@ fi # LDM-#1975 end section: project
 # This is the block that would have caught LDM-#1944, #1918, #1928 and #1962
 # before a tag was cut rather than after.
 if section_enabled boundary; then
+progress_phase 58 "Client extensions"
 echo ">> Verifying Client Extension deploy & staging (#1257 / #1262)..."
 # LDM-#1262: this check previously passed a *directory* (`deploy . synthetic-cx/`).
 # `cmd_deploy` only recognises trailing arguments that are existing *files* with a
@@ -6707,6 +6838,7 @@ fi # LDM-#1975 end section: boundary (2 of 2)
 # database and shared search. Each of these boots or rebuilds another stack,
 # which is where most of the suite's wall-clock time goes.
 if section_enabled extras; then
+progress_phase 68 "Portal patch overlay"
 echo ">> Verifying Portal Patch Overlay (#1264)..."
 # The patch JAR is SYNTHETIC and deliberately inert. It is a valid OSGi bundle
 # -- unique Bundle-SymbolicName, no Import-Package, no Export-Package, no
@@ -6839,6 +6971,7 @@ else
     exit 1
 fi
 
+progress_phase 72 "Naming, shared modes and labels"
 echo ">> Verifying non-ASCII project naming (#1307 / #1308 / #1321)..."
 # Design intent: the project metadata records the name the user chose,
 # VERBATIM, while Docker receives a transcoded ASCII name. Both halves are
@@ -7823,6 +7956,7 @@ fi
 #
 # Measured on macOS/Colima 2026-10-13: the package is ~1 GB and takes about a
 # minute; import, restore and boot about four more.
+progress_phase 78 ".ldmp round trip"
 echo ">> Verifying a .ldmp round trip: pack, import, boot, serve (LDM-#2131)..."
 ROUNDTRIP_PORT=$((TEST_PORT + 6))
 ROUNDTRIP_OK=true
@@ -8400,6 +8534,7 @@ else
     ROUNDTRIP_HOSTS_FILE="/etc/hosts"
 fi
 if [ "$ROUNDTRIP_OK" = true ] && [ "$ROUNDTRIP_BOOTED" = true ]; then
+    progress_phase 94 "Custom host with SSL"
     echo ">> Verifying a custom host name with SSL on the copy (LDM-#2610)..."
     if ! command -v mkcert >/dev/null 2>&1; then
         echo "⚠️  SKIPPED (not run): mkcert is not installed, so a host with SSL cannot be served. LDM-#2610's SSL check was NOT evaluated. This is not a pass." | tee -a "$RESULTS_FILE_TMP"
@@ -8501,23 +8636,14 @@ fi
 "$LDM_CMD" -y rm "$ROUNDTRIP_PROJECT" --delete --clean-hosts >/dev/null 2>&1 || true
 rm -rf "${LDM_WORKSPACE:?}/${ROUNDTRIP_PROJECT}" "$ROUNDTRIP_PKG_DIR"
 if [ "$ROUNDTRIP_SSL_WRITTEN" = true ]; then
-    # LDM-#2648: on Windows (WSL included) LDM launches the elevated edit and
-    # returns without waiting for it, so the entry can outlive 'ldm rm' by the
-    # time the UAC prompt and the edit take. Up to 60 s, and a late removal is
-    # recorded as LDM-#2648 rather than passed silently. POSIX edits are
-    # synchronous, so there the first check decides.
-    RT_HOSTS_WAITED=0
-    while grep -Eq "^127\.0\.0\.1[[:space:]]+${ROUNDTRIP_SSL_HOST//./\\.}([[:space:]]|$)" "$ROUNDTRIP_HOSTS_FILE"; do
-        [ "$ROUNDTRIP_HOSTS_FILE" = "/etc/hosts" ] && break
-        [ "$RT_HOSTS_WAITED" -ge 60 ] && break
-        sleep 5
-        RT_HOSTS_WAITED=$((RT_HOSTS_WAITED + 5))
-    done
-    if grep -Eq "^127\.0\.0\.1[[:space:]]+${ROUNDTRIP_SSL_HOST//./\\.}([[:space:]]|$)" "$ROUNDTRIP_HOSTS_FILE"; then
-        echo "❌ ERROR: 'ldm rm --clean-hosts' left ${ROUNDTRIP_SSL_HOST} in ${ROUNDTRIP_HOSTS_FILE} (LDM-#2610)." | tee -a "$RESULTS_FILE_TMP"
+    # LDM-#2648: LDM now waits for the elevated Windows edit and reports its
+    # exit code, so the entry must be gone the moment 'ldm rm' returns -- and
+    # so must its extension subdomains (syntheticsvc.<host> outlived the
+    # v2.27.2-pre.5 Windows run, because only unresolved ones were removed).
+    if RT_HOSTS_LEFT=$(grep -E "^127\.0\.0\.1[[:space:]]+([^[:space:]]+\.)?${ROUNDTRIP_SSL_HOST//./\\.}([[:space:]]|$)" "$ROUNDTRIP_HOSTS_FILE"); then
+        echo "❌ ERROR: 'ldm rm --clean-hosts' left entries for ${ROUNDTRIP_SSL_HOST} in ${ROUNDTRIP_HOSTS_FILE} (LDM-#2610/#2648):" | tee -a "$RESULTS_FILE_TMP"
+        printf '%s\n' "$RT_HOSTS_LEFT" | sed 's/^/     /' | tee -a "$RESULTS_FILE_TMP"
         ROUNDTRIP_FIRSTBOOT_OK=false
-    elif [ "$RT_HOSTS_WAITED" -gt 0 ]; then
-        report_ok "✅ 'ldm rm --clean-hosts' removed ${ROUNDTRIP_SSL_HOST} from ${ROUNDTRIP_HOSTS_FILE}, ${RT_HOSTS_WAITED}s after it returned (known: LDM-#2648, the elevated edit is not awaited) (LDM-#2610)."
     else
         report_ok "✅ 'ldm rm --clean-hosts' removed ${ROUNDTRIP_SSL_HOST} from ${ROUNDTRIP_HOSTS_FILE} (LDM-#2610)."
     fi
@@ -8535,6 +8661,7 @@ fi # LDM-#1975 end section: extras
 
 
 # Final
+progress_phase 97 "Final status"
 log_and_run "Checking Status" "$LDM_CMD" -y status
 
 # Clean up any potential orphans from the run

@@ -418,7 +418,64 @@ function Stop-KeepAwake {
     }
 }
 
+# LDM-#2650: a progress bar, so a run that prints hundreds of lines over an
+# hour shows at a glance how far it has got. The console output is unchanged.
+# Write-Progress is PowerShell's own: on PowerShell 7 it draws at the bottom of
+# the window, on Windows PowerShell 5.1 as a banner at the top. Kept in step
+# with the bash twin's progress_phase, which pins a bar to the bottom row.
+#
+# Off when output is redirected (CI, piped) or with LDM_VERIFY_NO_PROGRESS=1.
+# Set-ProgressPhase records every milestone either way, and the finalizer
+# writes them to the report as "Phase timings". The percentages are first
+# estimates; those timings are what they should be tuned from.
+$script:ProgressStart = Get-Date
+$script:ProgressPct = 0
+$script:ProgressLabel = "Preparing"
+$script:ProgressLog = New-Object System.Collections.ArrayList
+$script:ProgressShown = (-not $env:LDM_VERIFY_NO_PROGRESS -or $env:LDM_VERIFY_NO_PROGRESS -ne "1") -and
+    -not [Console]::IsOutputRedirected
+function Show-Progress {
+    if (-not $script:ProgressShown) { return }
+    # Local, so a caller's SilentlyContinue cannot hide the bar.
+    $ProgressPreference = "Continue"
+    $elapsed = (Get-Date) - $script:ProgressStart
+    $status = "{0}%  {1}   {2}m{3:D2}s" -f $script:ProgressPct, $script:ProgressLabel,
+        [int][math]::Floor($elapsed.TotalMinutes), $elapsed.Seconds
+    Write-Progress -Id 2650 -Activity "LDM verification" -Status $status -PercentComplete $script:ProgressPct
+}
+function Set-ProgressPhase {
+    param([int]$Percent, [string]$Label)
+    $script:ProgressPct = $Percent
+    $script:ProgressLabel = $Label
+    [void]$script:ProgressLog.Add([pscustomobject]@{ Start = Get-Date; Percent = $Percent; Label = $Label })
+    Show-Progress
+}
+function Complete-Progress {
+    if (-not $script:ProgressShown) { return }
+    $ProgressPreference = "Continue"
+    Write-Progress -Id 2650 -Activity "LDM verification" -Completed
+    $script:ProgressShown = $false
+}
+# The "Phase timings" footer: each milestone and how long the run spent in it.
+function Get-ProgressTimings {
+    $n = $script:ProgressLog.Count
+    if ($n -eq 0) { return @() }
+    $lines = @("", "Phase timings (LDM-#2650):")
+    $now = Get-Date
+    for ($i = 0; $i -lt $n; $i++) {
+        $entry = $script:ProgressLog[$i]
+        if ($i + 1 -lt $n) { $next = $script:ProgressLog[$i + 1].Start } else { $next = $now }
+        $took = $next - $entry.Start
+        $lines += ("  {0,3}%  {1,3}m{2:D2}s  {3}" -f $entry.Percent,
+            [int][math]::Floor($took.TotalMinutes), $took.Seconds, $entry.Label)
+    }
+    $total = $now - $script:ProgressStart
+    $lines += ("  total {0}m{1:D2}s" -f [int][math]::Floor($total.TotalMinutes), $total.Seconds)
+    return $lines
+}
+
 Start-KeepAwake
+Set-ProgressPhase 0 "Preparing the environment"
 
 # Header
 & {
@@ -753,6 +810,32 @@ function Get-RunningProjectsExcept {
     )
 }
 
+function Get-ProxySslHostPort {
+    <#
+    .SYNOPSIS
+    The host port liferay-proxy-global publishes for 443/tcp, or $null.
+
+    .DESCRIPTION
+    LDM-#2610: one JSON read, no embedded double quotes -- the LDM-#2243
+    lesson again. Windows PowerShell 5.1 strips double quotes from arguments
+    it passes to a native program, so the index template these three call
+    sites used (indexing Ports by the quoted key 443/tcp) reached
+    docker as an invalid template, the error went to 2>$null, and the port
+    read as empty. On v2.27.2-pre.5 that sent the round trip's HTTPS probe to
+    443 while the proxy was on 8443, and it has silently disabled the
+    finalizer's proxy restore on 5.1 since LDM-#2112. pwsh 7.3+ passes the
+    quotes, so it worked there.
+    #>
+    try {
+        $json = (& docker inspect liferay-proxy-global --format '{{json .NetworkSettings.Ports}}' 2>$null | Out-String).Trim()
+        if (-not $json) { return $null }
+        $ports = $json | ConvertFrom-Json
+        $binding = @($ports.'443/tcp')[0]
+        if ($binding -and $binding.HostPort) { return [string]$binding.HostPort }
+    } catch { }
+    return $null
+}
+
 function Restore-SharedInfrastructure {
     # LDM-#2100 / LDM-#2103: parity with restore_shared_infrastructure in
     # verify_e2e_refactor.sh.
@@ -766,27 +849,13 @@ function Restore-SharedInfrastructure {
     # an inline restore is skipped by exactly the failing runs that leave
     # the machine mutated.
     if ($script:ORIGINAL_SSL_PORT) {
-        $current = $null
-        try {
-            $current = (& docker inspect liferay-proxy-global `
-                --format '{{(index (index .NetworkSettings.Ports "443/tcp") 0).HostPort}}' 2>$null |
-                Out-String).Trim()
-        } catch {
-            $current = $null
-        }
+        $current = Get-ProxySslHostPort
         if ($current -and $current -ne $script:ORIGINAL_SSL_PORT) {
             Write-TrapNote "[INFO]  Restoring the global proxy to SSL port $($script:ORIGINAL_SSL_PORT) (was $current)."
             # --force as well as -y: -y is --non-interactive, and the recreate
             # guard honours --force only (LDM-#2112).
             Invoke-Cleanup $LDM_CMD "-y --force infra setup --ssl-port $($script:ORIGINAL_SSL_PORT) --force-recreate"
-            $now = $null
-            try {
-                $now = (& docker inspect liferay-proxy-global `
-                    --format '{{(index (index .NetworkSettings.Ports "443/tcp") 0).HostPort}}' 2>$null |
-                    Out-String).Trim()
-            } catch {
-                $now = $null
-            }
+            $now = Get-ProxySslHostPort
             if ($now -eq $script:ORIGINAL_SSL_PORT) {
                 Write-TrapNote "[SUCCESS] Global proxy restored to SSL port $($script:ORIGINAL_SSL_PORT)."
             } else {
@@ -849,6 +918,8 @@ function Remove-Ldm1383Artifacts {
 
 function Invoke-FinalizerBody {
     param($ExitCode)
+
+    Set-ProgressPhase 98 "Cleaning up"
 
     # LDM-#1465: put the user's console back as we found it. `chcp 65001`
     # changes the console itself, not just this process's view of it, so
@@ -3568,6 +3639,7 @@ print('\n'.join(l.strip().lstrip('-').strip() for l in text.splitlines() if '/o/
 
 function Log-AndRun {
     param($msg, $cmd, $args_list)
+    Show-Progress
     Write-Host ">> $msg"
     $res = & $cmd $args_list.Split(' ') 2>&1
     $res | Out-File -FilePath $RESULTS_FILE_TMP -Append -Encoding utf8
@@ -3707,6 +3779,7 @@ try {
     & docker pull liferay/dxp:2026.q1.7-lts --quiet
     & docker pull postgres:16.2 --quiet
 
+    Set-ProgressPhase 4 "Global infrastructure"
     Log-AndRun "Initializing Infrastructure" $LDM_CMD "-y infra setup --search"
 
     # LDM-#2244: the global infra containers are labelled as LDM's. 'infra
@@ -3747,6 +3820,7 @@ try {
     # diagnosis. None of it needs a booted portal and none of it observes the
     # Liferay/Docker boundary. Body deliberately not re-indented.
     if (Test-SectionEnabled "guardrails") {
+    Set-ProgressPhase 8 "Guardrails"
     # LDM-#2100: recorded BEFORE the change, restored by the finalizer.
     #
     # LDM-#2121: read the port LDM would CHOOSE, not the port the machine
@@ -4512,6 +4586,7 @@ services:
     # project ran nameless -- caught by the LDM-#2243 volume-label check.
     [System.IO.File]::WriteAllText((Join-Path (Get-Location) "meta"), '{"tag": "2026.q1.7-lts", "container_name": "ldm-smoke-test", "port": ' + $TEST_PORT + ', "db_type": "postgresql"}', (New-Object System.Text.UTF8Encoding $false))
 
+    Set-ProgressPhase 30 "Booting the test project"
     Log-AndRun "Running LDM Project" $LDM_CMD "-y run . --no-wait"
 
     # Wait for Health
@@ -4690,6 +4765,7 @@ exit 1
     Write-Host "       it cannot be exercised here without a real first-boot seed download."
 
     # Hot Deploy
+    Set-ProgressPhase 40 "Deploy, snapshot and restore"
     Write-Host ">> Deploying Test OSGi Bundle..."
     New-Item -ItemType Directory -Path "delayed-deploy" -Force | Out-Null
     $zipScript = @"
@@ -4946,6 +5022,7 @@ zf.close()
     if ($shareDomFailed) { exit 1 }
     Write-Verdict "[SUCCESS] '--domain default' displaces a stored custom domain; without it the stored one is still used (LDM-#2191)."
 
+    Set-ProgressPhase 48 "Share, config and output checks"
     Write-Host ">> Verifying Legacy Command Translation..."
     $legacyDoc = & $LDM_CMD doctor --help 2>&1
     $legacySetup = & $LDM_CMD infra-setup --help 2>&1
@@ -5674,6 +5751,7 @@ zf.close()
     # mounted. This is the block that would have caught LDM-#1944, #1918, #1928
     # and #1962 before a tag was cut rather than after.
     if (Test-SectionEnabled "boundary") {
+    Set-ProgressPhase 58 "Client extensions"
     Write-Host ">> Verifying Client Extension deploy & staging (#1257 / #1262)..."
     # LDM-#1262: this check previously passed a *directory*
     # ('deploy . synthetic-cx/'). cmd_deploy only recognises trailing arguments
@@ -6690,6 +6768,7 @@ echo "SEEN $seen BAD$bad"
     # database and shared search. Each of these boots or rebuilds another stack,
     # which is where most of the suite's wall-clock time goes.
     if (Test-SectionEnabled "extras") {
+    Set-ProgressPhase 68 "Portal patch overlay"
     Write-Host ">> Verifying Portal Patch Overlay (#1264)..."
     # The patch JAR is SYNTHETIC and deliberately inert: a valid OSGi bundle
     # with a unique Bundle-SymbolicName, no Import-Package, no Export-Package
@@ -6814,6 +6893,7 @@ json.dump({'jira': 'LDM-1264', 'introduced_in': sys.argv[1],
         throw "Portal patch overlay verification failed."
     }
 
+    Set-ProgressPhase 72 "Naming, shared modes and labels"
     Write-Host ">> Verifying non-ASCII project naming (#1307 / #1308 / #1321)..."
     # Design intent: the project metadata records the name the user chose,
     # VERBATIM, while Docker receives a transcoded ASCII name. Both halves are
@@ -7959,6 +8039,7 @@ assert 'osgi/configs:/opt/liferay/osgi/configs' in compose, (
     # could ever be imported. It failed as a REFUSAL, which is exactly what
     # this suite's only other .ldmp assertions test for, so refusal testing
     # could not see it.
+    Set-ProgressPhase 78 ".ldmp round trip"
     Write-Host ">> Verifying a .ldmp round trip: pack, import, boot, serve (LDM-#2131)..."
     # [int] is load-bearing -- see the translation notes above. Without it
     # PowerShell concatenates: "8082" + 6 is "80826", which 'ldm import'
@@ -8499,6 +8580,7 @@ assert 'osgi/configs:/opt/liferay/osgi/configs' in compose, (
     $rtHostsFile = "C:\Windows\System32\drivers\etc\hosts"
     $rtHostsPattern = '^127\.0\.0\.1\s+' + [regex]::Escape($rtSslHost) + '(\s|$)'
     if ($roundTripOk -and $roundTripBooted) {
+        Set-ProgressPhase 94 "Custom host with SSL"
         Write-Host ">> Verifying a custom host name with SSL on the copy (LDM-#2610)..."
         if (-not (Get-Command mkcert -ErrorAction SilentlyContinue)) {
             Write-Verdict "[WARNING] SKIPPED (not run): mkcert is not installed, so a host with SSL cannot be served. LDM-#2610's SSL check was NOT evaluated. This is not a pass."
@@ -8558,13 +8640,13 @@ except Exception as exc:
                 # The probe does not follow redirects (a 302 is a pass, and
                 # following one to a URL built for another port would fail
                 # it), and a connection failure says why: "000 <reason>".
-                $sslProxyPort = $null
-                try {
-                    $sslProxyPort = (& docker inspect liferay-proxy-global `
-                        --format '{{(index (index .NetworkSettings.Ports "443/tcp") 0).HostPort}}' 2>$null |
-                        Out-String).Trim()
-                } catch { $sslProxyPort = $null }
-                if (-not $sslProxyPort) { $sslProxyPort = "443" }
+                $sslProxyPort = Get-ProxySslHostPort
+                if (-not $sslProxyPort) {
+                    # Said, not silent: a port that cannot be read is how
+                    # v2.27.2-pre.5's 5.1 run probed the wrong one.
+                    Write-Verdict "[WARNING] Could not read liferay-proxy-global's published SSL port; probing 443."
+                    $sslProxyPort = "443"
+                }
                 $sslUrl = "https://${rtSslHost}:$sslProxyPort"
                 $sslStatus = "000"
                 $sslCode = "000"
@@ -8640,23 +8722,17 @@ except Exception as exc:
     # be gone afterwards. Parity with the bash half.
     Invoke-Cleanup $LDM_CMD "-y rm $ROUNDTRIP_PROJECT --delete --clean-hosts"
     if ($rtSslWritten) {
-        # LDM-#2648: on Windows LDM launches the elevated edit and returns
-        # without waiting for it, so the entry can outlive 'ldm rm' by the time
-        # the UAC prompt and the edit take -- the v2.27.2-pre.4 PowerShell 5.1
-        # run checked at once and failed. Up to 60 s, and a late removal is
-        # recorded as LDM-#2648 rather than passed silently. Parity with the
-        # bash half.
-        $rtHostsWaited = 0
-        while ((@(Get-Content $rtHostsFile -ErrorAction SilentlyContinue) -cmatch $rtHostsPattern) -and $rtHostsWaited -lt 60) {
-            Start-Sleep -Seconds 5
-            $rtHostsWaited += 5
-        }
-        if (@(Get-Content $rtHostsFile -ErrorAction SilentlyContinue) -cmatch $rtHostsPattern) {
-            Write-Verdict "[ERROR] 'ldm rm --clean-hosts' left $rtSslHost in $rtHostsFile (LDM-#2610)."
+        # LDM-#2648: LDM now waits for the elevated edit and reports its exit
+        # code, so the entry must be gone the moment 'ldm rm' returns -- and so
+        # must its extension subdomains (syntheticsvc.<host> outlived the
+        # v2.27.2-pre.5 run, because only unresolved ones were removed).
+        # Parity with the bash half.
+        $rtHostsAnyPattern = '^127\.0\.0\.1\s+(\S+\.)?' + [regex]::Escape($rtSslHost) + '(\s|$)'
+        $rtHostsLeft = @(@(Get-Content $rtHostsFile -ErrorAction SilentlyContinue) -cmatch $rtHostsAnyPattern)
+        if ($rtHostsLeft.Count -gt 0) {
+            Write-Verdict "[ERROR] 'ldm rm --clean-hosts' left entries for $rtSslHost in $rtHostsFile (LDM-#2610/#2648):"
+            foreach ($left in $rtHostsLeft) { Write-Verdict "     $left" }
             $script:roundTripFirstBootOk = $false
-        }
-        elseif ($rtHostsWaited -gt 0) {
-            Write-Verdict "[SUCCESS] 'ldm rm --clean-hosts' removed $rtSslHost from $rtHostsFile, ${rtHostsWaited}s after it returned (known: LDM-#2648, the elevated edit is not awaited) (LDM-#2610)."
         }
         else {
             Write-Verdict "[SUCCESS] 'ldm rm --clean-hosts' removed $rtSslHost from $rtHostsFile (LDM-#2610)."
@@ -8684,6 +8760,7 @@ except Exception as exc:
     } # LDM-#1975 end section: extras
 
 
+    Set-ProgressPhase 97 "Final status"
     Log-AndRun "Checking Status" $LDM_CMD "-y status"
 
     # Clean up any potential orphans from the run
@@ -8805,6 +8882,10 @@ except Exception as exc:
 
     # LDM-#2646: last, so the teardown above is protected too.
     Stop-KeepAwake
+
+    # LDM-#2650: the phase timings go in the report, then the bar is cleared.
+    foreach ($timingLine in (Get-ProgressTimings)) { Write-TrapNote $timingLine }
+    Complete-Progress
 }
 
 # LDM-#1611: exit explicitly, or a failed run reports success.

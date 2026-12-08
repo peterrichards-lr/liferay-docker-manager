@@ -337,6 +337,39 @@ logind session, SSH without polkit, WSL without systemd) is reported as
 Windows host's own sleep is not covered: inhibiting the Linux side does not
 keep Windows awake, so keep the Windows host awake for a WSL run yourself.
 
+### Progress bar and phase timings
+
+The console output is unchanged, but a progress bar shows how far a run has
+got (LDM-#2650):
+
+```text
+[##########----------]  52%  .ldmp round trip   41m12s
+```
+
+The bash script pins it to the bottom row of the terminal: everything else
+scrolls above it, and the row is given back when the run ends, cleanly or not.
+The PowerShell script uses `Write-Progress`, which PowerShell 7 draws at the
+bottom of the window and Windows PowerShell 5.1 as a banner at the top. The bar
+never reaches the report. It is off when output is not a terminal (CI, piped),
+and `LDM_VERIFY_NO_PROGRESS=1` turns it off.
+
+The percentage moves at the script's major phases (infrastructure,
+guardrails, the project boot, deploy and snapshot, client extensions, the
+`.ldmp` round trip and so on), so a long boot holds it still until the boot
+finishes. Every run, with or without a bar, ends its report with the time each
+phase took:
+
+```text
+Phase timings (LDM-#2650):
+    0%    2m10s  Preparing the environment
+   30%    6m45s  Booting the test project
+  ...
+  total 58m02s
+```
+
+The percentages are first estimates. Those timings are what they should be
+tuned from.
+
 ### Disk accounting
 
 Every run reports what it cost (LDM-#1438):
@@ -567,10 +600,11 @@ the verifier approves.
 The HTTPS probe asks the proxy for its published port rather than assuming
 443: the Custom SSL Port check earlier in the run moves the proxy, and only the
 finalizer puts it back. It does not follow redirects (a 302 is a pass), and when
-nothing answers it records the reason, not just `000`. On Windows, LDM does not
-yet wait for the elevated hosts edit (LDM-#2648), so the suite allows the entry
-up to 60 seconds to disappear after `ldm rm` and records a late removal as that
-known issue.
+nothing answers it records the reason, not just `000`. On Windows PowerShell
+5.1 the port is read as JSON, because 5.1 strips the double quotes an index
+template needs. `ldm rm --clean-hosts` must have removed the entry by the time
+it returns: since LDM-#2648, LDM waits for the elevated Windows edit and reports
+its exit code.
 
 The client-extension service fixture now serves on its port with busybox
 `httpd`, declares a `readinessProbe`, and is started beside the portal. The

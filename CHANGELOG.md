@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.2-pre.6] - 2026-12-08
+
+### Fixed
+
+- **`ldm rm --clean-hosts` never removed a host entry LDM had written** (LDM-#2648). On Windows (and from WSL) the removal ran in an elevated PowerShell whose command lost its double quotes on the way in, so it failed every time, and LDM did not wait for it, so it reported success regardless. LDM now hands the elevated PowerShell an encoded script, waits for it, and reports a declined UAC prompt or a failed edit. On macOS and Linux the removal looked for the host name after LDM's `# [LDM]` tag, but LDM writes the tag after the host name, so it never matched either. It now also removes the extension subdomains LDM wrote for the project's host (they resolve, so they were never treated as LDM's to remove). Adding entries on Windows now waits for the edit too, and both write the hosts file without a byte-order mark. Found by the pre.4 and pre.5 Windows verifications.
+- **The verification's SSL check read the wrong port on Windows PowerShell 5.1** (LDM-#2610). 5.1 strips the double quotes from a `docker inspect` template, so the proxy's port read as empty and the check probed 443. It now reads the ports as JSON. The same defect had silently stopped the verification from putting the shared proxy back on its original port at the end of a 5.1 run.
+
+### Added
+
+- **The verification scripts show a progress bar** (LDM-#2650). The console output is unchanged; the bash script pins a bar with the phase, percentage and elapsed time to the bottom row of the terminal, and the PowerShell script uses `Write-Progress`. Every report now ends with how long each phase took.
+
 ## [v2.27.2-pre.5] - 2026-12-08
 
 The `ldm` binary is unchanged from pre.4 apart from its version; this pre-release ships fixed verification scripts.
