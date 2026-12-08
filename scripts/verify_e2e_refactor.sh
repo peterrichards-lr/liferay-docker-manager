@@ -275,6 +275,74 @@ print_run_context_line() {
     echo "Run Context:  $context"
 }
 
+# LDM-#2646: keep the host awake for the run, and let it sleep again on ANY
+# exit. A full run takes an hour or more and verification machines were going
+# to sleep part-way through; a sleeping host suspends the Docker VM, so the run
+# failed or stalled for a reason that had nothing to do with LDM (compare
+# LDM-#2413), and the report was not a real verdict.
+#
+# Both inhibitors are tied to THIS script's PID ($$): caffeinate's -w and
+# tail's --pid end them when the script ends, even on a SIGKILL that skips the
+# EXIT trap. stop_keep_awake, called last in cleanup_test_projects, releases
+# them explicitly on every exit the trap does see, clean or failed.
+#
+# Best-effort: a missing or refused inhibitor (no logind session, SSH without
+# polkit, WSL without systemd) never fails the run. The outcome goes in the
+# report header, so a reader knows whether the run was protected. System
+# sleep only -- the display may still sleep and the screen may lock.
+KEEP_AWAKE_PID=""
+KEEP_AWAKE_STATUS="not attempted"
+start_keep_awake() {
+    local tool
+    case "$(uname -s)" in
+        Darwin)
+            if ! command -v caffeinate >/dev/null 2>&1; then
+                KEEP_AWAKE_STATUS="unavailable (caffeinate not found) -- the host may sleep during the run"
+                return 0
+            fi
+            tool="caffeinate"
+            caffeinate -i -w "$$" >/dev/null 2>&1 &
+            ;;
+        Linux)
+            if ! command -v systemd-inhibit >/dev/null 2>&1; then
+                KEEP_AWAKE_STATUS="unavailable (systemd-inhibit not found) -- the host may sleep during the run"
+                return 0
+            fi
+            tool="systemd-inhibit"
+            systemd-inhibit --what=idle:sleep --who="LDM verification" \
+                --why="LDM E2E verification run in progress" --mode=block \
+                tail --pid="$$" -f /dev/null >/dev/null 2>&1 &
+            ;;
+        *)
+            KEEP_AWAKE_STATUS="unavailable (no inhibitor for $(uname -s)) -- the host may sleep during the run"
+            return 0
+            ;;
+    esac
+    KEEP_AWAKE_PID=$!
+    # A refused inhibitor exits at once; one that holds stays running.
+    sleep 1
+    if kill -0 "$KEEP_AWAKE_PID" 2>/dev/null; then
+        KEEP_AWAKE_STATUS="active ($tool; released on exit)"
+    else
+        KEEP_AWAKE_PID=""
+        KEEP_AWAKE_STATUS="unavailable ($tool refused) -- the host may sleep during the run"
+    fi
+    # WSL: this holds the Linux side only. The Windows host sleeps on its own
+    # terms and takes the WSL VM with it.
+    if grep -qi microsoft /proc/version 2>/dev/null; then
+        KEEP_AWAKE_STATUS="$KEEP_AWAKE_STATUS; WSL: the Windows host's own sleep is not covered"
+    fi
+}
+stop_keep_awake() {
+    if [ -n "$KEEP_AWAKE_PID" ]; then
+        kill "$KEEP_AWAKE_PID" 2>/dev/null || true
+        wait "$KEEP_AWAKE_PID" 2>/dev/null || true
+        KEEP_AWAKE_PID=""
+    fi
+}
+
+start_keep_awake
+
 {
     echo "=== LDM BINARY VERIFICATION REPORT ==="
     echo "Timestamp:    $(date)"
@@ -290,6 +358,7 @@ print_run_context_line() {
         echo "Sections:     $LDM_E2E_SECTIONS (PARTIAL RUN -- not a full verification)"
     fi
     echo "Binary:       $(which "$LDM_CMD")"
+    echo "Keep-awake:   $KEEP_AWAKE_STATUS"
 } >"$RESULTS_FILE_TMP"
 
 # LDM-#1058: extracted into a named function (still in this same file --
@@ -1006,6 +1075,9 @@ cleanup_test_projects() {
     # Running it at the TOP of this trap is what made it fail on all three
     # platforms: the recreate is refused while LDM projects are running.
     restore_shared_infrastructure
+
+    # LDM-#2646: after everything else, so the teardown above is protected too.
+    stop_keep_awake
 }
 
 trap cleanup_test_projects EXIT
