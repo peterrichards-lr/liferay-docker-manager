@@ -535,6 +535,160 @@ def check_promotion_delta(allow_delta=False):
     sys.exit(1)
 
 
+MACOS_CHECK_NAME = "build (macos-latest)"
+
+
+def classify_macos_runs(runs):
+    """What the macOS build check runs on one commit say (LDM-#2644).
+
+    `runs` is a list of (status, conclusion, url) as GitHub's check-runs API
+    reports them. Returns (state, url):
+
+    - "success": a run passed; the commit builds on macOS.
+    - "failure": every run has finished and one failed; refuse.
+    - "pending": a run is queued or in progress; wait for it.
+    - "none": nothing usable -- no run, or only skipped/cancelled ones (a
+      docs-only change skips the build; a newer push cancels it). Dispatch.
+
+    A success outranks a failure: a re-run that passed settles the question.
+    """
+    for status, conclusion, url in runs:
+        if status == "completed" and conclusion == "success":
+            return "success", url
+    for status, _conclusion, url in runs:
+        if status != "completed":
+            return "pending", url
+    for _status, conclusion, url in runs:
+        if conclusion in ("failure", "timed_out", "startup_failure", "action_required"):
+            return "failure", url
+    return "none", None
+
+
+def macos_check_runs(sha):
+    """(status, conclusion, url) for every macOS build check run on `sha`."""
+    res = run_cmd(
+        [
+            "gh",
+            "api",
+            "-X",
+            "GET",
+            f"repos/{{owner}}/{{repo}}/commits/{sha}/check-runs",
+            "-f",
+            f"check_name={MACOS_CHECK_NAME}",
+            "--jq",
+            '.check_runs[] | [.status, (.conclusion // ""), .html_url] | @tsv',
+        ],
+        capture=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return None
+    runs = []
+    for line in res.stdout.splitlines():
+        fields = line.split("\t")
+        if len(fields) == 3:
+            runs.append(tuple(fields))
+    return runs
+
+
+def ensure_macos_build(
+    branch,
+    sha,
+    timeout_s=None,
+    interval_s=30,
+    get_runs=None,
+    dispatch=None,
+    sleep=None,
+    now=None,
+):
+    """Refuse to tag a commit that has not built on macOS (LDM-#2644).
+
+    `build (macos-latest)` is optional on PRs but required by the tag's
+    `release` job. When the PR's macOS job never got a runner, a real macOS
+    break was first seen by the tag's CI -- after release.py had pushed a
+    protected tag that can never be reused. This runs BEFORE the bump, so a
+    refusal spends nothing: no commit, no tag, no version number.
+
+    Waits for a queued or running build; dispatches CI on `branch` when there
+    is none. A runner shortage then costs time, not a version.
+    LDM_RELEASE_SKIP_MACOS_CHECK=1 skips it, loudly, for an emergency.
+    """
+    import time
+
+    if os.environ.get("LDM_RELEASE_SKIP_MACOS_CHECK") == "1":
+        print(
+            "⚠️  LDM_RELEASE_SKIP_MACOS_CHECK=1: tagging WITHOUT a confirmed macOS "
+            "build (LDM-#2644). A macOS break will burn this version."
+        )
+        return True
+    get_runs = get_runs or macos_check_runs
+    dispatch = dispatch or (
+        lambda ref: (
+            run_cmd(["gh", "workflow", "run", "ci.yml", "--ref", ref]).returncode == 0
+        )
+    )
+    sleep = sleep or time.sleep
+    now = now or time.monotonic
+    if timeout_s is None:
+        timeout_s = int(os.environ.get("LDM_RELEASE_MACOS_TIMEOUT_MIN", "90")) * 60
+
+    print(f"Checking for a macOS build of {sha[:12]} before tagging (LDM-#2644)...")
+    deadline = now() + timeout_s
+    dispatched = False
+    announced = None
+    while True:
+        runs = get_runs(sha)
+        if runs is None:
+            print(
+                "❌ Could not read the commit's check runs from GitHub (gh api failed)."
+            )
+            return False
+        state, url = classify_macos_runs(runs)
+        if state == "success":
+            print(f"✅ macOS build passed on {sha[:12]}: {url}")
+            return True
+        if state == "failure":
+            print(f"❌ The macOS build failed on {sha[:12]}: {url}")
+            print("   Fix it before releasing; nothing has been bumped or tagged.")
+            return False
+        if state == "none" and not dispatched:
+            print(f"ℹ  No macOS build on {sha[:12]}; dispatching CI on '{branch}'...")
+            if not dispatch(branch):
+                print("❌ Could not dispatch CI (gh workflow run failed).")
+                return False
+            dispatched = True
+        elif state == "pending" and announced != url:
+            print(f"ℹ  Waiting for the macOS build: {url}")
+            announced = url
+        if now() >= deadline:
+            print(
+                f"❌ No macOS build result for {sha[:12]} within "
+                f"{timeout_s // 60} minutes. Nothing has been bumped or tagged; "
+                "re-run when a runner is free (LDM_RELEASE_MACOS_TIMEOUT_MIN "
+                "sets the wait)."
+            )
+            return False
+        sleep(interval_s)
+
+
+def require_macos_build(branch):
+    """ensure_macos_build for the pushed head of `branch`, or exit."""
+    run_cmd(["git", "fetch", "origin", branch], check=False)
+    head = run_cmd(["git", "rev-parse", "HEAD"], capture=True).stdout.strip()
+    remote = run_cmd(
+        ["git", "rev-parse", f"origin/{branch}"], capture=True, check=False
+    ).stdout.strip()
+    if head != remote:
+        print(
+            f"❌ HEAD ({head[:12]}) is not the pushed head of origin/{branch} "
+            f"({remote[:12] or 'missing'}). Push it first: the macOS check "
+            "(LDM-#2644) can only see commits GitHub has."
+        )
+        sys.exit(1)
+    if not ensure_macos_build(branch, head):
+        sys.exit(1)
+
+
 def poll_pr_merge(pr_num):
     print("Waiting for PR checks to pass and merge to complete...")
     import time
@@ -1028,6 +1182,9 @@ def main():  # noqa: C901, PLR0912, PLR0915
         if not patch_ok:
             sys.exit(1)
 
+        # LDM-#2644: before the bump, while nothing is spent.
+        require_macos_build(current_branch)
+
         print(
             f"Promoting pre-release branch {current_branch} (version {current_version}) to stable..."
         )
@@ -1214,6 +1371,10 @@ def main():  # noqa: C901, PLR0912, PLR0915
     run_pre_commit_checks(
         current_branch, delete_branch_on_failure=not is_continuing_release
     )
+
+    # LDM-#2644: confirm a macOS build of the commit being released, before
+    # the bump, while a refusal spends nothing.
+    require_macos_build(current_branch)
 
     # 4. Bump the version using ldm system version
     # Retrieve current version before bump
