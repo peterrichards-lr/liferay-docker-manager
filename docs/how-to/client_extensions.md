@@ -326,6 +326,20 @@ This wait is bounded at five minutes as well. A task the log reports as failed (
 batch engine import task`) is warned about, since an initializer that uses
 what it imports may come out incomplete.
 
+If that wait runs out, LDM says which site is missing rather than only how
+many: a site Liferay logged `Initializing <site> for group <id>` for but never
+finished is named, and an initializer that never started is counted against
+the zips that were deployed. It then takes a thread dump of the portal with
+`jcmd` inside the container and saves it under the project's `logs/` folder,
+so where the initializer was stuck can be read after the fact
+([LDM-#2659](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2659)):
+
+```text
+Site initializer(s) did not finish within 300s (1 of 2); applying fragment overrides anyway.
+Started initialising but never finished: EcoPulse Smart City.
+Thread dump of the portal saved to /path/to/project/logs/ldm-thread-dump-20261209-065646.txt
+```
+
 ### Scope of the deferral
 
 | Path | Behaviour |
@@ -440,4 +454,4 @@ optimistic.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-07* | *Last Reviewed: 2026-12-07*
+*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*
