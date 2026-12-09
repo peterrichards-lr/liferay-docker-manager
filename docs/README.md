@@ -36,7 +36,7 @@ suits how you are looking.
 
 ### Getting started and core reference
 
-- **[The First 5 Minutes](tutorials/first_5_minutes.md)** — **Start here.** From nothing to a running Liferay, with Client Extensions attached and logs streaming.
+- **[The First 5 Minutes](tutorials/first_5_minutes.md)** — **Start here.** From a working install to a running Liferay, then logs, a snapshot and restore, a linked workspace, and stopping.
 - **[Installation & Setup](tutorials/quick_start.md)** — Step-by-step setup for macOS (Colima/OrbStack), Linux, and Windows (WSL2/Native). Reach for this if LDM is not installed yet, or something is broken.
 - **[Key Features](explanation/conventions.md)** — What LDM gives you out of the box: session isolation, zero-config SSL, snapshots, fail-fast checks.
 - **[Conventions & Configuration](explanation/conventions_and_config.md)** — The default stack, and how an LDM setting is resolved.
@@ -97,4 +97,4 @@ Three community tools from the same maintainer. None is an official Liferay prod
 | [Liferay Tunnel](https://peterrichards-lr.github.io/lfr-tunnel/) | Securely expose a local Liferay environment on a public HTTPS subdomain. |
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-10-16* | *Last Reviewed: 2026-10-16*
+*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*
