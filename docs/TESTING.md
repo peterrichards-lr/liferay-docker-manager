@@ -362,13 +362,15 @@ phase took:
 ```text
 Phase timings (LDM-#2650):
     0%    2m10s  Preparing the environment
-   30%    6m45s  Booting the test project
+   32%    2m45s  Booting the test project
   ...
   total 58m02s
 ```
 
-The percentages are first estimates. Those timings are what they should be
-tuned from.
+The percentages are each phase's average share of the six v2.27.2-pre.6 runs
+(LDM-#2656). Guardrails and the `.ldmp` round trip each take about 28% of a
+run, so the bar moves slowly through both. When the phases change, re-tune the
+percentages from these timings.
 
 ### Disk accounting
 
@@ -473,6 +475,16 @@ It fires at three points: before the check starts (a foreign listener would make
 the assertion pass for the wrong reason), when the holder cannot be created, and
 when LDM exits with the wrong code — that last one distinguishes "LDM failed to
 detect a real conflict" from "the fixture never held the port".
+
+### Port 5433 pre-flight
+
+Both scripts refuse to start when another running container publishes host
+port 5433 (LDM-#2656). `ldm db start` provisions the global PostgreSQL database
+on that port, so the `ldm db start` / `db stop` check would otherwise fail part
+way through the run, for a reason unrelated to LDM. The refusal names each
+container and the `docker stop` command for it. `liferay-db-global` itself is
+expected to hold the port. Only containers are checked, not other processes on
+the host.
 
 ### Disk space pre-flight
 
@@ -1257,4 +1269,4 @@ table above as the CI budget** — the workflow prints its own timings from
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-08* | *Last Reviewed: 2026-12-08*
+*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*

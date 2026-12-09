@@ -354,7 +354,8 @@ stop_keep_awake() {
 #
 # progress_phase records every milestone whether or not a bar is drawn, and
 # the EXIT trap writes them to the report as "Phase timings". The percentages
-# below are first estimates; those timings are what they should be tuned from.
+# are each phase's average share of the six v2.27.2-pre.6 runs (LDM-#2656);
+# re-tune them from those timings when the phases change.
 PROGRESS_ENABLED=false
 PROGRESS_PCT=0
 PROGRESS_LABEL="Preparing"
@@ -933,7 +934,7 @@ restore_shared_infrastructure() {
 cleanup_test_projects() {
     local EXIT_CODE=$?
     set +e
-    progress_phase 98 "Cleaning up"
+    progress_phase 99 "Cleaning up"
 
     # LDM-#1436: leave the project directory before asking LDM to delete it.
     #
@@ -1451,6 +1452,33 @@ if docker ps -aq --filter "name=^liferay-db-global$" 2>/dev/null | grep -q .; th
     DB_GLOBAL_PREEXISTED=true
 fi
 
+# LDM-#2656: refuse at the start when another container holds port 5433.
+#
+# `ldm db start` provisions liferay-db-global publishing host port 5433, so
+# any other running container on 5433 fails the LDM-#1400 check roughly 25
+# minutes in, for a reason unrelated to LDM (the v2.27.2-pre.6 Colima run:
+# another project's database). Only containers are checked -- that is what
+# this script can see without guessing -- and liferay-db-global itself is
+# expected to hold the port.
+db_port_holders() {
+    docker ps --format '{{.Names}}|{{.Ports}}' 2>/dev/null \
+        | awk -F'|' '$1 != "liferay-db-global" && $2 ~ /:5433->/ { print $1 }'
+}
+DB_PORT_HOLDERS=$(db_port_holders | tr '\n' ' ' | sed 's/ *$//')
+if [ -n "$DB_PORT_HOLDERS" ]; then
+    {
+        echo "❌ ERROR: host port 5433 is held by: ${DB_PORT_HOLDERS} (LDM-#2656)."
+        echo "   'ldm db start' publishes the global PostgreSQL database on 5433, so its check"
+        echo "   would fail part-way through the run for a reason unrelated to LDM."
+        echo "   Stop it, or move it to another port, then re-run:"
+        for holder in $DB_PORT_HOLDERS; do
+            echo "     docker stop ${holder}"
+        done
+        echo "   Refusing before pulling anything, so no half-finished report is written."
+    } | tee -a "$RESULTS_FILE_TMP"
+    exit 1
+fi
+
 # LDM-#1406: refuse to start without room to finish.
 #
 # A run that exhausts the disk fails somewhere in the middle, and surfaces as
@@ -1678,7 +1706,7 @@ echo "ℹ  Pre-pulling required Docker images..."
 docker pull liferay/dxp:2026.q1.7-lts --quiet
 docker pull postgres:16.2 --quiet
 
-progress_phase 4 "Global infrastructure"
+progress_phase 2 "Global infrastructure"
 log_and_run "Initializing Infrastructure" "$LDM_CMD" -y infra setup --search
 
 # LDM-#2244: the global infra containers are labelled as LDM's. `infra setup
@@ -1715,7 +1743,7 @@ fi
 # Liferay/Docker boundary, so a change to mount or compose generation gains
 # nothing from it. Body deliberately not re-indented; see section_enabled above.
 if section_enabled guardrails; then
-progress_phase 8 "Guardrails"
+progress_phase 4 "Guardrails"
 # LDM-#2100: `liferay-proxy-global` is global by name and by effect, and
 # this check moves it to a non-standard port. Nothing put it back, and
 # because LDM adopts the RUNNING container's ports when --force-recreate is
@@ -4624,7 +4652,7 @@ mkdir -p "$LDM_WORKSPACE/${PROJECT_NAME}/files"
 cd "$LDM_WORKSPACE/${PROJECT_NAME}"
 echo "{\"tag\": \"2026.q1.7-lts\", \"container_name\": \"${PROJECT_NAME}\", \"port\": ${TEST_PORT}, \"db_type\": \"postgresql\"}" > meta
 
-progress_phase 30 "Booting the test project"
+progress_phase 32 "Booting the test project"
 log_and_run "Running LDM Project" "$LDM_CMD" -y run . --no-wait
 
 # Wait for Health
@@ -4810,7 +4838,7 @@ echo "ℹ  Seeded-flag survival (LDM-#1509) is covered by test_seeded_flag_survi
 echo "   it cannot be exercised here without a real first-boot seed download."
 
 # Hot Deploy
-progress_phase 40 "Deploy, snapshot and restore"
+progress_phase 39 "Deploy, snapshot and restore"
 echo ">> Deploying Test OSGi Bundle..."
 mkdir -p "delayed-deploy"
 # Use a minimal OSGi bundle which the Liferay AutoDeployer natively supports
@@ -5655,7 +5683,7 @@ fi # LDM-#1975 end section: project
 # This is the block that would have caught LDM-#1944, #1918, #1928 and #1962
 # before a tag was cut rather than after.
 if section_enabled boundary; then
-progress_phase 58 "Client extensions"
+progress_phase 56 "Client extensions"
 echo ">> Verifying Client Extension deploy & staging (#1257 / #1262)..."
 # LDM-#1262: this check previously passed a *directory* (`deploy . synthetic-cx/`).
 # `cmd_deploy` only recognises trailing arguments that are existing *files* with a
@@ -6838,7 +6866,7 @@ fi # LDM-#1975 end section: boundary (2 of 2)
 # database and shared search. Each of these boots or rebuilds another stack,
 # which is where most of the suite's wall-clock time goes.
 if section_enabled extras; then
-progress_phase 68 "Portal patch overlay"
+progress_phase 61 "Portal patch overlay"
 echo ">> Verifying Portal Patch Overlay (#1264)..."
 # The patch JAR is SYNTHETIC and deliberately inert. It is a valid OSGi bundle
 # -- unique Bundle-SymbolicName, no Import-Package, no Export-Package, no
@@ -6971,7 +6999,7 @@ else
     exit 1
 fi
 
-progress_phase 72 "Naming, shared modes and labels"
+progress_phase 65 "Naming, shared modes and labels"
 echo ">> Verifying non-ASCII project naming (#1307 / #1308 / #1321)..."
 # Design intent: the project metadata records the name the user chose,
 # VERBATIM, while Docker receives a transcoded ASCII name. Both halves are
@@ -7956,7 +7984,7 @@ fi
 #
 # Measured on macOS/Colima 2026-10-13: the package is ~1 GB and takes about a
 # minute; import, restore and boot about four more.
-progress_phase 78 ".ldmp round trip"
+progress_phase 68 ".ldmp round trip"
 echo ">> Verifying a .ldmp round trip: pack, import, boot, serve (LDM-#2131)..."
 ROUNDTRIP_PORT=$((TEST_PORT + 6))
 ROUNDTRIP_OK=true
@@ -8534,7 +8562,7 @@ else
     ROUNDTRIP_HOSTS_FILE="/etc/hosts"
 fi
 if [ "$ROUNDTRIP_OK" = true ] && [ "$ROUNDTRIP_BOOTED" = true ]; then
-    progress_phase 94 "Custom host with SSL"
+    progress_phase 96 "Custom host with SSL"
     echo ">> Verifying a custom host name with SSL on the copy (LDM-#2610)..."
     if ! command -v mkcert >/dev/null 2>&1; then
         echo "⚠️  SKIPPED (not run): mkcert is not installed, so a host with SSL cannot be served. LDM-#2610's SSL check was NOT evaluated. This is not a pass." | tee -a "$RESULTS_FILE_TMP"
@@ -8661,7 +8689,7 @@ fi # LDM-#1975 end section: extras
 
 
 # Final
-progress_phase 97 "Final status"
+progress_phase 98 "Final status"
 log_and_run "Checking Status" "$LDM_CMD" -y status
 
 # Clean up any potential orphans from the run
