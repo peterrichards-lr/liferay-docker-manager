@@ -773,8 +773,8 @@ def get_parser():  # noqa: PLR0915
         "--jvm-tiered-stop-at-level",
         choices=["true", "false"],
         help=(
-            "Force -XX:TieredStopAtLevel=1 on or off. Off by default; --lean "
-            "turns it on. It reduces the JVM code cache from 240MB to 48MB "
+            "Force -XX:TieredStopAtLevel=1 on or off. Off by default, "
+            "including under --lean. It reduces the JVM code cache from 240MB to 48MB "
             "(see docs/reference/tuning.md)"
         ),
     )

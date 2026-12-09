@@ -322,8 +322,8 @@ Force \fB\-XX:TieredStopAtLevel=1\fR on or off. It takes \fItrue\fR or
 \fIfalse\fR, not a compiler level. It is off by default: the faster-startup
 benefit it was originally added for did not reproduce under measurement, while
 its cost did: the flag drops the JVM code cache from 240MB to 48MB. The
-default was removed in LDM\-#1464. \fB\-\-lean\fR still sets it, trading
-throughput for footprint on purpose.
+default was removed in LDM\-#1464, and \fB\-\-lean\fR stopped setting it in
+LDM\-#2669.
 .TP
 \fB\-\-jvm\-args\fR \fIARGS\fR
 Replace the computed JVM arguments wholesale. Prefer the individual flags
