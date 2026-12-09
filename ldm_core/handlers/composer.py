@@ -1595,7 +1595,7 @@ class ComposerService:
             if ext.get("deploy") and ext.get("is_service"):
                 ext_id = ext.get("id")
                 if ext_id:
-                    svc_id = f"{project_name}-{ext_id}"
+                    svc_id = self.extension_service_id(project_name, ext_id)
                     ms_port = self._resolve_container_port(ext)
                     env_key = f"LIFERAY_ROUTES_CLIENT_EXTENSION_{ext_id.replace('-', '_').upper()}"
                     liferay_env.append(f"{env_key}=http://{svc_id}:{ms_port}")
@@ -2453,6 +2453,26 @@ class ComposerService:
     LXC_ROUTES_MOUNT = "/etc/liferay/lxc/routes"
 
     @staticmethod
+    def extension_service_id(project_name, ext_id):
+        """The compose service and container name of a microservice extension.
+
+        Also its DNS name on ``liferay-net``, which is how Liferay reaches it:
+        the routes variable uses it, and LDM-#2601 writes ``<this>:<port>``
+        into a headless-server OAuth config, so the scanner and the composer
+        must agree on it.
+        """
+        return f"{project_name}-{ext_id}"
+
+    @classmethod
+    def extension_service_host(cls, meta, root_dir, ext_id, ext_info):
+        """``<project>-<id>:<port>``: the extension's address inside Docker."""
+        from ldm_core.utils import sanitize_id
+
+        project = sanitize_id(meta.get("container_name") or Path(root_dir).name)
+        port = cls._resolve_container_port(ext_info)
+        return f"{cls.extension_service_id(project, ext_id)}:{port}"
+
+    @staticmethod
     def _resolve_container_port(ext):
         """The port INSIDE the extension's container, never None.
 
@@ -2767,7 +2787,7 @@ class ComposerService:
         for ext in extensions:
             if ext.get("deploy") and ext.get("is_service"):
                 ext_id = ext.get("id")
-                svc_id = f"{project_name}-{ext_id}"
+                svc_id = self.extension_service_id(project_name, ext_id)
 
                 self._announce_name_split(ext, ext_id, host_name)
                 ms_port = self._resolve_container_port(ext)

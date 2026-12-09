@@ -117,9 +117,29 @@ def _rewrite_oauth_urls_in_zip(  # noqa: C901, PLR0912, PLR0915
     host_name: str,
     ext_name: str,
     root_dir: Path | None = None,
+    ext_id: str | None = None,
+    service_host: str | None = None,
 ):
+    """Point an OAuth client extension's URLs at addresses that answer.
+
+    LDM-#2601, two corrections:
+
+    - The public name is the LCP id (``ext_id``), because that is the host
+      Traefik routes (``composer.py``, ``Host(`<id>.<host>`)``). The folder
+      name (``ext_name``) gave ``ecopulse-headless-auth.e2e.localhost``, a 404,
+      where ``ecopulseheadlessauth.e2e.localhost`` answered 200. The resolved
+      port is also saved under ``port_<id>``, so the folder name missed it.
+    - Liferay calls a headless-server extension at its ``homePageURL`` plus
+      the action's resource path (``PortalCatapultImpl._getLocation``). From
+      inside the Liferay container the public name resolves to Liferay itself,
+      so a headless-server block gets the extension's container on
+      ``liferay-net`` instead: ``service_host`` (``<project>-<id>:<port>``)
+      over http. A user-agent block is called by a browser, so it keeps the
+      public URL, as do the redirect URIs.
+    """
     if not host_name:
         return
+    public_name = ext_id or ext_name
 
     import tempfile
 
@@ -150,16 +170,24 @@ def _rewrite_oauth_urls_in_zip(  # noqa: C901, PLR0912, PLR0915
         if ssl_enabled:
             external_url = "https://localhost"
         else:
-            port = meta.get(f"port_{ext_name}") or "8080"
+            port = meta.get(f"port_{public_name}") or "8080"
             external_url = f"http://localhost:{port}"
     elif ssl_enabled:
-        external_url = f"https://{ext_name}.{host_name}"
+        external_url = f"https://{public_name}.{host_name}"
     else:
-        port = meta.get(f"port_{ext_name}")
+        port = meta.get(f"port_{public_name}")
         if port and port not in ["80", "443", 80, 443]:
-            external_url = f"http://{ext_name}.{host_name}:{port}"
+            external_url = f"http://{public_name}.{host_name}:{port}"
         else:
-            external_url = f"http://{ext_name}.{host_name}"
+            external_url = f"http://{public_name}.{host_name}"
+
+    # An address LDM wrote on an earlier run (the folder-name host before
+    # LDM-#2601) is corrected too, not only one still on localhost.
+    def rewritable(value: str) -> bool:
+        return "localhost" in value or f".{host_name}" in value
+
+    old_host = f"{ext_name}.{host_name}"
+    new_host = f"{public_name}.{host_name}"
 
     modified = False
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -210,18 +238,33 @@ def _rewrite_oauth_urls_in_zip(  # noqa: C901, PLR0912, PLR0915
 
             for _key, block in data.items():
                 if isinstance(block, dict) and block.get("type") in _OAUTH_BLOCK_TYPES:
+                    internal = (
+                        service_host is not None
+                        and block.get("type") == "oAuthApplicationHeadlessServer"
+                    )
+                    if internal:
+                        want_address = str(service_host)
+                        want_scheme = "http"
+                        want_home = f"http://{service_host}"
+                    else:
+                        want_address = new_host
+                        want_scheme = protocol
+                        want_home = external_url
+
                     service_address = block.get(".serviceAddress", "")
-                    if "localhost" in service_address:
-                        block[".serviceAddress"] = f"{ext_name}.{host_name}"
+                    if rewritable(service_address) and service_address != want_address:
+                        block[".serviceAddress"] = want_address
                         modified = True
 
-                    if block.get(".serviceScheme") == "http" and protocol == "https":
-                        block[".serviceScheme"] = "https"
-                        modified = True
+                    scheme = block.get(".serviceScheme")
+                    if scheme in ("http", "https") and scheme != want_scheme:
+                        if internal or want_scheme == "https":
+                            block[".serviceScheme"] = want_scheme
+                            modified = True
 
                     hp_url = block.get("homePageURL", "")
-                    if "localhost" in hp_url:
-                        block["homePageURL"] = external_url
+                    if rewritable(hp_url) and hp_url != want_home:
+                        block["homePageURL"] = want_home
                         modified = True
 
                     redirects = block.get("redirectURIs", [])
@@ -229,6 +272,8 @@ def _rewrite_oauth_urls_in_zip(  # noqa: C901, PLR0912, PLR0915
                         new_redirects = []
                         for uri in redirects:
                             new_uri = _rewrite_localhost(uri, external_url)
+                            if old_host != new_host:
+                                new_uri = new_uri.replace(old_host, new_host)
                             new_redirects.append(new_uri)
                             if new_uri != uri:
                                 modified = True
@@ -237,29 +282,28 @@ def _rewrite_oauth_urls_in_zip(  # noqa: C901, PLR0912, PLR0915
                     ts = block.get("typeSettings", [])
                     if isinstance(ts, list):
                         for i, setting in enumerate(ts):
-                            if (
-                                setting.startswith(".serviceAddress=")
-                                and "localhost" in setting
+                            key, _, value = setting.partition("=")
+                            if key == ".serviceAddress" and rewritable(value):
+                                wanted = f".serviceAddress={want_address}"
+                            elif key == ".serviceScheme" and value in (
+                                "http",
+                                "https",
                             ):
-                                ts[i] = f".serviceAddress={ext_name}.{host_name}"
+                                keep = not internal and want_scheme == "http"
+                                wanted = (
+                                    setting if keep else f".serviceScheme={want_scheme}"
+                                )
+                            elif key == "homePageURL" and rewritable(value):
+                                wanted = f"homePageURL={want_home}"
+                            elif "redirectURIs=" in setting and rewritable(setting):
+                                wanted = _rewrite_localhost(setting, external_url)
+                                if old_host != new_host:
+                                    wanted = wanted.replace(old_host, new_host)
+                            else:
+                                continue
+                            if wanted != setting:
+                                ts[i] = wanted
                                 modified = True
-                            elif (
-                                setting.startswith(".serviceScheme=")
-                                and protocol == "https"
-                            ):
-                                ts[i] = ".serviceScheme=https"
-                                modified = True
-                            elif (
-                                setting.startswith("homePageURL=")
-                                and "localhost" in setting
-                            ):
-                                ts[i] = f"homePageURL={external_url}"
-                                modified = True
-                            elif "redirectURIs=" in setting and "localhost" in setting:
-                                new_setting = _rewrite_localhost(setting, external_url)
-                                if new_setting != setting:
-                                    ts[i] = new_setting
-                                    modified = True
 
             if "localhost" not in external_url:
                 stranded = _urls_left_on_localhost(data)
