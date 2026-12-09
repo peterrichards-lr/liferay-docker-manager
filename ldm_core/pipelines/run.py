@@ -1088,6 +1088,34 @@ class ConfigResolutionStage(PipelineStage):
 
         return tag, is_portal
 
+    @staticmethod
+    def _stored_jvm_args(manager, project_meta):
+        """The JVM string to reuse, or None to resolve it afresh (LDM-#2670).
+
+        The first run persists the resolved string as `jvm_args` in meta, and
+        a later run reused it, so the `--jvm-*` tuning flags only ever applied
+        when a project was created. On an existing project they were dropped
+        without a word.
+
+        `--jvm-args` still replaces everything. Otherwise, a tuning flag on
+        this command line means the stored string is out of date: return None,
+        so the caller resolves through the tuning cascade, where the flag is
+        the most specific layer. Without a flag the stored string is kept, as
+        before, so a project keeps the tuning it was created with.
+        """
+        explicit = getattr(manager.args, "jvm_args", None)
+        if explicit:
+            return explicit
+        stored = project_meta.get("jvm_args")
+        from ldm_core.handlers.composer import ComposerService
+
+        flags = ComposerService.cli_tuning_flags(manager.args) if stored else []
+        if flags:
+            names = ", ".join("--" + key.replace("_", "-") for key in flags)
+            UI.info(f"Recalculating the JVM arguments for {names}.")
+            return None
+        return stored
+
     # Where a linked workspace's `gradle.properties` can be, in preference
     # order. An LCP repository nests the Gradle workspace under `liferay/`;
     # `cmd_set_version` (workspace/versioning.py) already probes both shapes
@@ -1649,9 +1677,7 @@ class ConfigResolutionStage(PipelineStage):
                 )
             project_meta["archetype"] = archetype_name
 
-        jvm_args = getattr(manager.args, "jvm_args", None) or project_meta.get(
-            "jvm_args"
-        )
+        jvm_args = self._stored_jvm_args(manager, project_meta)
         port_val = getattr(manager.args, "port", None) or project_meta.get(
             "port", manager.defaults.get("port")
         )

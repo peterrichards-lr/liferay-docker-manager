@@ -268,6 +268,20 @@ class ComposerService:
         "jvm_tiered_stop_at_level": "tiered_stop_at_level",
     }
 
+    @classmethod
+    def cli_tuning_flags(cls, args):
+        """The `--jvm-*` tuning flags given on this command line (LDM-#2670).
+
+        Returns their config keys in cascade order. Argparse leaves an unpassed
+        flag as None; anything that is not a scalar (a test double's Mock) is
+        treated as not passed, the same rule `_tuning_value` applies.
+        """
+        return [
+            key
+            for key in cls._TUNING_CONFIG_KEYS
+            if isinstance(getattr(args, key, None), (str, int, bool))
+        ]
+
     def get_default_jvm_args(self, target_name=None):
         """Calculates recommended JVM arguments based on available host and Docker RAM.
 
