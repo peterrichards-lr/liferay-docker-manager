@@ -54,7 +54,8 @@ class TheSiteInitializerWait(_Wait):
                 self.manager, self.root, {"container_name": "p"}, 0, 2, timeout=300
             )
         self.assertFalse(done)
-        self.assertIn("did not finish within 300s", warning.call_args.args[0])
+        # LDM-#2659 added warnings after this one; it is still the first.
+        self.assertIn("did not finish within 300s", warning.call_args_list[0].args[0])
         self.assert_every_docker_call_was_bounded()
 
 

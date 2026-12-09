@@ -571,14 +571,76 @@ def wait_for_batch_imports(
 #: came 29s BEFORE ``STARTED ecopulsesiteinitializer`` on one boot and after it
 #: on another.
 _SITE_INITIALIZED = re.compile(
-    r"BundleSiteInitializer\b[^\]]*\]\s*Initialized .+? for group \d+ in \d+ ms"
+    r"BundleSiteInitializer\b[^\]]*\]\s*Initialized (.+?) for group (\d+) in \d+ ms"
+)
+#: The line it logs when it starts on a site (same build)::
+#:
+#:   ... [BundleSiteInitializer:536] Initializing EcoPulse Smart City for group 34906
+_SITE_INITIALIZING = re.compile(
+    r"BundleSiteInitializer\b[^\]]*\]\s*Initializing (.+?) for group (\d+)\s*$",
+    re.MULTILINE,
 )
 SITE_INITIALIZER_WAIT_SECONDS = 300
+
+#: LDM-#2659: Tomcat's main class, which ``jcmd`` accepts in place of a PID.
+#: The image has ``jcmd`` (``/usr/bin/jcmd``) but no ``ps`` or ``pgrep``, so
+#: the PID could not be looked up any other way. Measured on
+#: ``liferay/dxp:2026.q1.14-lts`` and ``2026.q4.0``: ``jcmd -l`` lists
+#: ``55 org.apache.catalina.startup.Bootstrap start``.
+_PORTAL_MAIN_CLASS = "org.apache.catalina.startup.Bootstrap"
+THREAD_DUMP_MARKER = "Full thread dump"
 
 
 def initialized_sites(log: str) -> int:
     """How many ``Initialized <site> for group <id> in <n> ms`` lines ``log`` holds."""
     return len(_SITE_INITIALIZED.findall(log))
+
+
+def unfinished_sites(log: str) -> list[str]:
+    """Sites ``log`` shows initialisation starting for but never finishing.
+
+    LDM-#2659: a samples boot on v2.27.2 had EcoPulse stop part-way through its
+    import with no error logged, and the timeout said only ``(1 of 2)``.
+    """
+    finished = {(m.group(1), m.group(2)) for m in _SITE_INITIALIZED.finditer(log)}
+    stalled: list[str] = []
+    for m in _SITE_INITIALIZING.finditer(log):
+        name = m.group(1).strip()
+        if (name, m.group(2)) not in finished and name not in stalled:
+            stalled.append(name)
+    return stalled
+
+
+def capture_thread_dump(manager: Any, project_meta: dict, root: Path) -> Path | None:
+    """Write a thread dump of the portal JVM to ``<root>/logs``. LDM-#2659.
+
+    Taken with ``jcmd`` inside the container rather than ``docker kill
+    --signal=QUIT``: PID 1 is ``tini`` running the entrypoint script, and a
+    signal that reaches a shell instead of the JVM could stop the container.
+    Returns the file written, or None if no dump could be taken.
+    """
+    prefix, container = _portal_container(project_meta, root)
+    try:
+        out = manager.run_command(
+            [*prefix, "exec", container, "jcmd", _PORTAL_MAIN_CLASS, "Thread.print"],
+            check=False,
+            capture_output=True,
+            merge_stderr=True,
+            timeout=DOCKER_READ_TIMEOUT,
+        )
+    except Exception:
+        return None
+    if not isinstance(out, str) or THREAD_DUMP_MARKER not in out:
+        return None
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    try:
+        log_dir = Path(root) / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        path = log_dir / f"ldm-thread-dump-{stamp}.txt"
+        path.write_text(out, encoding="utf-8")
+    except OSError:
+        return None
+    return path
 
 
 def wait_for_site_initializers(
@@ -589,6 +651,7 @@ def wait_for_site_initializers(
     count: int,
     timeout: float | None = None,
     poll: float = BATCH_POLL_SECONDS,
+    deployed: Sequence[str] = (),
 ) -> bool:
     """Wait for ``count`` more sites to finish initialising. LDM-#2587.
 
@@ -609,12 +672,44 @@ def wait_for_site_initializers(
         if done >= count:
             return True
         if time.monotonic() >= deadline:
-            UI.warning(
-                f"Site initializer(s) did not finish within {int(timeout)}s "
-                f"({max(done, 0)} of {count}); applying fragment overrides anyway."
+            _report_site_initializer_timeout(
+                manager, root, project_meta, log, timeout, done, count, deployed
             )
             return False
         time.sleep(poll)
+
+
+def _report_site_initializer_timeout(
+    manager: Any,
+    root: Path,
+    project_meta: dict,
+    log: str,
+    timeout: float,
+    done: int,
+    count: int,
+    deployed: Sequence[str],
+) -> None:
+    """Say which site is missing, and keep a thread dump of why. LDM-#2659."""
+    UI.warning(
+        f"Site initializer(s) did not finish within {int(timeout)}s "
+        f"({max(done, 0)} of {count}); applying fragment overrides anyway."
+    )
+    stalled = unfinished_sites(log)
+    if stalled:
+        UI.warning(
+            "Started initialising but never finished: " + ", ".join(stalled) + "."
+        )
+    if len(stalled) < count - max(done, 0):
+        what = f" (deployed: {', '.join(deployed)})" if deployed else ""
+        UI.warning(
+            f"{count - max(done, 0) - len(stalled)} site initializer(s) never "
+            f"started initialising{what}."
+        )
+    dump = capture_thread_dump(manager, project_meta, root)
+    if dump is not None:
+        UI.info(f"Thread dump of the portal saved to {dump}")
+    else:
+        UI.warning("Could not take a thread dump of the portal (jcmd failed).")
 
 
 def deploy_pending(
@@ -694,7 +789,9 @@ def deploy_pending(
             f"Waiting for {len(deployed)} site initializer(s) to finish before "
             "applying fragment overrides..."
         )
-        wait_for_site_initializers(manager, root, project_meta, baseline, len(deployed))
+        wait_for_site_initializers(
+            manager, root, project_meta, baseline, len(deployed), deployed=deployed
+        )
     return deployed_batches + deployed
 
 
