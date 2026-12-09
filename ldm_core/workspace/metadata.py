@@ -804,6 +804,10 @@ def _process_built_cx_zips(  # noqa: C901
                             host_name,
                             item.stem.lower().replace("_", "-"),
                             root_dir,
+                            ext_id=ext_id,
+                            service_host=_service_host(
+                                meta, root_dir, ext_id, ext_info, is_service
+                            ),
                         )
 
                     extensions.append(
@@ -829,6 +833,18 @@ def _process_built_cx_zips(  # noqa: C901
                     )
         except Exception as e:
             UI.error(f"Failed to process {item.name}: {e}")
+
+
+def _service_host(meta, root_dir, ext_id, ext_info, is_service):
+    """Where Liferay reaches this extension, or None if it runs no container.
+
+    LDM-#2601: only a microservice has a container on ``liferay-net`` to call.
+    """
+    if not is_service:
+        return None
+    from ldm_core.handlers.composer import ComposerService
+
+    return ComposerService.extension_service_host(meta, root_dir, ext_id, ext_info)
 
 
 def _process_existing_cx_folders(
@@ -877,6 +893,10 @@ def _process_existing_cx_folders(
                         host_name,
                         item.name.lower().replace("_", "-"),
                         root_dir,
+                        ext_id=ext_id,
+                        service_host=_service_host(
+                            meta, root_dir, ext_id, ext_info, is_service
+                        ),
                     )
 
             existing = next((e for e in extensions if e["id"] == entry["id"]), None)

@@ -162,7 +162,17 @@ class WorkspaceService(BaseHandler):
 
         return _ensure_stopped(self, project_name, project_path)
 
-    def _rewrite_oauth_urls_in_zip(self, zip_path, host_name, ext_name, root_dir=None):
+    def _rewrite_oauth_urls_in_zip(
+        self,
+        zip_path,
+        host_name,
+        ext_name,
+        root_dir=None,
+        ext_id=None,
+        service_host=None,
+    ):
         from ldm_core.workspace.utils import _rewrite_oauth_urls_in_zip
 
-        return _rewrite_oauth_urls_in_zip(self, zip_path, host_name, ext_name, root_dir)
+        return _rewrite_oauth_urls_in_zip(
+            self, zip_path, host_name, ext_name, root_dir, ext_id, service_host
+        )

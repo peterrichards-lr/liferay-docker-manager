@@ -103,6 +103,22 @@ reachable URL while importing the zip, and bumps `buildTimestamp` so Liferay
 re-evaluates the extension instead of reusing what a restored snapshot
 database already holds.
 
+Where each URL points depends on who calls it
+([LDM-#2601](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2601)):
+
+| Block | Called by | `.serviceAddress` / `homePageURL` |
+|---|---|---|
+| `oAuthApplicationHeadlessServer` (a microservice) | Liferay, for object and workflow actions | the extension's container on `liferay-net`: `<project>-<LCP id>:<port>` over `http` |
+| `oAuthApplicationUserAgent` | a browser | the public host Traefik routes: `<LCP id>.<host>` |
+
+Liferay calls a headless server at its `homePageURL` plus the action's path.
+Inside the Liferay container the public host resolves to Liferay itself, so the
+container address is the only one that answers there. Redirect URIs are always
+public, because the browser follows them. The public host uses the extension's
+LCP id, not its folder name: Traefik routes `ecopulseheadlessauth.<host>`, and
+`ecopulse-headless-auth.<host>` answered 404. An address an older LDM wrote
+with the folder name is corrected on the next run.
+
 Both forms are rewritten -- `http://localhost:8080/callback` and
 `http://localhost/callback` alike. Only the `localhost` **origin** is
 replaced, so a host that merely contains the label, such as
