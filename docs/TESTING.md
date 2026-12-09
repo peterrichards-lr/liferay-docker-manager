@@ -372,6 +372,22 @@ The percentages are each phase's average share of the six v2.27.2-pre.6 runs
 run, so the bar moves slowly through both. When the phases change, re-tune the
 percentages from these timings.
 
+Guardrails is about 40 independent checks, so the report also times each of
+them, in run order (LDM-#2662). A check runs from its `>> Verifying ...`
+heading to the next heading, or to the next phase:
+
+```text
+Guardrails check timings (LDM-#2662):
+    0m07s  Verifying Dev Guardrails
+    4m03s  Verifying Sudo Guard (Behavioral)
+  ...
+```
+
+A new Guardrails check prints its heading with `check_step "Verifying ..."`
+in the bash script and `Start-Check "Verifying ..."` in the PowerShell one,
+not with `echo` or `Write-Host`. A test fails on a bare heading, because the
+check would silently go missing from this list.
+
 ### Disk accounting
 
 Every run reports what it cost (LDM-#1438):

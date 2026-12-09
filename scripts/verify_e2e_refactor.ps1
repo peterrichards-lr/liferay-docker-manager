@@ -449,6 +449,7 @@ function Set-ProgressPhase {
     $script:ProgressPct = $Percent
     $script:ProgressLabel = $Label
     [void]$script:ProgressLog.Add([pscustomobject]@{ Start = Get-Date; Percent = $Percent; Label = $Label })
+    Close-Check
     Show-Progress
 }
 function Complete-Progress {
@@ -456,6 +457,39 @@ function Complete-Progress {
     $ProgressPreference = "Continue"
     Write-Progress -Id 2650 -Activity "LDM verification" -Completed
     $script:ProgressShown = $false
+}
+# LDM-#2662: the Guardrails phase is about a quarter of a run, and its phase
+# timing cannot say which of its ~40 checks takes the time. Start-Check prints
+# a check's ">> ..." heading and records when it began; the next heading, or
+# the next milestone, ends it. Kept in step with the bash twin's check_step.
+$script:CheckLog = New-Object System.Collections.ArrayList
+function Start-Check {
+    param([string]$Label)
+    [void]$script:CheckLog.Add([pscustomobject]@{ Start = Get-Date; Label = $Label })
+    Write-Host ">> $Label..."
+}
+function Close-Check {
+    $n = $script:CheckLog.Count
+    if ($n -gt 0 -and $script:CheckLog[$n - 1].Label) {
+        [void]$script:CheckLog.Add([pscustomobject]@{ Start = Get-Date; Label = "" })
+    }
+}
+# The "Guardrails check timings" footer, in run order.
+function Get-CheckTimings {
+    $n = $script:CheckLog.Count
+    if ($n -eq 0) { return @() }
+    $lines = @("", "Guardrails check timings (LDM-#2662):")
+    $now = Get-Date
+    for ($i = 0; $i -lt $n; $i++) {
+        $entry = $script:CheckLog[$i]
+        # An empty label is the end marker a milestone wrote.
+        if (-not $entry.Label) { continue }
+        if ($i + 1 -lt $n) { $next = $script:CheckLog[$i + 1].Start } else { $next = $now }
+        $took = $next - $entry.Start
+        $lines += ("  {0,3}m{1:D2}s  {2}" -f [int][math]::Floor($took.TotalMinutes),
+            $took.Seconds, $entry.Label)
+    }
+    return $lines
 }
 # The "Phase timings" footer: each milestone and how long the run spent in it.
 function Get-ProgressTimings {
@@ -3867,7 +3901,7 @@ try {
         $script:ORIGINAL_SSL_PORT = $env:LDM_SSL_PORT
     }
 
-    Write-Host ">> Verifying Custom SSL Port & Recreate..."
+    Start-Check "Verifying Custom SSL Port & Recreate"
     # LDM-#2136: resolved immediately before the check, not at the top of the
     # run -- the image pulls sit in between, and a port free then can be taken
     # by now.
@@ -3887,7 +3921,7 @@ try {
 
 
     # 2. Guardrails
-    Write-Host ">> Verifying Dev Guardrails..."
+    Start-Check "Verifying Dev Guardrails"
     $env:CI = "true"
     $res = & $LDM_CMD system version --bump patch 2>&1
     $env:CI = "false"
@@ -3901,7 +3935,7 @@ try {
     # LDM-#2477: 'ldm dev-setup --help' must print usage and exit 0 -- help,
     # not a setup run. Run from an empty temp dir, which must still be empty
     # afterwards. Parity with the bash half.
-    Write-Host ">> Verifying 'ldm dev-setup --help' prints usage (LDM-#2477)..."
+    Start-Check "Verifying 'ldm dev-setup --help' prints usage (LDM-#2477)"
     $devSetupHelpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ldm-dev-setup-help-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $devSetupHelpDir -Force | Out-Null
     Push-Location $devSetupHelpDir
@@ -3925,7 +3959,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying the cascading-default write guard (LDM-#1651)..."
+    Start-Check "Verifying the cascading-default write guard (LDM-#1651)"
     $cascadingGuard = Test-CascadingDefaultGuard -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
     if ($cascadingGuard.Ok) {
         Write-Verdict $cascadingGuard.Message
@@ -3934,7 +3968,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying config reset-all and revert (LDM-#1853/#1854)..."
+    Start-Check "Verifying config reset-all and revert (LDM-#1853/#1854)"
     $configRevert = Test-ConfigResetAndRevert -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
     if ($configRevert.Ok) {
         Write-Verdict $configRevert.Message
@@ -3943,7 +3977,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying 'ldm config' answers from the store that decides (LDM-#2174)..."
+    Start-Check "Verifying 'ldm config' answers from the store that decides (LDM-#2174)"
     $configStore = Test-ConfigAnswersFromTheDecidingStore -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
     if ($configStore.Ok) {
         Write-Verdict $configStore.Message
@@ -3952,7 +3986,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying the offline slice of 'ldm ai' (LDM-#2138)..."
+    Start-Check "Verifying the offline slice of 'ldm ai' (LDM-#2138)"
     $aiOffline = Test-AiOffline -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
     if ($aiOffline.Ok) {
         Write-Verdict $aiOffline.Message
@@ -3961,7 +3995,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying SSL renewal re-issues into the documented directory (LDM-#1958)..."
+    Start-Check "Verifying SSL renewal re-issues into the documented directory (LDM-#1958)"
     $sslRenew = Test-SslRenewalReissues -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
     if ($sslRenew.Ok) {
         Write-Verdict $sslRenew.Message
@@ -3970,7 +4004,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying --mac-address is persisted (LDM-#1759/#1771)..."
+    Start-Check "Verifying --mac-address is persisted (LDM-#1759/#1771)"
     $macPin = Test-MacAddressPersisted -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
     if ($macPin.Ok) {
         Write-Verdict $macPin.Message
@@ -3979,7 +4013,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying the MAC pin's refusal fires (LDM-#1798/#1808)..."
+    Start-Check "Verifying the MAC pin's refusal fires (LDM-#1798/#1808)"
     $macRefusal = Test-MacPinRefusal -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
     if ($macRefusal.Ok) {
         Write-Verdict $macRefusal.Message
@@ -3988,7 +4022,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying containers-removed-volumes-intact end-to-end (LDM-#1870/#1873)..."
+    Start-Check "Verifying containers-removed-volumes-intact end-to-end (LDM-#1870/#1873)"
     $notCreated = Test-ContainersRemovedVolumesIntact -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
     if ($notCreated.Ok) {
         Write-Verdict $notCreated.Message
@@ -3997,7 +4031,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying the stop hint and the start confirmation (LDM-#1937)..."
+    Start-Check "Verifying the stop hint and the start confirmation (LDM-#1937)"
     $stopHint = Test-StopHintAndStartConfirmation -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
     if ($stopHint.Ok) {
         Write-Verdict $stopHint.Message
@@ -4006,7 +4040,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying a local --delete stays local (LDM-#2077)..."
+    Start-Check "Verifying a local --delete stays local (LDM-#2077)"
     $localDel = Test-LocalDeleteStaysLocal -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
     if ($localDel.Ok) {
         Write-Verdict $localDel.Message
@@ -4015,7 +4049,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying a node-targeted --delete announces and degrades (LDM-#2080)..."
+    Start-Check "Verifying a node-targeted --delete announces and degrades (LDM-#2080)"
     $nodeDel = Test-NodeDeleteAnnouncesAndDegrades -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
     if ($nodeDel.Ok) {
         Write-Verdict $nodeDel.Message
@@ -4024,7 +4058,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying LDM_BRINGUP_TIMEOUT is read by the binary (LDM-#2064)..."
+    Start-Check "Verifying LDM_BRINGUP_TIMEOUT is read by the binary (LDM-#2064)"
     $bringupTmo = Test-BringupTimeoutIsReadByTheBinary -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
     if ($bringupTmo.Ok) {
         Write-Verdict $bringupTmo.Message
@@ -4034,7 +4068,7 @@ try {
     }
 
     # --- LDM-#2109: the search-wipe guard (LDM-#2083) -----------------------
-    Write-Host ">> Verifying the search wipe is guarded (LDM-#2083/#2109)..."
+    Start-Check "Verifying the search wipe is guarded (LDM-#2083/#2109)"
     $searchWipe = Test-SearchWipeGuard -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
     if ($searchWipe.Ok) {
         Write-Verdict $searchWipe.Message
@@ -4044,7 +4078,7 @@ try {
     }
     # --- end LDM-#2109 ------------------------------------------------------
 
-    Write-Host ">> Verifying --force is not an always-firing positional (LDM-#1835)..."
+    Start-Check "Verifying --force is not an always-firing positional (LDM-#1835)"
     $forcePos = Test-ForceIsNotAPositional -LdmCmd $LDM_CMD
     if ($forcePos.Ok) {
         Write-Verdict $forcePos.Message
@@ -4053,7 +4087,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying --container is honoured and sanitised (LDM-#1836)..."
+    Start-Check "Verifying --container is honoured and sanitised (LDM-#1836)"
     $cname = Test-ContainerNameHonoured -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
     if ($cname.Ok) {
         Write-Verdict $cname.Message
@@ -4062,7 +4096,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying 'ldm guide' precedence output (LDM-#1824)..."
+    Start-Check "Verifying 'ldm guide' precedence output (LDM-#1824)"
     $guide = Test-GuidePrecedence -LdmCmd $LDM_CMD
     if ($guide.Ok) {
         Write-Verdict $guide.Message
@@ -4071,7 +4105,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying 'ldm init' accepts --tag-prefix (LDM-#2168)..."
+    Start-Check "Verifying 'ldm init' accepts --tag-prefix (LDM-#2168)"
     $initTagPrefix = Test-InitAcceptsTagPrefix -LdmCmd $LDM_CMD
     if ($initTagPrefix.Ok) {
         Write-Verdict $initTagPrefix.Message
@@ -4080,7 +4114,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying 'ldm config env -s <service>' refuses rather than writing to Liferay (LDM-#2384)..."
+    Start-Check "Verifying 'ldm config env -s <service>' refuses rather than writing to Liferay (LDM-#2384)"
     $envSvc = Test-ConfigEnvRefusesOtherService -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
     if ($envSvc.Ok) {
         Write-Verdict $envSvc.Message
@@ -4089,7 +4123,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying 'ldm doctor' warns on a missing OAuth ERC list (LDM-#2407)..."
+    Start-Check "Verifying 'ldm doctor' warns on a missing OAuth ERC list (LDM-#2407)"
     $ercDoctor = Test-DoctorWarnsMissingOAuthErcList -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
     if ($ercDoctor.Ok) {
         Write-Verdict $ercDoctor.Message
@@ -4098,7 +4132,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying the linked workspace path is recorded (LDM-#1684/#1689)..."
+    Start-Check "Verifying the linked workspace path is recorded (LDM-#1684/#1689)"
     $linkedWs = Test-LinkedWorkspacePath -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE -ProjectName $LINKED_WS_PROJECT
     if ($linkedWs.Ok) {
         Write-Verdict $linkedWs.Message
@@ -4107,7 +4141,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying Liferay Cloud workspace import (LDM-#1681)..."
+    Start-Check "Verifying Liferay Cloud workspace import (LDM-#1681)"
     $cloudImport = Test-CloudWorkspaceImport -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE -ProjectName $CLOUD_IMPORT_PROJECT -NoIdProjectName $CLOUD_NOID_PROJECT
     if ($cloudImport.Ok) {
         Write-Verdict $cloudImport.Message
@@ -4116,7 +4150,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying the workspace product-pin mismatch warning (LDM-#1658)..."
+    Start-Check "Verifying the workspace product-pin mismatch warning (LDM-#1658)"
     $productPin = Test-WorkspaceProductPin -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE -ProjectName $PRODUCT_PIN_PROJECT
     if ($productPin.Ok) {
         Write-Verdict $productPin.Message
@@ -4125,7 +4159,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying local .ldmp manifest verification (LDM-#1621)..."
+    Start-Check "Verifying local .ldmp manifest verification (LDM-#1621)"
     $ldmpRefusal = Test-LdmpManifestRefusal -LdmCmd $LDM_CMD -VenvPython $VENV_PYTHON -WorkDir $LDM_WORKSPACE -ProjectName $LDMP_REFUSAL_PROJECT
     if ($ldmpRefusal.Ok) {
         Write-Verdict $ldmpRefusal.Message
@@ -4139,7 +4173,7 @@ try {
     # because the two corruptions take different branches of read_meta -- the
     # one above fails in json.loads, this one has to be caught by the flat
     # parser -- so a single fixture cannot cover both.
-    Write-Host ">> Verifying the .ldmp manifest refusal on a saved HTTP error page (LDM-#1629)..."
+    Start-Check "Verifying the .ldmp manifest refusal on a saved HTTP error page (LDM-#1629)"
     $ldmpHtmlRefusal = Test-LdmpManifestRefusal -LdmCmd $LDM_CMD -VenvPython $VENV_PYTHON -WorkDir $LDM_WORKSPACE -ProjectName $LDMP_REFUSAL_PROJECT -Shape "html-error-page"
     if ($ldmpHtmlRefusal.Ok) {
         Write-Verdict $ldmpHtmlRefusal.Message
@@ -4148,7 +4182,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying a portless localhost OAuth redirect is rewritten (LDM-#2175)..."
+    Start-Check "Verifying a portless localhost OAuth redirect is rewritten (LDM-#2175)"
     $portless = Test-PortlessRedirectRewrite -LdmCmd $LDM_CMD -VenvPython $VENV_PYTHON -WorkDir $LDM_WORKSPACE -ProjectName $PORTLESS_PROJECT
     if ($portless.Ok) {
         Write-Verdict $portless.Message
@@ -4157,10 +4191,10 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying Sudo Guard (Behavioral)..."
+    Start-Check "Verifying Sudo Guard (Behavioral)"
     Write-Host "[WARNING]  Skipping behavioral Sudo Guard check (Sudo allowed in CI/Windows environment)."
 
-    Write-Host ">> Verifying System Tray (GUI)..."
+    Start-Check "Verifying System Tray (GUI)"
     $trayProcess = Start-Process -FilePath $LDM_CMD -ArgumentList "tray" -NoNewWindow -PassThru -RedirectStandardOutput "tray.log" -RedirectStandardError "tray_err.log"
     Start-Sleep -Seconds 5
     if (-not $trayProcess.HasExited) {
@@ -4179,7 +4213,7 @@ try {
         exit 1
     }
 
-    Write-Host ">> Verifying ldm doctor Dependency Integrity..."
+    Start-Check "Verifying ldm doctor Dependency Integrity"
     $doctorOut = & $LDM_CMD doctor --detailed --skip-project 2>&1
     $doctorStr = ($doctorOut -join "`n")
     if ($doctorStr -cmatch "Dependency Integrity") {
@@ -4196,7 +4230,7 @@ try {
         Write-Host "[WARNING] Skipping Dependency Integrity check (binary install - no requirements.txt found)."
     }
 
-    Write-Host ">> Verifying Project Collision Detection..."
+    Start-Check "Verifying Project Collision Detection"
     $colRes = & $LDM_CMD -y run "collision-test" --tag "2026.q1.4-lts" --port 8099 --no-wait --no-up --no-seed 2>&1
     # Check if collision-test directory exists
     if (-not (Test-Path "collision-test")) {
@@ -4233,7 +4267,7 @@ try {
     Invoke-Cleanup $LDM_CMD "-y rm collision-test --delete"
     if (Test-Path "collision-test") { Remove-Item -Recurse -Force "collision-test" }
 
-    Write-Host ">> Verifying Tag Validation Guardrail..."
+    Start-Check "Verifying Tag Validation Guardrail"
     $tagRes = & $LDM_CMD -y run "tag-val-test" --tag "invalid-tag" --port 8099 --no-wait --no-up --no-seed 2>&1
     if ($tagRes -cmatch "not listed in official Liferay releases") {
         Write-Verdict "[SUCCESS] Tag Validation Guardrail verified."
@@ -4245,11 +4279,11 @@ try {
     Invoke-Cleanup $LDM_CMD "-y rm tag-val-test --delete"
     if (Test-Path "tag-val-test") { Remove-Item -Recurse -Force "tag-val-test" }
 
-    Write-Host ">> Verifying Compute Target Management & Connectivity Probe..."
+    Start-Check "Verifying Compute Target Management & Connectivity Probe"
     Log-AndRun "Target List" $LDM_CMD "target ls"
     Log-AndRun "Target Status (Local)" $LDM_CMD "target status local"
 
-    Write-Host ">> Testing Target CRUD Cycle..."
+    Start-Check "Testing Target CRUD Cycle"
     Log-AndRun "Target Add (Mock Node)" $LDM_CMD "target add $TARGET_TEST_NODE --host 127.0.0.1"
     $targetLsRes = & $LDM_CMD target ls 2>&1
     if ($targetLsRes -cmatch $TARGET_TEST_NODE) {
@@ -4260,7 +4294,7 @@ try {
     }
     Log-AndRun "Target Remove (Mock Node)" $LDM_CMD "target rm $TARGET_TEST_NODE"
 
-    Write-Host ">> Testing Loopback Subnet Target Registration & Local Context Resolution..."
+    Start-Check "Testing Loopback Subnet Target Registration & Local Context Resolution"
     $loopbackNode = "loopback-node-${TEST_PORT}"
     Log-AndRun "Target Add (127.0.0.2 Loopback)" $LDM_CMD "target add $loopbackNode --host 127.0.0.2"
     $loopbackLsRes = & $LDM_CMD target ls 2>&1
@@ -4290,7 +4324,7 @@ try {
     # cross-platform script parity is a hard rule, see
     # .agents/skills/testing-and-ci/SKILL.md.
 
-    Write-Host ">> Verifying Remote Compute Node Announcement (LDM-#1341)..."
+    Start-Check "Verifying Remote Compute Node Announcement (LDM-#1341)"
     #
     # No remote node is needed. announce_remote_targets() (ldm_core/utils.py)
     # decides remoteness via DockerService.get_docker_cmd_prefix(), which
@@ -4384,7 +4418,7 @@ try {
         Write-Verdict "          Docker's connection helper cannot attempt a connection without"
         Write-Verdict "          one, so the assertion would measure the wrong thing (LDM-#1444)."
     } else {
-    Write-Host ">> Verifying Unreachable Node Diagnosis (LDM-#1345)..."
+    Start-Check "Verifying Unreachable Node Diagnosis (LDM-#1345)"
 
     $sshFailPort = [int](& $VENV_PYTHON -c "import socket; s = socket.socket(); s.bind(('127.0.0.1', 0)); print(s.getsockname()[1]); s.close()")
 
@@ -4432,7 +4466,7 @@ services:
     }
     Remove-Ldm1383Artifacts
 
-    Write-Host ">> Verifying Late Port Conflict Guidance (LDM-#1350)..."
+    Start-Check "Verifying Late Port Conflict Guidance (LDM-#1350)"
     #
     # The late check in ComposerStage fires when a port written into the
     # generated docker-compose.yml is taken by the time compose validation
@@ -4547,7 +4581,7 @@ services:
     $remoteHost = $env:LDM_TEST_REMOTE_HOST
     if (-not $remoteHost) { $remoteHost = $env:LDM_REMOTE_TARGET }
     if ($remoteHost) {
-        Write-Host ">> Probing Remote Compute Target ($remoteHost)..."
+        Start-Check "Probing Remote Compute Target ($remoteHost)"
         $remoteNodeName = "remote-${TARGET_TEST_NODE}"
         Log-AndRun "Target Add (Remote Host)" $LDM_CMD "target add $remoteNodeName --host $remoteHost"
         $remoteStatusOut = & $LDM_CMD target status $remoteNodeName 2>&1
@@ -4560,7 +4594,7 @@ services:
         & $LDM_CMD target rm $remoteNodeName > $null 2>&1
     }
 
-    Write-Host ">> Verifying Nightly and Master Build Flags..."
+    Start-Check "Verifying Nightly and Master Build Flags"
     $nightlyProj = "nightly-test-$TEST_PORT"
     & $LDM_CMD -y run $nightlyProj --nightly --port 8098 --no-wait --no-up > $null 2>&1
     $metaContent = Get-Content (Join-Path $nightlyProj "meta") -Raw 2>$null
@@ -8917,6 +8951,7 @@ except Exception as exc:
 
     # LDM-#2650: the phase timings go in the report, then the bar is cleared.
     foreach ($timingLine in (Get-ProgressTimings)) { Write-TrapNote $timingLine }
+    foreach ($timingLine in (Get-CheckTimings)) { Write-TrapNote $timingLine }
     Complete-Progress
 }
 

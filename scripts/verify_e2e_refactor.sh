@@ -418,6 +418,7 @@ progress_phase() {
     PROGRESS_PCT="$1"
     PROGRESS_LABEL="$2"
     PROGRESS_LOG+=("$(date +%s)|$1|$2")
+    check_close
     progress_draw
 }
 progress_end() {
@@ -433,6 +434,43 @@ progress_end() {
         exec 9>&-
         PROGRESS_FD_OPEN=false
     fi
+}
+# LDM-#2662: the Guardrails phase is about a quarter of a run, and its phase
+# timing cannot say which of its ~40 checks takes the time. check_step prints
+# a check's ">> ..." heading and records when it began; the next heading, or
+# the next milestone, ends it. `if` rather than `&&`: under `set -e` a false
+# test as a function's last command would end the run.
+CHECK_LOG=()
+check_step() {
+    CHECK_LOG+=("$(date +%s)|$1")
+    echo ">> $1..."
+}
+check_close() {
+    local n=${#CHECK_LOG[@]}
+    if [ "$n" -gt 0 ] && [ -n "${CHECK_LOG[$((n - 1))]#*|}" ]; then
+        CHECK_LOG+=("$(date +%s)|")
+    fi
+    return 0
+}
+# The "Guardrails check timings" footer, in run order.
+check_timings() {
+    local n=${#CHECK_LOG[@]} i start label next took
+    [ "$n" -gt 0 ] || return 0
+    echo ""
+    echo "Guardrails check timings (LDM-#2662):"
+    for ((i = 0; i < n; i++)); do
+        start="${CHECK_LOG[$i]%%|*}"
+        label="${CHECK_LOG[$i]#*|}"
+        # An empty label is the end marker a milestone wrote.
+        if [ -z "$label" ]; then continue; fi
+        if [ $((i + 1)) -lt "$n" ]; then
+            next="${CHECK_LOG[$((i + 1))]%%|*}"
+        else
+            next=$(date +%s)
+        fi
+        took=$((next - start))
+        printf '  %3dm%02ds  %s\n' "$((took / 60))" "$((took % 60))" "$label"
+    done
 }
 # The "Phase timings" footer: each milestone and how long the run spent in it.
 progress_timings() {
@@ -1202,6 +1240,7 @@ cleanup_test_projects() {
     # LDM-#2650: the phase timings go in the report, then the terminal row
     # is given back. Last, so the bar covered the teardown as well.
     progress_timings | while IFS= read -r line; do trap_report "$line"; done
+    check_timings | while IFS= read -r line; do trap_report "$line"; done
     progress_end
 }
 
@@ -1776,7 +1815,7 @@ case "$ORIGINAL_SSL_PORT" in
 esac
 export ORIGINAL_SSL_PORT
 
-echo ">> Verifying Custom SSL Port & Recreate..."
+check_step "Verifying Custom SSL Port & Recreate"
 # LDM-#2136: resolved immediately before the check, not at the top of the run
 # -- the image pulls sit in between, and a port free then can be taken by now.
 SSL_TEST_PORT=$(pick_free_port 8443)
@@ -1790,7 +1829,7 @@ fi
 
 
 # 2. Guardrails
-echo ">> Verifying Dev Guardrails..."
+check_step "Verifying Dev Guardrails"
 DEV_GUARD_OUT=$(env CI=true "$LDM_CMD" system version --bump patch 2>&1 || true)
 if echo "$DEV_GUARD_OUT" | grep -qE "Error: Developer utility requires LDM_DEV_MODE=true|Action restricted"; then
     report_ok "✅ Dev Guardrails verified."
@@ -1800,7 +1839,7 @@ fi
 
 # LDM-#2477: `ldm dev-setup --help` must print usage and exit 0 -- help, not a
 # setup run. Run from an empty temp dir, which must still be empty afterwards.
-echo ">> Verifying 'ldm dev-setup --help' prints usage (LDM-#2477)..."
+check_step "Verifying 'ldm dev-setup --help' prints usage (LDM-#2477)"
 DEV_SETUP_HELP_DIR=$(mktemp -d)
 DEV_SETUP_HELP_RC=0
 DEV_SETUP_HELP_OUT=$(cd "$DEV_SETUP_HELP_DIR" && "$LDM_CMD" dev-setup --help </dev/null 2>&1) || DEV_SETUP_HELP_RC=$?
@@ -2620,7 +2659,7 @@ verify_mac_address_persisted() {
     return 0
 }
 
-echo ">> Verifying the cascading-default write guard (LDM-#1651)..."
+check_step "Verifying the cascading-default write guard (LDM-#1651)"
 if CASCADING_GUARD_OUT=$(verify_cascading_default_guard "$LDM_CMD" "$LDM_WORKSPACE"); then
     report_ok "$CASCADING_GUARD_OUT"
 else
@@ -2628,7 +2667,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying config reset-all and revert (LDM-#1853/#1854)..."
+check_step "Verifying config reset-all and revert (LDM-#1853/#1854)"
 if CONFIG_REVERT_OUT=$(verify_config_reset_and_revert "$LDM_CMD" "$LDM_WORKSPACE"); then
     report_ok "$CONFIG_REVERT_OUT"
 else
@@ -2636,7 +2675,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying 'ldm config' answers from the store that decides (LDM-#2174)..."
+check_step "Verifying 'ldm config' answers from the store that decides (LDM-#2174)"
 if CONFIG_STORE_OUT=$(verify_config_answers_from_the_deciding_store "$LDM_CMD" "$LDM_WORKSPACE"); then
     report_ok "$CONFIG_STORE_OUT"
 else
@@ -2644,7 +2683,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying the offline slice of 'ldm ai' (LDM-#2138)..."
+check_step "Verifying the offline slice of 'ldm ai' (LDM-#2138)"
 if AI_OFFLINE_OUT=$(verify_ai_offline "$LDM_CMD" "$LDM_WORKSPACE"); then
     report_ok "$AI_OFFLINE_OUT"
 else
@@ -3962,7 +4001,7 @@ verify_ssl_renewal_reissues() {
     return 0
 }
 
-echo ">> Verifying SSL renewal re-issues into the documented directory (LDM-#1958)..."
+check_step "Verifying SSL renewal re-issues into the documented directory (LDM-#1958)"
 if SSLRENEW_OUT=$(verify_ssl_renewal_reissues "$LDM_CMD" "$LDM_WORKSPACE"); then
     report_ok "$SSLRENEW_OUT"
 else
@@ -3970,7 +4009,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying --mac-address is persisted (LDM-#1759/#1771)..."
+check_step "Verifying --mac-address is persisted (LDM-#1759/#1771)"
 if MAC_PIN_OUT=$(verify_mac_address_persisted "$LDM_CMD" "$LDM_WORKSPACE"); then
     report_ok "$MAC_PIN_OUT"
 else
@@ -3978,7 +4017,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying the MAC pin's refusal fires (LDM-#1798/#1808)..."
+check_step "Verifying the MAC pin's refusal fires (LDM-#1798/#1808)"
 if MAC_REFUSAL_OUT=$(verify_mac_pin_refusal "$LDM_CMD" "$LDM_WORKSPACE"); then
     report_ok "$MAC_REFUSAL_OUT"
 else
@@ -3986,7 +4025,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying containers-removed-volumes-intact end-to-end (LDM-#1870/#1873)..."
+check_step "Verifying containers-removed-volumes-intact end-to-end (LDM-#1870/#1873)"
 if NOTCREATED_OUT=$(verify_containers_removed_volumes_intact "$LDM_CMD" "$LDM_WORKSPACE"); then
     report_ok "$NOTCREATED_OUT"
 else
@@ -3994,7 +4033,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying the stop hint and the start confirmation (LDM-#1937)..."
+check_step "Verifying the stop hint and the start confirmation (LDM-#1937)"
 if STOPHINT_OUT=$(verify_stop_hint_and_start_confirmation "$LDM_CMD" "$LDM_WORKSPACE"); then
     report_ok "$STOPHINT_OUT"
 else
@@ -4002,7 +4041,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying a local --delete stays local (LDM-#2077)..."
+check_step "Verifying a local --delete stays local (LDM-#2077)"
 if LOCALDEL_OUT=$(verify_local_delete_stays_local "$LDM_CMD" "$LDM_WORKSPACE"); then
     report_ok "$LOCALDEL_OUT"
 else
@@ -4010,7 +4049,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying a node-targeted --delete announces and degrades (LDM-#2080)..."
+check_step "Verifying a node-targeted --delete announces and degrades (LDM-#2080)"
 if NODEDEL_OUT=$(verify_node_delete_announces_and_degrades "$LDM_CMD" "$LDM_WORKSPACE"); then
     report_ok "$NODEDEL_OUT"
 else
@@ -4018,7 +4057,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying LDM_BRINGUP_TIMEOUT is read by the binary (LDM-#2064)..."
+check_step "Verifying LDM_BRINGUP_TIMEOUT is read by the binary (LDM-#2064)"
 if BRINGUP_TMO_OUT=$(verify_bringup_timeout_is_read_by_the_binary "$LDM_CMD" "$LDM_WORKSPACE"); then
     report_ok "$BRINGUP_TMO_OUT"
 else
@@ -4027,7 +4066,7 @@ else
 fi
 
 # --- LDM-#2109: the search-wipe guard (LDM-#2083) ---------------------------
-echo ">> Verifying the search wipe is guarded (LDM-#2083/#2109)..."
+check_step "Verifying the search wipe is guarded (LDM-#2083/#2109)"
 if SEARCHWIPE_OUT=$(verify_search_wipe_guard "$LDM_CMD" "$LDM_WORKSPACE"); then
     report_ok "$SEARCHWIPE_OUT"
 else
@@ -4036,7 +4075,7 @@ else
 fi
 # --- end LDM-#2109 ----------------------------------------------------------
 
-echo ">> Verifying --force is not an always-firing positional (LDM-#1835)..."
+check_step "Verifying --force is not an always-firing positional (LDM-#1835)"
 if FORCE_POS_OUT=$(verify_force_is_not_a_positional "$LDM_CMD"); then
     report_ok "$FORCE_POS_OUT"
 else
@@ -4044,7 +4083,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying --container is honoured and sanitised (LDM-#1836)..."
+check_step "Verifying --container is honoured and sanitised (LDM-#1836)"
 if CNAME_OUT=$(verify_container_name_honoured "$LDM_CMD" "$LDM_WORKSPACE"); then
     report_ok "$CNAME_OUT"
 else
@@ -4052,7 +4091,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying 'ldm guide' precedence output (LDM-#1824)..."
+check_step "Verifying 'ldm guide' precedence output (LDM-#1824)"
 if GUIDE_OUT=$(verify_guide_precedence "$LDM_CMD"); then
     report_ok "$GUIDE_OUT"
 else
@@ -4060,7 +4099,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying 'ldm init' accepts --tag-prefix (LDM-#2168)..."
+check_step "Verifying 'ldm init' accepts --tag-prefix (LDM-#2168)"
 if INIT_TAG_PREFIX_OUT=$(verify_init_accepts_tag_prefix "$LDM_CMD"); then
     report_ok "$INIT_TAG_PREFIX_OUT"
 else
@@ -4068,7 +4107,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying 'ldm config env -s <service>' refuses rather than writing to Liferay (LDM-#2384)..."
+check_step "Verifying 'ldm config env -s <service>' refuses rather than writing to Liferay (LDM-#2384)"
 if ENV_SVC_OUT=$(verify_config_env_refuses_other_service "$LDM_CMD" "$LDM_WORKSPACE"); then
     report_ok "$ENV_SVC_OUT"
 else
@@ -4076,7 +4115,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying 'ldm doctor' warns on a missing OAuth ERC list (LDM-#2407)..."
+check_step "Verifying 'ldm doctor' warns on a missing OAuth ERC list (LDM-#2407)"
 if ERC_DOCTOR_OUT=$(verify_doctor_warns_missing_oauth_erc_list "$LDM_CMD" "$LDM_WORKSPACE"); then
     report_ok "$ERC_DOCTOR_OUT"
 else
@@ -4084,7 +4123,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying the linked workspace path is recorded (LDM-#1684/#1689)..."
+check_step "Verifying the linked workspace path is recorded (LDM-#1684/#1689)"
 if LINKED_WS_OUT=$(verify_linked_workspace_path "$LDM_CMD" "$LDM_WORKSPACE" "$LINKED_WS_PROJECT"); then
     report_ok "$LINKED_WS_OUT"
 else
@@ -4092,7 +4131,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying Liferay Cloud workspace import (LDM-#1681)..."
+check_step "Verifying Liferay Cloud workspace import (LDM-#1681)"
 if CLOUD_IMPORT_OUT=$(verify_cloud_workspace_import "$LDM_CMD" "$LDM_WORKSPACE" "$CLOUD_IMPORT_PROJECT" "$CLOUD_NOID_PROJECT"); then
     report_ok "$CLOUD_IMPORT_OUT"
 else
@@ -4100,7 +4139,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying the workspace product-pin mismatch warning (LDM-#1658)..."
+check_step "Verifying the workspace product-pin mismatch warning (LDM-#1658)"
 if PRODUCT_PIN_OUT=$(verify_workspace_product_pin "$LDM_CMD" "$LDM_WORKSPACE" "$PRODUCT_PIN_PROJECT"); then
     report_ok "$PRODUCT_PIN_OUT"
 else
@@ -4108,7 +4147,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying local .ldmp manifest verification (LDM-#1621)..."
+check_step "Verifying local .ldmp manifest verification (LDM-#1621)"
 if LDMP_REFUSAL_OUT=$(verify_ldmp_manifest_refusal "$LDM_CMD" "$LDM_WORKSPACE" "$LDMP_REFUSAL_PROJECT"); then
     report_ok "$LDMP_REFUSAL_OUT"
 else
@@ -4121,7 +4160,7 @@ fi
 # the two corruptions take different branches of read_meta -- the one above
 # fails in json.loads, this one has to be caught by the flat parser -- so a
 # single fixture cannot cover both.
-echo ">> Verifying the .ldmp manifest refusal on a saved HTTP error page (LDM-#1629)..."
+check_step "Verifying the .ldmp manifest refusal on a saved HTTP error page (LDM-#1629)"
 if LDMP_HTML_REFUSAL_OUT=$(verify_ldmp_manifest_refusal "$LDM_CMD" "$LDM_WORKSPACE" "$LDMP_REFUSAL_PROJECT" "html-error-page"); then
     report_ok "$LDMP_HTML_REFUSAL_OUT"
 else
@@ -4129,7 +4168,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying a portless localhost OAuth redirect is rewritten (LDM-#2175)..."
+check_step "Verifying a portless localhost OAuth redirect is rewritten (LDM-#2175)"
 if PORTLESS_OUT=$(verify_portless_redirect_rewrite "$LDM_CMD" "$LDM_WORKSPACE" "$PORTLESS_PROJECT"); then
     report_ok "$PORTLESS_OUT"
 else
@@ -4137,7 +4176,7 @@ else
     exit 1
 fi
 
-echo ">> Verifying Sudo Guard (Behavioral)..."
+check_step "Verifying Sudo Guard (Behavioral)"
 if [ "$GITHUB_ACTIONS" = "true" ]; then
     echo "⚠️  Skipping behavioral Sudo Guard check (Sudo allowed in CI)."
 elif [[ "$OSTYPE" == "linux"* ]] && command -v unshare &>/dev/null; then
@@ -4164,7 +4203,7 @@ else
     echo "⚠️  Skipping behavioral Sudo Guard check (unshare not available or not Linux)."
 fi
 
-echo ">> Verifying System Tray (GUI)..."
+check_step "Verifying System Tray (GUI)"
 if [[ "$OSTYPE" == "linux"* ]] && [ -z "$DISPLAY" ]; then
     echo "⚠️  Skipping System Tray check (DISPLAY not set on Linux)."
 else
@@ -4185,7 +4224,7 @@ else
     fi
 fi
 
-echo ">> Verifying ldm doctor Dependency Integrity..."
+check_step "Verifying ldm doctor Dependency Integrity"
 DOCTOR_OUT=$("$LDM_CMD" doctor --detailed --skip-project 2>&1 || true)
 if echo "$DOCTOR_OUT" | grep -q "Dependency Integrity"; then
     if echo "$DOCTOR_OUT" | grep -Ei "Dependency Integrity.*(❌|Failed|Missing)"; then
@@ -4199,7 +4238,7 @@ else
     echo "⚠️  Skipping Dependency Integrity check (binary install — no requirements.txt found)."
 fi
 
-echo ">> Verifying Project Collision Detection..."
+check_step "Verifying Project Collision Detection"
 # Use --no-seed to avoid 1GB download for a simple collision test
 if ! "$LDM_CMD" -y run "${COLLISION_PROJECT}" --tag 2026.q1.4-lts --port 8099 --no-wait --no-up --no-seed > col_init.log 2>&1; then
     echo "❌ ERROR: Failed to initialize collision-test project." | tee -a "$RESULTS_FILE_TMP"
@@ -4218,7 +4257,7 @@ else
 fi
 "$LDM_CMD" -y rm "${COLLISION_PROJECT}" --delete >/dev/null 2>&1 && rm -rf "${COLLISION_PROJECT}" col_init.log
 
-echo ">> Verifying Tag Validation Guardrail..."
+check_step "Verifying Tag Validation Guardrail"
 TAG_WARN_OUT=$("$LDM_CMD" -y run "${TAG_VAL_PROJECT}" --tag invalid-tag --port 8099 --no-wait --no-up --no-seed 2>&1 || true)
 if echo "$TAG_WARN_OUT" | grep -q "not listed in official Liferay releases"; then
     report_ok "✅ Tag Validation Guardrail verified."
@@ -4228,7 +4267,7 @@ else
 fi
 "$LDM_CMD" -y rm "${TAG_VAL_PROJECT}" --delete >/dev/null 2>&1 && rm -rf "${TAG_VAL_PROJECT}"
 
-echo ">> Verifying Nightly & Master Build Flags (--nightly / --master)..."
+check_step "Verifying Nightly & Master Build Flags (--nightly / --master)"
 NIGHTLY_TEST_PROJ="nightly-test-${TEST_PORT}"
 MASTER_TEST_PROJ="master-test-${TEST_PORT}"
 
@@ -4250,11 +4289,11 @@ else
 fi
 "$LDM_CMD" -y rm "${MASTER_TEST_PROJ}" --delete >/dev/null 2>&1 && rm -rf "${MASTER_TEST_PROJ}"
 
-echo ">> Verifying Compute Target Management & Connectivity Probe..."
+check_step "Verifying Compute Target Management & Connectivity Probe"
 log_and_run "Target List" "$LDM_CMD" target ls
 log_and_run "Target Status (Local)" "$LDM_CMD" target status local
 
-echo ">> Testing Target CRUD Cycle..."
+check_step "Testing Target CRUD Cycle"
 log_and_run "Target Add (Mock Node)" "$LDM_CMD" target add "$TARGET_TEST_NODE" --host 127.0.0.1
 if "$LDM_CMD" target ls | grep -q "$TARGET_TEST_NODE"; then
     report_ok "✅ Target registration verified."
@@ -4264,7 +4303,7 @@ else
 fi
 log_and_run "Target Remove (Mock Node)" "$LDM_CMD" target rm "$TARGET_TEST_NODE"
 
-echo ">> Testing Loopback Subnet Target Registration & Local Context Resolution..."
+check_step "Testing Loopback Subnet Target Registration & Local Context Resolution"
 LOOPBACK_TEST_NODE="loopback-node-${TEST_PORT}"
 log_and_run "Target Add (127.0.0.2 Loopback)" "$LDM_CMD" target add "$LOOPBACK_TEST_NODE" --host 127.0.0.2
 if "$LDM_CMD" target ls | grep -q "$LOOPBACK_TEST_NODE"; then
@@ -4289,7 +4328,7 @@ log_and_run "Target Remove (Loopback Node)" "$LDM_CMD" target rm "$LOOPBACK_TEST
 # on a port *this script picks and leaves closed* is refused on every machine,
 # instantly. Measured end to end at 0.33s. See the third check below.
 
-echo ">> Verifying Remote Compute Node Announcement (LDM-#1341)..."
+check_step "Verifying Remote Compute Node Announcement (LDM-#1341)"
 #
 # No remote node is needed. announce_remote_targets() (ldm_core/utils.py)
 # decides remoteness via DockerService.get_docker_cmd_prefix(), which consults
@@ -4465,7 +4504,7 @@ report_ok "✅ Unreachable node diagnosed by name and cause, with no raw blob (L
 fi
 cleanup_1383_artifacts
 
-echo ">> Verifying Late Port Conflict Guidance (LDM-#1350)..."
+check_step "Verifying Late Port Conflict Guidance (LDM-#1350)"
 #
 # The late check in ComposerStage fires when a port written into the generated
 # docker-compose.yml is taken by the time compose validation runs. #1383
@@ -4607,7 +4646,7 @@ cleanup_1383_artifacts
 
 REMOTE_HOST="${LDM_TEST_REMOTE_HOST:-${LDM_REMOTE_TARGET}}"
 if [ -n "$REMOTE_HOST" ]; then
-    echo ">> Probing Remote Compute Target ($REMOTE_HOST)..."
+    check_step "Probing Remote Compute Target ($REMOTE_HOST)"
     REMOTE_NODE_NAME="remote-${TARGET_TEST_NODE}"
     log_and_run "Target Add (Remote Host)" "$LDM_CMD" target add "$REMOTE_NODE_NAME" --host "$REMOTE_HOST"
     REMOTE_STATUS_OUT=$("$LDM_CMD" target status "$REMOTE_NODE_NAME" 2>&1 || true)

@@ -161,6 +161,136 @@ class TestPowerShellProgress(unittest.TestCase):
         self.assertIn("SHOWN=False", res.stdout)
 
 
+# LDM-#2662: three checks, the last one ended by a milestone rather than by
+# another heading. The clock is a file the scenario sets, so every duration
+# is exact.
+_CHECK_SCENARIO = """
+tick() { echo "$1" >"$CLOCK"; }
+tick 1000
+progress_phase 4 "Guardrails"
+check_step "Verifying Dev Guardrails"
+tick 1007
+check_step "Verifying Sudo Guard (Behavioral)"
+tick 1250
+check_step "Verifying Tag Validation Guardrail"
+tick 1312
+progress_phase 32 "Booting the test project"
+tick 1900
+check_timings
+"""
+
+
+@unittest.skipIf(sys.platform == "win32", "bash half; POSIX only")
+class TestBashCheckTimings(unittest.TestCase):
+    def test_each_check_is_timed_up_to_the_next_heading_or_milestone(self):
+        helpers = _extract_function(BASH_SCRIPT, _BASH_HELPERS)
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            clock = Path(tmp) / "clock"
+            clock.write_text("1000\n", encoding="utf-8")
+            fake = bin_dir / "date"
+            fake.write_text('#!/bin/sh\ncat "$CLOCK"\n', encoding="utf-8")
+            # lint: executable-stub -- bash execs it as `date` for a fixed clock; "date" is not a watched name
+            fake.chmod(0o755)
+            res = subprocess.run(
+                ["bash", "-c", "set -e\n" + helpers + _CHECK_SCENARIO],
+                capture_output=True,
+                text=True,
+                check=False,
+                env={
+                    "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                    "CLOCK": str(clock),
+                    "LDM_VERIFY_NO_PROGRESS": "1",
+                },
+                timeout=30,
+            )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        # The console line is unchanged.
+        self.assertIn(">> Verifying Dev Guardrails...\n", res.stdout)
+        footer = res.stdout[res.stdout.index("Guardrails check timings (LDM-#2662):") :]
+        self.assertEqual(
+            [
+                "Guardrails check timings (LDM-#2662):",
+                "    0m07s  Verifying Dev Guardrails",
+                "    4m03s  Verifying Sudo Guard (Behavioral)",
+                # Ended by the milestone at 1312, not by the clock at 1900.
+                "    1m02s  Verifying Tag Validation Guardrail",
+            ],
+            footer.strip().splitlines(),
+        )
+
+
+class TestPowerShellCheckTimings(unittest.TestCase):
+    def test_each_check_is_timed_up_to_the_next_heading_or_milestone(self):
+        helpers = _extract_function(PS1_SCRIPT, _PS_HELPERS)
+        probe = (
+            "$script:Clock = [datetime]'2026-12-09T10:00:00'\n"
+            "function Get-Date { $script:Clock }\n"
+            "function tick([int]$s) { $script:Clock = [datetime]'2026-12-09T10:00:00' "
+            "+ [timespan]::FromSeconds($s) }\n"
+            + helpers
+            + "\nSet-ProgressPhase 4 'Guardrails'\n"
+            "Start-Check 'Verifying Dev Guardrails'\n"
+            "tick 7\n"
+            "Start-Check 'Verifying Sudo Guard (Behavioral)'\n"
+            "tick 250\n"
+            "Start-Check 'Verifying Tag Validation Guardrail'\n"
+            "tick 312\n"
+            "Set-ProgressPhase 32 'Booting the test project'\n"
+            "tick 900\n"
+            "Get-CheckTimings | ForEach-Object { Write-Output $_ }\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "probe.ps1"
+            script.write_text(probe, encoding="utf-8")
+            res = subprocess.run(
+                [_pwsh_binary(), "-NoProfile", "-NonInteractive", "-File", str(script)],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn(">> Verifying Dev Guardrails...", res.stdout)
+        footer = res.stdout[res.stdout.index("Guardrails check timings (LDM-#2662):") :]
+        self.assertEqual(
+            [
+                "Guardrails check timings (LDM-#2662):",
+                "    0m07s  Verifying Dev Guardrails",
+                "    4m03s  Verifying Sudo Guard (Behavioral)",
+                "    1m02s  Verifying Tag Validation Guardrail",
+            ],
+            [ln.rstrip() for ln in footer.strip().splitlines()],
+        )
+
+
+class TestEveryGuardrailIsTimed(unittest.TestCase):
+    """Config-level, deliberately: a heading printed with a bare echo is simply
+    missing from the footer, which no execution of the helpers can see."""
+
+    def _phase(self, text, call):
+        start = text.index(f'{call} 4 "Guardrails"')
+        return text[start : text.index(f'{call} 32 "Booting the test project"')]
+
+    def test_no_guardrails_heading_bypasses_the_helper(self):
+        bash = self._phase(BASH_SCRIPT.read_text(encoding="utf-8"), "progress_phase")
+        ps1 = self._phase(PS1_SCRIPT.read_text(encoding="utf-8"), "Set-ProgressPhase")
+        self.assertNotRegex(bash, r'(?m)^\s*echo ">> ')
+        self.assertNotRegex(ps1, r'(?m)^\s*Write-Host ">> ')
+        self.assertGreaterEqual(len(re.findall(r"(?m)^\s*check_step ", bash)), 30)
+        self.assertGreaterEqual(len(re.findall(r"(?m)^\s*Start-Check ", ps1)), 30)
+
+    def test_the_footer_is_written_at_both_exits(self):
+        bash = BASH_SCRIPT.read_text(encoding="utf-8")
+        cleanup = re.search(r"^cleanup_test_projects\(\) \{.*?^\}", bash, re.M | re.S)
+        assert cleanup
+        self.assertIn("check_timings | while IFS= read -r line", cleanup.group(0))
+        ps1 = PS1_SCRIPT.read_text(encoding="utf-8")
+        tail = ps1[ps1.rindex("\n} finally {") :]
+        self.assertIn("(Get-CheckTimings)", tail[: tail.index("\n}\n") + 3])
+
+
 class TestMilestones(unittest.TestCase):
     def test_both_halves_share_one_rising_list_of_milestones(self):
         bash = _milestones(BASH_SCRIPT.read_text(encoding="utf-8"), "progress_phase")
