@@ -179,6 +179,48 @@ class TheTimeout(_Project):
         self.assertEqual([], self.execs)
 
 
+CODE_CACHE_FULL = (
+    "OpenJDK 64-Bit Server VM warning: CodeCache is full. Compiler has been "
+    "disabled.\n"
+    "OpenJDK 64-Bit Server VM warning: Try increasing the code cache size "
+    "using -XX:ReservedCodeCacheSize=\n"
+    "CodeCache: size=49152Kb used=49149Kb max_used=49149Kb free=2Kb\n"
+)
+
+
+class TheCodeCache(_Project):
+    """LDM-#2668: say when the JVM's code cache filled during the import.
+
+    The log lines are the shapes from the ldm-cx-samples CI boots, where the
+    cache was 48 MB under ``-XX:TieredStopAtLevel=1``.
+    """
+
+    def test_a_full_code_cache_is_named_with_the_fix(self):
+        self.answer(WELCOME + initializing("EcoPulse Smart City") + CODE_CACHE_FULL)
+        said = self.said(self.time_out(count=1))
+
+        self.assertIn("The JVM code cache filled up", said)
+        self.assertIn("'ldm stop proj'", said)
+        self.assertIn("'ldm run proj --jvm-tiered-stop-at-level false'", said)
+
+    def test_a_segmented_code_heap_counts_too(self):
+        self.answer(
+            WELCOME
+            + initializing("EcoPulse Smart City")
+            + "OpenJDK 64-Bit Server VM warning: CodeHeap 'non-profiled "
+            "nmethods' is full. Compiler has been disabled.\n"
+        )
+        said = self.said(self.time_out(count=1))
+
+        self.assertIn("The JVM code cache filled up", said)
+
+    def test_without_it_nothing_is_said(self):
+        self.answer(WELCOME + initializing("EcoPulse Smart City"))
+        said = self.said(self.time_out(count=1))
+
+        self.assertNotIn("code cache", said)
+
+
 class TheDeploymentPassesItsNames(_Project):
     """The seam: deploy_pending hands the zips it deployed to the timeout."""
 

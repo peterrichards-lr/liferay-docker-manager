@@ -340,6 +340,17 @@ Started initialising but never finished: EcoPulse Smart City.
 Thread dump of the portal saved to /path/to/project/logs/ldm-thread-dump-20261209-065646.txt
 ```
 
+If the JVM logged `CodeCache is full` while Liferay was starting, the timeout
+says so too, and names the flag that gives it the full cache
+([LDM-#2668](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2668)).
+A full cache was seen in two of the three ldm-cx-samples boots where a site
+initializer stopped without an error, so it is reported as a likely factor
+rather than a certain cause:
+
+```text
+The JVM code cache filled up while Liferay was starting ('CodeCache is full'), which can make a site initializer stop without logging an error. To give it the full cache: 'ldm stop my-project', then 'ldm run my-project --jvm-tiered-stop-at-level false'.
+```
+
 ### Scope of the deferral
 
 | Path | Behaviour |
