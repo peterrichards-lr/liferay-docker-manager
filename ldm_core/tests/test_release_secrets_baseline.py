@@ -226,6 +226,8 @@ class TheBumpCommitCarriesIt(unittest.TestCase):
             patch.object(self.release, "project_root", self.root),
             patch.object(self.release, "run_pre_commit_checks"),
             patch.object(self.release, "print_behaviour_coverage_gate"),
+            # LDM-#2644's gate polls GitHub; it has tests of its own.
+            patch.object(self.release, "require_macos_build"),
             patch.object(
                 self.release, "check_release_announcements", return_value=(True, "")
             ),
@@ -272,6 +274,7 @@ class ThePromoteCommitCarriesIt(unittest.TestCase):
             patch.object(self.release, "run_cmd", fake),
             patch.object(self.release, "project_root", self.root),
             patch.object(self.release, "check_promotion_delta"),
+            patch.object(self.release, "require_macos_build"),
             patch.object(
                 self.release,
                 "check_patch_announcement_for_promotion",
