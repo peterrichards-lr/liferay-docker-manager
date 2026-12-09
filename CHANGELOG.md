@@ -5,6 +5,41 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.3] - 2026-12-09
+
+### Added
+
+- **A site-initializer timeout now says which site is missing, and saves a thread dump of the portal** (LDM-#2659). Before, the warning said only `did not finish within 300s (1 of 2)`. LDM now names each site that Liferay started initialising but never finished, and lists the deployed zips of any initializer that never started. It then runs `jcmd` inside the container and saves a thread dump to the project's `logs/` folder, so you can see where the initializer was stuck.
+- **`release.py` refuses to tag until the macOS build has passed** (LDM-#2644). The build matrix runs only for tags and pull requests, so a macOS-only failure used to appear after the tag was already permanent. The script now checks `build (macos-latest)` for the pushed commit before it bumps or promotes. If no build has run for it, the script starts one and waits.
+- **Verification reports time each Guardrails check** (LDM-#2662). Guardrails takes about a quarter of a run. A new "Guardrails check timings" block under the phase timings shows which of its checks take the time.
+
+### Changed
+
+- **The README's Quick Start now ends with a running Liferay, and the First 5 Minutes tutorial matches the CLI.** After installing, three commands take you to a running DXP, with a sample of the ready banner and how to sign in. The tutorial walks through `ldm doctor`, `ldm run`, logs, a snapshot and restore, linking a workspace, and stopping. The man page leads its examples with a first run and links the documentation site.
+- **The verify scripts refuse at the start when another container holds port 5433** (LDM-#2656). Before, the global-database check failed about 25 minutes into the run. The scripts now name the container and the `docker stop` command, and stop before pulling anything. The progress bar's percentages are now each phase's average share of the six v2.27.2-pre.6 runs.
+
+### Fixed
+
+- **Fragment overrides that were already in place were reported as applied** (LDM-#2645). LDM now says they are already in place and that there is nothing to update.
+- **`ldm prune --clean-hosts` said it needed sudo on Windows** (LDM-#2655). On Windows and WSL it now says it needs administrator rights, which means a UAC prompt.
+
+## [v2.27.3-pre.1] - 2026-12-09
+
+### Added
+
+- **A site-initializer timeout now says which site is missing, and saves a thread dump of the portal** (LDM-#2659). Before, the warning said only `did not finish within 300s (1 of 2)`. LDM now names each site that Liferay started initialising but never finished, and lists the deployed zips of any initializer that never started. It then runs `jcmd` inside the container and saves a thread dump to the project's `logs/` folder, so you can see where the initializer was stuck.
+- **`release.py` refuses to tag until the macOS build has passed** (LDM-#2644). The build matrix runs only for tags and pull requests, so a macOS-only failure used to appear after the tag was already permanent. The script now checks `build (macos-latest)` for the pushed commit before it bumps or promotes. If no build has run for it, the script starts one and waits.
+- **Verification reports time each Guardrails check** (LDM-#2662). Guardrails takes about a quarter of a run. A new "Guardrails check timings" block under the phase timings shows which of its checks take the time.
+
+### Changed
+
+- **The verify scripts refuse at the start when another container holds port 5433** (LDM-#2656). Before, the global-database check failed about 25 minutes into the run. The scripts now name the container and the `docker stop` command, and stop before pulling anything. The progress bar's percentages are now each phase's average share of the six v2.27.2-pre.6 runs.
+
+### Fixed
+
+- **Fragment overrides that were already in place were reported as applied** (LDM-#2645). LDM now says they are already in place and that there is nothing to update.
+- **`ldm prune --clean-hosts` said it needed sudo on Windows** (LDM-#2655). On Windows and WSL it now says it needs administrator rights, which means a UAC prompt.
+
 ## [v2.27.2] - 2026-12-08
 
 ### Fixed
