@@ -426,8 +426,9 @@ function Stop-KeepAwake {
 #
 # Off when output is redirected (CI, piped) or with LDM_VERIFY_NO_PROGRESS=1.
 # Set-ProgressPhase records every milestone either way, and the finalizer
-# writes them to the report as "Phase timings". The percentages are first
-# estimates; those timings are what they should be tuned from.
+# writes them to the report as "Phase timings". The percentages are each
+# phase's average share of the six v2.27.2-pre.6 runs (LDM-#2656); re-tune
+# them from those timings when the phases change.
 $script:ProgressStart = Get-Date
 $script:ProgressPct = 0
 $script:ProgressLabel = "Preparing"
@@ -810,6 +811,23 @@ function Get-RunningProjectsExcept {
     )
 }
 
+function Get-DbPortHolders {
+    <#
+    .SYNOPSIS
+    Names of running containers, other than liferay-db-global, that publish host port 5433.
+
+    .DESCRIPTION
+    LDM-#2656: the twin of the bash db_port_holders. The template carries no
+    double quotes, so Windows PowerShell 5.1 passes it to docker intact (the
+    LDM-#2243 lesson).
+    #>
+    $lines = & docker ps --format '{{.Names}}|{{.Ports}}' 2>$null
+    return @($lines | Where-Object { $_ } | ForEach-Object {
+        $parts = $_ -split '\|', 2
+        if ($parts[0] -ne 'liferay-db-global' -and $parts.Count -eq 2 -and $parts[1] -match ':5433->') { $parts[0] }
+    })
+}
+
 function Get-ProxySslHostPort {
     <#
     .SYNOPSIS
@@ -919,7 +937,7 @@ function Remove-Ldm1383Artifacts {
 function Invoke-FinalizerBody {
     param($ExitCode)
 
-    Set-ProgressPhase 98 "Cleaning up"
+    Set-ProgressPhase 99 "Cleaning up"
 
     # LDM-#1465: put the user's console back as we found it. `chcp 65001`
     # changes the console itself, not just this process's view of it, so
@@ -3697,6 +3715,20 @@ try {
     # it when absent and only stops it afterwards.
     $dbGlobalPreexisted = [bool](docker ps -aq --filter "name=^liferay-db-global$" 2>$null)
 
+    # LDM-#2656: refuse at the start when another container holds port 5433.
+    # `ldm db start` provisions liferay-db-global on host port 5433, so any
+    # other running container there fails the LDM-#1400 check part-way through
+    # the run, for a reason unrelated to LDM (the v2.27.2-pre.6 Colima run).
+    $dbPortHolders = @(Get-DbPortHolders)
+    if ($dbPortHolders.Count -gt 0) {
+        Write-Host "[ERROR] ERROR: host port 5433 is held by: $($dbPortHolders -join ', ') (LDM-#2656)." -ForegroundColor Red
+        Write-Host "   'ldm db start' publishes the global PostgreSQL database on 5433, so its check"
+        Write-Host "   would fail part-way through the run for a reason unrelated to LDM."
+        Write-Host "   Stop it, or move it to another port, then re-run:"
+        foreach ($holder in $dbPortHolders) { Write-Host "     docker stop $holder" }
+        throw "Host port 5433 is held by $($dbPortHolders -join ', '). Refusing before pulling anything, so no half-finished report is written."
+    }
+
     if (-not (Test-DockerDiskSpace -NeedGb $minDiskGb -Label "to finish")) {
         throw "Insufficient Docker disk space, need $minDiskGb GB. Refusing before pulling anything, so no half-finished report is written."
     }
@@ -3779,7 +3811,7 @@ try {
     & docker pull liferay/dxp:2026.q1.7-lts --quiet
     & docker pull postgres:16.2 --quiet
 
-    Set-ProgressPhase 4 "Global infrastructure"
+    Set-ProgressPhase 2 "Global infrastructure"
     Log-AndRun "Initializing Infrastructure" $LDM_CMD "-y infra setup --search"
 
     # LDM-#2244: the global infra containers are labelled as LDM's. 'infra
@@ -3820,7 +3852,7 @@ try {
     # diagnosis. None of it needs a booted portal and none of it observes the
     # Liferay/Docker boundary. Body deliberately not re-indented.
     if (Test-SectionEnabled "guardrails") {
-    Set-ProgressPhase 8 "Guardrails"
+    Set-ProgressPhase 4 "Guardrails"
     # LDM-#2100: recorded BEFORE the change, restored by the finalizer.
     #
     # LDM-#2121: read the port LDM would CHOOSE, not the port the machine
@@ -4586,7 +4618,7 @@ services:
     # project ran nameless -- caught by the LDM-#2243 volume-label check.
     [System.IO.File]::WriteAllText((Join-Path (Get-Location) "meta"), '{"tag": "2026.q1.7-lts", "container_name": "ldm-smoke-test", "port": ' + $TEST_PORT + ', "db_type": "postgresql"}', (New-Object System.Text.UTF8Encoding $false))
 
-    Set-ProgressPhase 30 "Booting the test project"
+    Set-ProgressPhase 32 "Booting the test project"
     Log-AndRun "Running LDM Project" $LDM_CMD "-y run . --no-wait"
 
     # Wait for Health
@@ -4765,7 +4797,7 @@ exit 1
     Write-Host "       it cannot be exercised here without a real first-boot seed download."
 
     # Hot Deploy
-    Set-ProgressPhase 40 "Deploy, snapshot and restore"
+    Set-ProgressPhase 39 "Deploy, snapshot and restore"
     Write-Host ">> Deploying Test OSGi Bundle..."
     New-Item -ItemType Directory -Path "delayed-deploy" -Force | Out-Null
     $zipScript = @"
@@ -5751,7 +5783,7 @@ zf.close()
     # mounted. This is the block that would have caught LDM-#1944, #1918, #1928
     # and #1962 before a tag was cut rather than after.
     if (Test-SectionEnabled "boundary") {
-    Set-ProgressPhase 58 "Client extensions"
+    Set-ProgressPhase 56 "Client extensions"
     Write-Host ">> Verifying Client Extension deploy & staging (#1257 / #1262)..."
     # LDM-#1262: this check previously passed a *directory*
     # ('deploy . synthetic-cx/'). cmd_deploy only recognises trailing arguments
@@ -6768,7 +6800,7 @@ echo "SEEN $seen BAD$bad"
     # database and shared search. Each of these boots or rebuilds another stack,
     # which is where most of the suite's wall-clock time goes.
     if (Test-SectionEnabled "extras") {
-    Set-ProgressPhase 68 "Portal patch overlay"
+    Set-ProgressPhase 61 "Portal patch overlay"
     Write-Host ">> Verifying Portal Patch Overlay (#1264)..."
     # The patch JAR is SYNTHETIC and deliberately inert: a valid OSGi bundle
     # with a unique Bundle-SymbolicName, no Import-Package, no Export-Package
@@ -6893,7 +6925,7 @@ json.dump({'jira': 'LDM-1264', 'introduced_in': sys.argv[1],
         throw "Portal patch overlay verification failed."
     }
 
-    Set-ProgressPhase 72 "Naming, shared modes and labels"
+    Set-ProgressPhase 65 "Naming, shared modes and labels"
     Write-Host ">> Verifying non-ASCII project naming (#1307 / #1308 / #1321)..."
     # Design intent: the project metadata records the name the user chose,
     # VERBATIM, while Docker receives a transcoded ASCII name. Both halves are
@@ -8039,7 +8071,7 @@ assert 'osgi/configs:/opt/liferay/osgi/configs' in compose, (
     # could ever be imported. It failed as a REFUSAL, which is exactly what
     # this suite's only other .ldmp assertions test for, so refusal testing
     # could not see it.
-    Set-ProgressPhase 78 ".ldmp round trip"
+    Set-ProgressPhase 68 ".ldmp round trip"
     Write-Host ">> Verifying a .ldmp round trip: pack, import, boot, serve (LDM-#2131)..."
     # [int] is load-bearing -- see the translation notes above. Without it
     # PowerShell concatenates: "8082" + 6 is "80826", which 'ldm import'
@@ -8580,7 +8612,7 @@ assert 'osgi/configs:/opt/liferay/osgi/configs' in compose, (
     $rtHostsFile = "C:\Windows\System32\drivers\etc\hosts"
     $rtHostsPattern = '^127\.0\.0\.1\s+' + [regex]::Escape($rtSslHost) + '(\s|$)'
     if ($roundTripOk -and $roundTripBooted) {
-        Set-ProgressPhase 94 "Custom host with SSL"
+        Set-ProgressPhase 96 "Custom host with SSL"
         Write-Host ">> Verifying a custom host name with SSL on the copy (LDM-#2610)..."
         if (-not (Get-Command mkcert -ErrorAction SilentlyContinue)) {
             Write-Verdict "[WARNING] SKIPPED (not run): mkcert is not installed, so a host with SSL cannot be served. LDM-#2610's SSL check was NOT evaluated. This is not a pass."
@@ -8760,7 +8792,7 @@ except Exception as exc:
     } # LDM-#1975 end section: extras
 
 
-    Set-ProgressPhase 97 "Final status"
+    Set-ProgressPhase 98 "Final status"
     Log-AndRun "Checking Status" $LDM_CMD "-y status"
 
     # Clean up any potential orphans from the run
