@@ -342,7 +342,7 @@ temporary files. The flags answer some of the questions in advance:
 | **Orphaned LDM volumes: OSGi state** -- regenerated on the next boot | asks | `--all` |
 | **Orphaned LDM volumes: project DATA** -- a deleted project's database | asks, separately, **every time** | nothing: `--all` still asks, and `-y` skips them |
 | **Docker images and build cache**: `docker image prune -af` and `docker builder prune -af`, usually the biggest reclaimable consumer | asks | `--images`, `--all` |
-| **LDM hosts entries** in `/etc/hosts` (needs sudo, reclaims no disk space) | not run | `--clean-hosts`, `--all` -- and it still asks |
+| **LDM hosts entries** in `/etc/hosts` (needs sudo, or a UAC prompt on Windows and WSL; reclaims no disk space) | not run | `--clean-hosts`, `--all` -- and it still asks |
 | **Legacy LDM volumes**: unlabelled volumes from before LDM labelled them, matched by name | not run | `--legacy-volumes` -- and it always asks |
 
 Expect a question about permanently deleting **DATA** volumes whenever a
@@ -895,4 +895,4 @@ ldm target migrate win-wsl node-a
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-07* | *Last Reviewed: 2026-12-07*
+*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*
