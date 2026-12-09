@@ -2778,7 +2778,12 @@ class ComposerService:
                     f"com.liferay.ldm.project={project_name}",
                 ]
                 services[svc_id] = {
-                    "image": f"{svc_id}:latest",
+                    # LDM-#2653: an image reference must be lowercase. A project
+                    # named `LdaUpper` produced `LdaUpper-<ext>:latest`, which
+                    # Docker refuses ("repository name must be lowercase"), so
+                    # Liferay never started. The service, container and volume
+                    # names may keep their case; Docker accepts those.
+                    "image": f"{svc_id.lower()}:latest",
                     "build": {"context": Path(ext["path"]).as_posix()},
                     "pull_policy": "build",
                     "networks": ["liferay-net"],
