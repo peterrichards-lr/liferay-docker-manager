@@ -388,6 +388,7 @@ class FragmentsService(BaseHandler):
             project_meta.get("force_specs", False)
         )
         patched_via_specs = False
+        already_in_place = False
         # LDM-#2497: a refused PUT is warned about once per element path, not
         # once per retry -- on 2026.q4.0 the route does not exist, and the
         # retry loop printed the same two 404s 82 times.
@@ -576,7 +577,9 @@ class FragmentsService(BaseHandler):
                 if not self._spec_writes:
                     # LDM-#2606: every override was already in place; nothing
                     # was written, so there is nothing to restart for.
-                    UI.detail("Fragment overrides already applied; nothing to update.")
+                    # LDM-#2645: the summary below says so; "Successfully
+                    # applied" read as though LDM had patched them again.
+                    already_in_place = True
                     break
                 # LDM-#2427: the PUT writes the database, but on q1 LTS and
                 # q3.0 the rendered page kept the old value until a restart
@@ -732,7 +735,13 @@ class FragmentsService(BaseHandler):
             if db_patched > 0:
                 patched_count = db_patched
 
-        if patched_count > 0:
+        if patched_count > 0 and already_in_place:
+            UI.success(
+                f"{patched_count} fragment configuration "
+                f"override{'' if patched_count == 1 else 's'} already in place; "
+                "nothing to update."
+            )
+        elif patched_count > 0:
             UI.success(
                 f"Successfully applied {patched_count} fragment configuration overrides."
             )

@@ -1,5 +1,6 @@
 import json
 import os
+import platform
 
 from ldm_core.constants import SCRIPT_DIR
 from ldm_core.ui import UI
@@ -864,10 +865,17 @@ def run_prune(handler):  # noqa: C901, PLR0912, PLR0915
         else:
             # Shown before the sudo prompt appears: an unexplained `Password:`
             # from a cleanup command gives the user no chance to judge it.
+            # LDM-#2655: on Windows, and from WSL (which edits the Windows
+            # hosts file), the edit asks through UAC; there is no sudo.
+            elevation = (
+                "administrator rights (a UAC prompt)"
+                if platform.system().lower() == "windows" or handler.manager.is_wsl()
+                else "sudo"
+            )
             UI.warning(
                 f"About to remove {len(entries)} LDM-managed entr"
                 f"{'y' if len(entries) == 1 else 'ies'} from your hosts file. "
-                "This needs sudo, and reclaims no disk space."
+                f"This needs {elevation}, and reclaims no disk space."
             )
             for host in entries:
                 UI.raw(f"    {host}")

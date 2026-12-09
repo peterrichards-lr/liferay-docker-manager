@@ -1380,8 +1380,10 @@ class TestFragments(unittest.TestCase):
             patch("urllib.request.urlopen", side_effect=fake_urlopen),
             patch("time.sleep") as sleep,
             patch("ldm_core.runtime.fragments.UI.warning") as warning,
+            patch("ldm_core.runtime.fragments.UI.success") as success,
         ):
             self.sleep = sleep
+            self.success = success
             self.handler.handler.fragments._patch_fragment_overrides(
                 project_meta, paths, timeout=timeout
             )
@@ -1477,6 +1479,20 @@ class TestFragments(unittest.TestCase):
         messages = " ".join(str(c.args[0]) for c in warning.call_args_list)
         self.assertNotIn("ldm restart", messages)
         self.db_fallback.assert_not_called()
+        # LDM-#2645: the summary said "Successfully applied 1 ... overrides"
+        # right after "nothing to update", as though it had patched again.
+        summary = " ".join(str(c.args[0]) for c in self.success.call_args_list)
+        self.assertIn("1 fragment configuration override already in place", summary)
+        self.assertNotIn("Successfully applied", summary)
+
+    def test_a_written_override_still_reports_it_was_applied(self):
+        """LDM-#2645 changes only the already-in-place wording."""
+        self._run_specs_patch(self._ok)
+        summary = " ".join(str(c.args[0]) for c in self.success.call_args_list)
+        self.assertIn(
+            "Successfully applied 1 fragment configuration overrides", summary
+        )
+        self.assertNotIn("already in place", summary)
 
     def test_only_the_layout_that_differs_is_written(self):
         """The published page holds the override; its draft still has the

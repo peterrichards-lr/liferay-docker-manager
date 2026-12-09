@@ -2612,10 +2612,19 @@ class TestPruneHostsGuard(unittest.TestCase):
 
     ENTRIES: typing.ClassVar[list[str]] = ["ldm.demo", "aica.local", "forge.demo"]
 
-    def _run(self, *, prune_all, confirm_answer, non_interactive=False):
+    def _run(
+        self,
+        *,
+        prune_all,
+        confirm_answer,
+        non_interactive=False,
+        system="Darwin",
+        wsl=False,
+    ):
         from ldm_core.diagnostics import prune as prune_mod
 
         handler = MagicMock()
+        handler.manager.is_wsl.return_value = wsl
         handler.manager.dry_run = False
         handler.manager.non_interactive = non_interactive
         handler.manager.args = MagicMock(
@@ -2640,6 +2649,7 @@ class TestPruneHostsGuard(unittest.TestCase):
             patch.object(prune_mod.UI, "heading"),
             patch.object(prune_mod.UI, "success"),
             patch.object(prune_mod, "_orphaned_ldm_volumes", return_value=[]),
+            patch.object(prune_mod.platform, "system", return_value=system),
         ):
             prune_mod.run_prune(handler)
         return handler, conf, "\n".join(shown)
@@ -2667,6 +2677,17 @@ class TestPruneHostsGuard(unittest.TestCase):
             self.assertIn(host, shown, f"{host} was not shown before removal")
         self.assertIn("sudo", shown.lower())
         self.assertIn("reclaims no disk space", shown.lower())
+
+    def test_windows_and_wsl_name_uac_not_sudo(self):
+        """LDM-#2655: Windows has no sudo; the hosts edit asks through UAC,
+        and so does WSL, which edits the Windows hosts file."""
+        for system, wsl in (("Windows", False), ("Linux", True)):
+            with self.subTest(system=system, wsl=wsl):
+                _, _, shown = self._run(
+                    prune_all=True, confirm_answer=False, system=system, wsl=wsl
+                )
+                self.assertIn("administrator rights (a UAC prompt)", shown)
+                self.assertNotIn("sudo", shown.lower())
 
     def test_y_still_means_do_not_ask_me(self):
         """-y is how a user opts out of prompts; --all is not."""
