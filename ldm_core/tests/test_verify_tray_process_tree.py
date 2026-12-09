@@ -17,14 +17,16 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "verify_e2e_refactor.ps1"
-START = 'Write-Host ">> Verifying System Tray (GUI)..."'
-END = 'Write-Host ">> Verifying ldm doctor Dependency Integrity..."'
+# LDM-#2662: Guardrails headings are printed (and timed) by Start-Check.
+START = 'Start-Check "Verifying System Tray (GUI)"'
+END = 'Start-Check "Verifying ldm doctor Dependency Integrity"'
 
 HARNESS = r"""
 $script:calls = [System.Collections.Generic.List[string]]::new()
 function Start-Process { [pscustomobject]@{ Id = 4242; HasExited = $false } }
 function Start-Sleep { }
 function Write-Verdict { }
+function Start-Check { }
 function Stop-Process { $script:calls.Add("Stop-Process " + ($args -join ' ')) }
 function taskkill.exe { $script:calls.Add("taskkill " + ($args -join ' ')) }
 $LDM_CMD = 'ldm.exe'
