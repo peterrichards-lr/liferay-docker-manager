@@ -2,8 +2,8 @@ import os
 from pathlib import Path
 
 # --- Constants & Configuration ---
-# LDM_MAGIC_VERSION: 2.27.3-pre.1
-VERSION = "2.27.3-pre.1"
+# LDM_MAGIC_VERSION: 2.27.3
+VERSION = "2.27.3"
 
 # Release commit v2.11.30
 
@@ -103,6 +103,22 @@ RELEASE_ANNOUNCEMENTS = {
     # LDM-#1663: a patch needs its OWN key, or the banner shows no
     # announcements for it (LDM-#2412); `release.py --promote` refuses a
     # stable X.Y.Z (Z > 0) without one.
+    "2.27.3": [
+        (
+            "Site-initializer timeouts name the missing site",
+            "The warning lists the sites that never finished or never "
+            "started, and saves a thread dump of the portal to logs/.",
+        ),
+        (
+            "Fragment overrides already in place say so",
+            "They are no longer reported as applied.",
+        ),
+        (
+            "A quick start that ends with a running Liferay",
+            "The README and the First 5 Minutes tutorial go from install to "
+            "a running DXP in three commands.",
+        ),
+    ],
     "2.27.2": [
         (
             "Samples and packages come up complete",
