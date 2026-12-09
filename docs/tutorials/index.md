@@ -7,9 +7,9 @@ which assume you have a specific task in mind.
 
 ## Start with this one
 
-- **[The First 5 Minutes](first_5_minutes.md)** — from nothing to a running
-  Liferay, with Client Extensions attached and logs streaming. If you only read
-  one page, read this one.
+- **[The First 5 Minutes](first_5_minutes.md)** — from a working install to a
+  running Liferay, then the everyday commands: logs, a snapshot and restore,
+  linking a workspace, and stopping. If you only read one page, read this one.
 
 ## Then, depending on what you are building
 
@@ -29,4 +29,4 @@ which assume you have a specific task in mind.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-10-16* | *Last Reviewed: 2026-10-16*
+*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*
