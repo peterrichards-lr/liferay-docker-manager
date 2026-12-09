@@ -84,6 +84,33 @@ class TestComposerService(unittest.TestCase):
         self.environ_patcher.stop()
         self.target_patcher.stop()
 
+    def test_a_microservice_image_is_lowercase_for_an_uppercase_project(self):
+        """LDM-#2653: Docker refuses an image reference with uppercase in it.
+
+        `ldm run LdaUpper` with a microservice wrote
+        `image: LdaUpper-acmeclaimsactions:latest`, and `docker compose up`
+        failed with "repository name must be lowercase", so Liferay never
+        started. The service id keeps the project's case.
+        """
+        paths = {"root": Path("/tmp"), "cx": Path("/tmp/cx"), "ce_dir": Path("/tmp/ce")}
+        self.manager.workspace.scan_client_extensions.return_value = [
+            {
+                "id": "acmeClaimsActions",
+                "deploy": True,
+                "is_service": True,
+                "path": "/tmp/acme",
+            }
+        ]
+
+        services = self.composer._build_extensions_services(
+            paths, {}, "localhost", "LdaUpper", False
+        )
+
+        self.assertIn("LdaUpper-acmeClaimsActions", services)
+        image = services["LdaUpper-acmeClaimsActions"]["image"]
+        self.assertEqual("ldaupper-acmeclaimsactions:latest", image)
+        self.assertEqual(image, image.lower())
+
     def test_build_extensions_services_basic(self):
         paths = {"root": Path("/tmp"), "cx": Path("/tmp/cx"), "ce_dir": Path("/tmp/ce")}
         meta: dict[str, str] = {}
