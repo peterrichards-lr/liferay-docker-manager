@@ -193,6 +193,23 @@ project meta             per-project
 adaptive calculation     base
 ```
 
+### On an existing project
+
+A project's first run saves the resolved JVM arguments in its meta, and later
+runs reuse them, so a project keeps the tuning it was created with. A changed
+`~/.ldmrc` or `/etc/ldmrc` value does not reach it on its own.
+
+Passing any of the flags above on `ldm run` recalculates the arguments through
+the whole cascade, and LDM says so:
+
+```text
+ℹ  Recalculating the JVM arguments for --jvm-tiered-stop-at-level.
+```
+
+The new arguments are saved, so the next run keeps them. Before LDM-#2670 these
+flags only took effect when a project was created; on an existing project they
+were ignored without a word.
+
 ### Profiles
 
 `--lean` is a named set of overrides rather than a fixed string, so it leaves
@@ -374,4 +391,4 @@ Two cautions that example illustrates:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-10* | *Last Reviewed: 2026-11-10*
+*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*
