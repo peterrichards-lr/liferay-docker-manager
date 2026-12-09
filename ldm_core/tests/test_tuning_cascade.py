@@ -32,13 +32,15 @@ from ldm_core.handlers.composer import ComposerService
 # so the flag's stated benefit ("speeds up bundle resolution significantly") was
 # not reproducible while its 240MB -> 48MB code-cache cost was.
 #
-# `lean=True` rows are unchanged: that profile still sets the flag, trading
-# throughput for footprint on purpose.
+# UPDATED DELIBERATELY for LDM-#2669: the `lean=True` rows lost the flag too.
+# In CI, where lean is implicit, the 48MB cache filled during heavy first boots
+# and site initializers aborted silently; ten ldm-cx-samples boots without it
+# ran clean and about three times faster.
 GOLDEN = """
 4|Darwin|False|-Xms1024m -Xmx2048m -XX:MaxMetaspaceSize=384m -XX:MetaspaceSize=384m -XX:NewSize=675m -XX:MaxNewSize=675m
-4|Darwin|True|-Xms1536m -Xmx2048m -XX:MaxMetaspaceSize=512m -XX:MetaspaceSize=512m -XX:TieredStopAtLevel=1
+4|Darwin|True|-Xms1536m -Xmx2048m -XX:MaxMetaspaceSize=512m -XX:MetaspaceSize=512m
 4|Linux|False|-Xms1024m -Xmx2048m -XX:MaxMetaspaceSize=384m -XX:MetaspaceSize=384m -XX:NewSize=675m -XX:MaxNewSize=675m
-4|Linux|True|-Xms1536m -Xmx2048m -XX:MaxMetaspaceSize=512m -XX:MetaspaceSize=512m -XX:TieredStopAtLevel=1
+4|Linux|True|-Xms1536m -Xmx2048m -XX:MaxMetaspaceSize=512m -XX:MetaspaceSize=512m
 """.strip()
 
 
@@ -101,11 +103,23 @@ class TestTieredStopAtLevelDefault(unittest.TestCase):
                 "deliberate, the measurement in that issue needs revisiting.",
             )
 
-    def test_lean_still_sets_it(self):
-        """`--lean` trades throughput for footprint on purpose."""
-        svc = _service(32, lean=True)
-        with patch.object(platform, "system", lambda: "Darwin"):
-            self.assertIn("-XX:TieredStopAtLevel=1", svc.get_default_jvm_args())
+    def test_lean_no_longer_sets_it(self):
+        """LDM-#2669: lean is implicit in CI, where the 48MB cache filled."""
+        for system in ("Darwin", "Linux", "Windows"):
+            with self.subTest(system=system):
+                svc = _service(32, lean=True)
+                with patch.object(platform, "system", lambda s=system: s):
+                    self.assertNotIn(
+                        "-XX:TieredStopAtLevel", svc.get_default_jvm_args()
+                    )
+
+    def test_lean_can_still_turn_it_on(self):
+        """`--lean --jvm-tiered-stop-at-level true` is the old lean."""
+        svc = _service(32, lean=True, jvm_tiered_stop_at_level="true")
+        with patch.object(platform, "system", lambda: "Linux"):
+            out = svc.get_default_jvm_args()
+        self.assertIn("-XX:TieredStopAtLevel=1", out)
+        self.assertIn("-Xmx2048m", out)
 
     def test_it_can_be_turned_back_on_with_one_config_key(self):
         """Anyone relying on the old behaviour keeps it (LDM-#1449)."""

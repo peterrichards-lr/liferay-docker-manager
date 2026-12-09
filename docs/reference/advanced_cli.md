@@ -69,9 +69,9 @@ is ignored with a warning rather than failing the container at start.
 - **`--jvm-heap-max`**: Maximum heap size.
 - **`--jvm-metaspace`**: Metaspace size, initial and maximum.
 - **`--jvm-new-size`**: Young generation size.
-- **`--jvm-tiered-stop-at-level`** (`true`/`false`): Force the tiered-compiler
-  stop level on or off. LDM enables it on macOS/Windows for faster bundle
-  resolution; note it also drops the JVM code cache from 240 MB to 48 MB.
+- **`--jvm-tiered-stop-at-level`** (`true`/`false`): Force
+  `-XX:TieredStopAtLevel=1` on or off. It is off by default, including under
+  `--lean`, because it drops the JVM code cache from 240 MB to 48 MB.
 
 The exact JVM flags each one produces are listed in the
 [tuning reference](tuning.md#overriding-any-of-this).
@@ -283,4 +283,4 @@ These commands keep their node definitions and wake state in `~/.ldm/node-power-
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-19* | *Last Reviewed: 2026-11-19*
+*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*

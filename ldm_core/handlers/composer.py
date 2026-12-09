@@ -253,7 +253,11 @@ class ComposerService:
             "heap_max_mb": 2048,
             "metaspace": "512m",
             "new_size_mb": None,
-            "tiered_stop_at_level": True,
+            # LDM-#2669: no `tiered_stop_at_level`. It cut the code cache to
+            # 48 MB, and in CI (where lean is implicit) site initializers then
+            # aborted silently after "CodeCache is full". Without it, ten
+            # ldm-cx-samples boots ran clean and about three times faster.
+            # `--jvm-tiered-stop-at-level true` still turns it on.
         },
     }
 
@@ -534,9 +538,8 @@ class ComposerService:
             #
             # Anyone relying on the previous behaviour keeps it with a single
             # config key: `jvm_tiered_stop_at_level=true`, or
-            # `--jvm-tiered-stop-at-level true` (LDM-#1449). `--lean` still sets
-            # it, unchanged: that profile deliberately trades throughput for a
-            # small footprint.
+            # `--jvm-tiered-stop-at-level true` (LDM-#1449). `--lean` stopped
+            # setting it in LDM-#2669.
             tiered = False
 
             return {

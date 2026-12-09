@@ -30,7 +30,6 @@ And under `--lean`, which is also applied automatically when
 ```text
 -Xms1536m -Xmx2048m
 -XX:MaxMetaspaceSize=512m -XX:MetaspaceSize=512m
--XX:TieredStopAtLevel=1
 ```
 
 ## JVM: LDM versus Liferay
@@ -88,9 +87,12 @@ macOS 26.6.2 / Colima with `2026.q1.7-lts`:
 Identical. The benefit was not reproducible; the cost was. The default was
 removed in LDM-#1464, so the JVM's 240 MB ergonomic value now applies.
 
-`--lean` still sets the flag — that profile trades throughput for footprint on
-purpose — and anyone who wants it back gets it with
-`jvm_tiered_stop_at_level=true`.
+`--lean` kept the flag until LDM-#2669. In GitHub CI, where `--lean` is applied
+automatically, the 48 MB cache filled during heavy first boots
+(`CodeCache is full. Compiler has been disabled`), and a site initializer could
+then abort without logging an error. Ten ldm-cx-samples boots without the flag
+ran clean and about three times faster than with it (7–10 minutes against
+9–32). Anyone who wants it back gets it with `jvm_tiered_stop_at_level=true`.
 
 **Until LDM-#2308 that removal did not take effect on macOS or Windows.**
 LDM-#1464 removed the default from the tuning cascade, but the compose step
@@ -216,8 +218,7 @@ were ignored without a word.
 anything it does not mention adaptive:
 
 ```text
-lean: heap_min 1536m, heap_max 2048m, metaspace 512m,
-      no NewSize, TieredStopAtLevel=1
+lean: heap_min 1536m, heap_max 2048m, metaspace 512m, no NewSize
 ```
 
 It is also applied implicitly when `GITHUB_ACTIONS=true`.
