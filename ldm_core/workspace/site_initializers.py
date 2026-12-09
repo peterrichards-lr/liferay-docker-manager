@@ -582,6 +582,13 @@ _SITE_INITIALIZING = re.compile(
 )
 SITE_INITIALIZER_WAIT_SECONDS = 300
 
+#: LDM-#2668: the JVM's own warning when its code cache fills, which it prints
+#: to the container log as ``OpenJDK 64-Bit Server VM warning: CodeCache is
+#: full. Compiler has been disabled.`` (or ``CodeHeap 'non-profiled nmethods'
+#: is full`` with a segmented cache). The same shape as the general hint in
+#: ``utils.py``.
+_CODE_CACHE_FULL = re.compile(r"CodeCache is full|CodeHeap '[^']*' is full")
+
 #: LDM-#2659: Tomcat's main class, which ``jcmd`` accepts in place of a PID.
 #: The image has ``jcmd`` (``/usr/bin/jcmd``) but no ``ps`` or ``pgrep``, so
 #: the PID could not be looked up any other way. Measured on
@@ -594,6 +601,11 @@ THREAD_DUMP_MARKER = "Full thread dump"
 def initialized_sites(log: str) -> int:
     """How many ``Initialized <site> for group <id> in <n> ms`` lines ``log`` holds."""
     return len(_SITE_INITIALIZED.findall(log))
+
+
+def code_cache_filled(log: str) -> bool:
+    """Whether the JVM logged that its code cache filled up. LDM-#2668."""
+    return bool(_CODE_CACHE_FULL.search(log))
 
 
 def unfinished_sites(log: str) -> list[str]:
@@ -704,6 +716,20 @@ def _report_site_initializer_timeout(
         UI.warning(
             f"{count - max(done, 0) - len(stalled)} site initializer(s) never "
             f"started initialising{what}."
+        )
+    if code_cache_filled(log):
+        # LDM-#2668: in ldm-cx-samples CI the initializer aborted silently,
+        # with its group rolled back and nothing stuck in the thread dump, in
+        # 2 of the 3 boots where the cache filled during the import. A
+        # contributing factor rather than a proven cause, so it is worded as
+        # one.
+        name = Path(root).name
+        UI.warning(
+            "The JVM code cache filled up while Liferay was starting "
+            "('CodeCache is full'), which can make a site initializer stop "
+            "without logging an error. To give it the full cache: "
+            f"'ldm stop {name}', then "
+            f"'ldm run {name} --jvm-tiered-stop-at-level false'."
         )
     dump = capture_thread_dump(manager, project_meta, root)
     if dump is not None:
