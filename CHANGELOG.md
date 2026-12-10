@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.4-pre.4] - 2026-12-10
+
+### Fixed
+
+- **The out-of-memory report now says where to fix it without `-v`** (LDM-#2676). In pre.3, `ldm run` and `ldm wait` printed only the first line, naming the extension. The lines naming its `LCP.json`, its limit and what to change appeared only with `-v` or `--info`. They now print at the default verbosity. `ldm doctor` was not affected.
+
 ## [v2.27.4-pre.3] - 2026-12-10
 
 ### Fixed

@@ -244,8 +244,8 @@ def report_extension_oom_kills(
             f"\nClient extension '{kill['id']}' {killed_phrase(kill)} "
             f"(container {kill['container']})."
         )
-        UI.detail(limit_sentence(kill))
-        UI.detail(
+        UI.info(limit_sentence(kill))
+        UI.info(
             f"Raise \"memory\" in that LCP.json, then run 'ldm run {project_ref or project_name}' "
             "again. LDM applies the value as written and does not change it."
         )
