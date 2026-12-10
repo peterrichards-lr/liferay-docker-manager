@@ -40,8 +40,8 @@ If a service needs more than its limit, the kernel kills it and it stays down. `
 
 ```text
 ❌  Client extension 'ecopulseheadlessauth' was killed for running out of memory (container myproj-ecopulseheadlessauth).
-    Its limit is 50 MB, from "memory": 50 in client-extensions/ecopulse-headless-auth/LCP.json.
-    Raise "memory" in that LCP.json, then run 'ldm run myproj' again. LDM applies the value as written and does not change it.
+ℹ  Its limit is 50 MB, from "memory": 50 in client-extensions/ecopulse-headless-auth/LCP.json.
+ℹ  Raise "memory" in that LCP.json, then run 'ldm run myproj' again. LDM applies the value as written and does not change it.
 ```
 
 Docker does not always flag such a kill as out of memory. When an extension has exited with code 137 while the project's Liferay is still running, LDM reports it the same way, worded as *exited with code 137 while the project was running, most likely killed for running out of memory*. An extension that exits after `ldm stop` is not reported.
