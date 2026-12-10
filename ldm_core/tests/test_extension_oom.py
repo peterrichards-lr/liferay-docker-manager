@@ -10,6 +10,8 @@ No real Docker: the command runner is a fake that answers `docker ps` and
 `docker inspect`, and `container_was_oom_killed` is patched.
 """
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -24,6 +26,7 @@ from ldm_core.runtime.extension_oom import (
     report_extension_oom_kills,
 )
 from ldm_core.tests.test_refactor_regressions import EXT_ID, _services
+from ldm_core.ui import UI
 
 PROJECT = "chk2676"
 CONTAINER = f"{PROJECT}-{EXT_ID}"
@@ -62,24 +65,25 @@ class _WithExtensionFolder(unittest.TestCase):
         )
 
     def report(self, killed, **docker_state):
-        said: list[str] = []
+        """What a user sees from a plain `ldm run`: real stdout and stderr, at
+        the default verbosity. Patching the UI calls instead hid that the
+        limit and fix lines were printed through `UI.detail`, which shows
+        only under -v/--info, so pre.3 printed just the first line."""
         docker = FakeDocker(self.source, **docker_state)
+        out, err = io.StringIO(), io.StringIO()
         with (
             patch(
                 "ldm_core.docker_service.DockerService.container_was_oom_killed",
                 return_value=killed,
             ),
-            patch(
-                "ldm_core.ui.UI.error", side_effect=lambda m, *_a, **_k: said.append(m)
-            ),
-            patch(
-                "ldm_core.ui.UI.detail", side_effect=lambda m, *_a, **_k: said.append(m)
-            ),
+            UI.patch(verbose=False, info_mode=False, quiet_mode=False),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
         ):
             count = report_extension_oom_kills(
                 PROJECT, settle=False, run=docker, project_ref="my-project"
             )
-        return count, "\n".join(said), docker
+        return count, err.getvalue() + out.getvalue(), docker
 
 
 class AKilledExtensionIsReported(_WithExtensionFolder):
