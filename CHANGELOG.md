@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.4-pre.3] - 2026-12-10
+
+### Fixed
+
+- **Memory kills that Docker does not flag are now reported too** (LDM-#2676). On Linux with cgroup v2, an extension killed for running out of memory can exit with code 137 while Docker reports `OOMKilled=false`, so the pre.2 check missed it. An extension that exited with 137 while the project's Liferay is still running is now reported by `ldm run`, `ldm wait` and `ldm doctor` as most likely killed for running out of memory. An extension that exits after `ldm stop` is not reported.
+- **Swap no longer stretches an extension's memory limit** (LDM-#2676). On a machine with swap, Docker let an extension use memory plus swap up to twice its declared `memory`, so a service could pass locally and be killed on Liferay Cloud. Swap is now capped at the declared value. Extension containers with a `memory` value are recreated once on the next `ldm run`.
+
 ## [v2.27.4-pre.2] - 2026-12-10
 
 ### Fixed
