@@ -3,6 +3,7 @@ import os
 import re
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import NamedTuple
 
 from ldm_core.config import resolve_target_context
@@ -875,6 +876,29 @@ class ReadinessService(BaseHandler):
             log_proc.terminate()
         return True
 
+    def _report_extension_oom_kills(
+        self, project_meta, root_path, target_name=None
+    ) -> int:
+        """Report extensions the kernel killed for memory (LDM-#2676).
+
+        The project label is the composer's: the sanitised `container_name`,
+        or the project folder's name.
+        """
+        from ldm_core.runtime.extension_oom import report_extension_oom_kills
+        from ldm_core.utils import sanitize_id
+
+        original = (project_meta or {}).get("container_name") or (
+            Path(root_path).name if root_path else ""
+        )
+        if not original:
+            return 0
+        return report_extension_oom_kills(
+            sanitize_id(original),
+            target_name,
+            run=self.manager.run_command,
+            project_ref=(project_meta or {}).get("project_name") or original,
+        )
+
     def _report_oom_kill(
         self, container_name: str, target_name: str | None = None
     ) -> bool:
@@ -1595,6 +1619,12 @@ class ReadinessService(BaseHandler):
                         duration_total,
                         pre_readiness=pre_readiness,
                         allocation=allocation,
+                    )
+                    # LDM-#2676: extensions start once Liferay is healthy, and
+                    # one the kernel kills for memory just stays down. Say so
+                    # here, where both `ldm run` and `ldm wait` pass.
+                    self._report_extension_oom_kills(
+                        project_meta, root_path, target_name
                     )
                     return True
 

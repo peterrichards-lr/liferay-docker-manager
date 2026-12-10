@@ -2793,9 +2793,15 @@ class ComposerService:
                 ms_port = self._resolve_container_port(ext)
                 scale = int(meta.get(f"scale_{ext_id}", 1))
 
+                # LDM-#2676: the LCP id and source folder, so a container the
+                # kernel killed for memory can be traced back to the LCP.json
+                # that set its limit without rescanning the workspace.
+                from ldm_core.runtime.extension_oom import extension_labels
+
                 labels = [
                     "traefik.enable=true",
                     f"com.liferay.ldm.project={project_name}",
+                    *extension_labels(ext_id, ext["path"]),
                 ]
                 services[svc_id] = {
                     # LDM-#2653: an image reference must be lowercase. A project
