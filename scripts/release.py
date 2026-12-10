@@ -535,7 +535,10 @@ def check_promotion_delta(allow_delta=False):
     sys.exit(1)
 
 
-MACOS_CHECK_NAME = "build (macos-latest)"
+# LDM-#2686: the macOS binaries are cross-packaged on the Linux build leg, so
+# that leg is the build a tag needs. Gating on the macOS runner instead made a
+# runner shortage block the cut, for a job the release no longer waits on.
+MACOS_CHECK_NAME = "build (ubuntu-latest)"
 
 
 def classify_macos_runs(runs):
@@ -603,9 +606,9 @@ def ensure_macos_build(
 ):
     """Refuse to tag a commit that has not built on macOS (LDM-#2644).
 
-    `build (macos-latest)` is optional on PRs but required by the tag's
-    `release` job. When the PR's macOS job never got a runner, a real macOS
-    break was first seen by the tag's CI -- after release.py had pushed a
+    MACOS_CHECK_NAME -- the build leg that produces the macOS binaries -- is
+    required by the tag's `release` job. When a PR's build never ran, a break
+    was first seen by the tag's CI -- after release.py had pushed a
     protected tag that can never be reused. This runs BEFORE the bump, so a
     refusal spends nothing: no commit, no tag, no version number.
 

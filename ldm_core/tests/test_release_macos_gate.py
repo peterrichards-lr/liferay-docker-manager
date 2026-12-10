@@ -1,8 +1,9 @@
 """LDM-#2644: release.py confirms a macOS build before it bumps or tags.
 
-`build (macos-latest)` is optional on PRs and required at the tag. When the
+The build that produces the macOS binaries is required at the tag. When a
 PR's macOS job never got a runner, a macOS break was first seen by the tag's
-CI, after a protected tag had been pushed. The gate runs before the bump, so a
+CI, after a protected tag had been pushed. Since LDM-#2686 that build is the
+Linux leg, which cross-packages the macOS zipapps. The gate runs before the bump, so a
 refusal spends nothing.
 
 The decision is a pure function, and the wait loop takes its clock, its gh
@@ -163,6 +164,48 @@ class TestWiring(unittest.TestCase):
         self.assertLess(
             bump_gate, text.index("    # 4. Bump the version using ldm system version")
         )
+
+
+class TestTheGateNamesARealJob(unittest.TestCase):
+    """LDM-#2686: the gate waits for a check run by name. A name no job in
+    ci.yml produces is never "success" -- it dispatches CI and then waits 90
+    minutes for nothing. Read the workflow, not a copy of it."""
+
+    def setUp(self):
+        from pathlib import Path
+
+        import yaml
+
+        root = Path(__file__).resolve().parents[2]
+        self.jobs = yaml.safe_load(
+            (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        )["jobs"]
+        self.name = load_release().MACOS_CHECK_NAME
+
+    def test_the_gated_name_is_a_leg_of_the_build_matrix(self):
+        legs = {
+            f"build ({os})" for os in self.jobs["build"]["strategy"]["matrix"]["os"]
+        }
+
+        self.assertIn(self.name, legs)
+
+    def test_that_leg_packages_the_macos_binaries(self):
+        os_name = self.name[len("build (") : -1]
+        steps = [
+            step
+            for step in self.jobs["build"]["steps"]
+            if "ldm-macos-arm64" in str(step.get("run", ""))
+        ]
+
+        self.assertTrue(steps)
+        self.assertTrue(all(os_name in str(step.get("if", "")) for step in steps))
+
+    def test_the_release_does_not_wait_for_a_macos_runner(self):
+        needs = self.jobs["release"]["needs"]
+        needs = [needs] if isinstance(needs, str) else needs
+
+        self.assertNotIn("macos-smoke", needs)
+        self.assertNotIn("macos-latest", self.jobs["build"]["strategy"]["matrix"]["os"])
 
 
 if __name__ == "__main__":
