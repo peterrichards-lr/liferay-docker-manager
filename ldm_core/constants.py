@@ -103,6 +103,22 @@ RELEASE_ANNOUNCEMENTS = {
     # LDM-#1663: a patch needs its OWN key, or the banner shows no
     # announcements for it (LDM-#2412); `release.py --promote` refuses a
     # stable X.Y.Z (Z > 0) without one.
+    "2.27.4": [
+        (
+            "Object and workflow actions reach their microservice",
+            "OAuth client extensions are given the extension's container "
+            "address, so Liferay's calls no longer loop back to itself.",
+        ),
+        (
+            "--jvm-* flags apply to existing projects",
+            "A tuning flag on a later 'ldm run' recalculates the JVM "
+            "arguments instead of being ignored.",
+        ),
+        (
+            "Fewer stalled boots under --lean",
+            "The lean profile no longer caps the JVM code cache at 48 MB.",
+        ),
+    ],
     "2.27.3": [
         (
             "Site-initializer timeouts name the missing site",
