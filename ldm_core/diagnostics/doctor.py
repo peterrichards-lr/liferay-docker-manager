@@ -1881,6 +1881,7 @@ class DoctorRunner:
             # and its LCP.json is the only place to fix it.
             from ldm_core.runtime.extension_oom import (
                 find_extension_oom_kills,
+                killed_phrase,
                 limit_sentence,
             )
 
@@ -1899,8 +1900,8 @@ class DoctorRunner:
                 )
                 for kill in oom_kills:
                     self.add_hint(
-                        f"[{p_path.name}] '{kill['id']}' was killed for running out "
-                        f'of memory. {limit_sentence(kill)} Raise "memory" there '
+                        f"[{p_path.name}] '{kill['id']}' {killed_phrase(kill)}. "
+                        f'{limit_sentence(kill)} Raise "memory" there '
                         f"and run '{UI.WHITE}ldm run {p_path.name}{UI.COLOR_OFF}' again.",
                         f"{GITHUB_DOCS_URL}/how-to/client_extensions.md",
                     )

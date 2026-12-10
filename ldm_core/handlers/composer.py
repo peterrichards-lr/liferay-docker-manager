@@ -2535,6 +2535,11 @@ class ComposerService:
 
         if ext.get("memory"):
             deploy["resources"] = {"limits": {"memory": f"{ext['memory']}m"}}
+            # LDM-#2676: without this, Docker lets a container on a host with
+            # swap use memory plus swap up to twice the limit, so a declared
+            # 20 MB behaved like 40 MB. The declared value is the ceiling, as
+            # on Liferay Cloud. Measured: MemorySwap then equals Memory.
+            service["memswap_limit"] = f"{ext['memory']}m"
 
         if deploy:
             service["deploy"] = deploy

@@ -30,17 +30,20 @@ CONTAINER = f"{PROJECT}-{EXT_ID}"
 
 
 class FakeDocker:
-    """Answers the two commands the check sends; records every command."""
+    """Answers the commands the check sends; records every command."""
 
-    def __init__(self, source, started_age=None):
+    def __init__(self, source, status="Up 2 minutes", liferay_up=True):
         self.source = source
-        self.started_age = started_age
+        self.status = status
+        self.liferay_up = liferay_up
         self.calls: list[list[str]] = []
 
     def __call__(self, cmd, **_kwargs):
         self.calls.append(list(cmd))
+        if "ps" in cmd and f"label={EXTENSION_LABEL}" in cmd:
+            return f"{CONTAINER}\t{EXT_ID}\t{self.source}\t{self.status}\n"
         if "ps" in cmd:
-            return f"{CONTAINER}\t{EXT_ID}\t{self.source}\n"
+            return "abc123\n" if self.liferay_up else ""
         if "inspect" in cmd:
             return "false 2026-12-10T00:00:00.000000000Z"
         return ""
@@ -58,9 +61,9 @@ class _WithExtensionFolder(unittest.TestCase):
             json.dumps({"id": EXT_ID, **fields}), encoding="utf-8"
         )
 
-    def report(self, killed):
+    def report(self, killed, **docker_state):
         said: list[str] = []
-        docker = FakeDocker(self.source)
+        docker = FakeDocker(self.source, **docker_state)
         with (
             patch(
                 "ldm_core.docker_service.DockerService.container_was_oom_killed",
@@ -110,6 +113,46 @@ class AKilledExtensionIsReported(_WithExtensionFolder):
             self.assertFalse(any("--memory" in part for part in cmd))
 
 
+class AKillDockerDidNotFlagIsReported(_WithExtensionFolder):
+    """Measured 2026-12-10, ldm-cx-samples CI (Ubuntu, cgroup v2): "memory": 10
+    was killed with exit 137 while Docker reported OOMKilled=false."""
+
+    def test_exit_137_while_liferay_runs_is_a_likely_memory_kill(self):
+        self.lcp(memory=10)
+        count, out, _ = self.report(
+            killed=False, status="Exited (137) About a minute ago"
+        )
+
+        self.assertEqual(1, count)
+        self.assertIn(f"Client extension '{EXT_ID}' exited with code 137", out)
+        self.assertIn("most likely killed for running out of memory", out)
+        self.assertIn(f'"memory": 10 in {self.source / "LCP.json"}', out)
+
+    def test_exit_137_after_ldm_stop_is_not_a_kill(self):
+        """`ldm stop` stops Liferay too, and can end an extension that
+        ignores SIGTERM with the same 137."""
+        self.lcp(memory=10)
+        count, out, _ = self.report(
+            killed=False, status="Exited (137) 5 seconds ago", liferay_up=False
+        )
+
+        self.assertEqual(0, count)
+        self.assertEqual("", out)
+
+    def test_a_clean_exit_is_not_a_kill(self):
+        self.lcp(memory=10)
+        count, _, _ = self.report(killed=False, status="Exited (0) 1 minute ago")
+
+        self.assertEqual(0, count)
+
+    def test_docker_flagging_it_says_so_plainly(self):
+        self.lcp(memory=10)
+        _, out, _ = self.report(killed=True, status="Exited (137) 1 minute ago")
+
+        self.assertIn(f"Client extension '{EXT_ID}' was killed for running out", out)
+        self.assertNotIn("most likely", out)
+
+
 class AnythingElseIsLeftAlone(_WithExtensionFolder):
     def test_an_extension_that_was_not_killed_says_nothing(self):
         self.lcp(memory=50)
@@ -154,7 +197,7 @@ class TheCheckWaitsForAFreshExtension(_WithExtensionFolder):
 
         def docker(cmd, **_kwargs):
             if "ps" in cmd:
-                return f"{CONTAINER}\t{EXT_ID}\t{self.source}\n"
+                return f"{CONTAINER}\t{EXT_ID}\t{self.source}\tUp 2 seconds\n"
             return f"true {started}"
 
         with (
@@ -188,6 +231,17 @@ class TheComposerLabelsTheContainer(unittest.TestCase):
         self.assertIn(f"{EXTENSION_LABEL}={EXT_ID}", labels)
         self.assertIn(f"{EXTENSION_SOURCE_LABEL}=/tmp/ms", labels)
         self.assertIn("com.liferay.ldm.project=proj", labels)
+
+    def test_swap_does_not_stretch_the_declared_memory(self):
+        """Without memswap_limit, a host with swap lets the container use twice
+        the limit: "memory": 20 was never killed at a 35 MiB peak."""
+        got = _services({"memory": 20})
+
+        self.assertEqual("20m", got["deploy"]["resources"]["limits"]["memory"])
+        self.assertEqual("20m", got["memswap_limit"])
+
+    def test_no_declared_memory_sets_no_swap_limit(self):
+        self.assertNotIn("memswap_limit", _services())
 
 
 class TheReadinessWaitAsks(unittest.TestCase):
@@ -234,7 +288,7 @@ class TheReadinessWaitAsks(unittest.TestCase):
 class TheDoctorReportsIt(_WithExtensionFolder):
     """Drives the real `DoctorRunner._check_project_specific`."""
 
-    def doctor(self, killed):
+    def doctor(self, killed, status="Up 2 minutes"):
         from ldm_core.config import TargetNode
         from ldm_core.diagnostics.doctor import DoctorRunner
         from ldm_core.tests.test_diagnostics import MockDiagManager
@@ -246,7 +300,9 @@ class TheDoctorReportsIt(_WithExtensionFolder):
 
         def docker(cmd, **_kwargs):
             if "ps" in cmd and f"label={EXTENSION_LABEL}" in cmd:
-                return f"{CONTAINER}\t{EXT_ID}\t{self.source}\n"
+                return f"{CONTAINER}\t{EXT_ID}\t{self.source}\t{status}\n"
+            if "ps" in cmd:
+                return "abc123\n"
             return ""
 
         with (
@@ -273,6 +329,13 @@ class TheDoctorReportsIt(_WithExtensionFolder):
         self.assertIs(False, rows[0][2])
         self.assertIn(EXT_ID, rows[0][1])
         self.assertIn(f'"memory": 50 in {self.source / "LCP.json"}', hints)
+
+    def test_an_exit_137_docker_did_not_flag_fails_the_check(self):
+        self.lcp(memory=10)
+        rows, hints = self.doctor(killed=False, status="Exited (137) 1 minute ago")
+
+        self.assertEqual(1, len(rows))
+        self.assertIn("most likely killed for running out of memory", hints)
 
     def test_a_healthy_project_adds_no_row(self):
         self.lcp(memory=50)
