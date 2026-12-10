@@ -422,7 +422,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # LDM-#2686: no macos-latest here. The macOS binaries are shiv zipapps,
+        # cross-packaged on Linux below, so the release never waits for a macOS
+        # runner. `macos-smoke` still runs them on a real Mac, without blocking.
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     # LDM-#1265: `preview-*` tags build too. They are deliberately NOT
     # `v`-prefixed so the `Protect Release Tags` ruleset does not match them and
@@ -478,20 +481,19 @@ jobs:
           chmod +x ldm-linux
           echo "BINARY_PATH=ldm-linux" >> "$GITHUB_ENV"
 
-      - name: Build Standalone (macOS Multi-Arch)
-        if: matrix.os == 'macos-latest'
+      # LDM-#2686: both macOS binaries are cross-packaged here, as x86_64 always
+      # was. Every compiled dependency has a cp313 macOS wheel for each
+      # architecture (checked with `pip download --only-binary=:all:`), and the
+      # native build also used Python 3.13, so the zipapps are equivalent.
+      - name: Build Standalone (macOS Multi-Arch, cross-packaged)
+        if: matrix.os == 'ubuntu-latest'
         run: |
-          # 1. Build ARM64 (Native)
-          shiv -e ldm_core.cli:main -o ldm-macos-arm64 -p '/usr/bin/env python3' --no-compile .
-          
-          # 2. Build x86_64 (Cross-packaged)
-          mkdir x86_64_site_packages
-          pip install --platform macosx_11_0_x86_64 --only-binary=:all: --target x86_64_site_packages --python-version 3.13 --implementation cp -r requirements.txt
-          shiv -e ldm_core.cli:main -o ldm-macos-x86_64 -p '/usr/bin/env python3' --no-deps --site-packages x86_64_site_packages --no-compile .
-          
+          for arch in arm64 x86_64; do
+            mkdir "${arch}_site_packages"
+            pip install --platform "macosx_11_0_${arch}" --only-binary=:all: --target "${arch}_site_packages" --python-version 3.13 --implementation cp -r requirements.txt
+            shiv -e ldm_core.cli:main -o "ldm-macos-${arch}" -p '/usr/bin/env python3' --no-deps --site-packages "${arch}_site_packages" --no-compile .
+          done
           chmod +x ldm-macos-arm64 ldm-macos-x86_64
-          echo "BINARY_PATH_ARM=ldm-macos-arm64" >> "$GITHUB_ENV"
-          echo "BINARY_PATH_X86=ldm-macos-x86_64" >> "$GITHUB_ENV"
 
       - name: Build Standalone (Windows)
         if: matrix.os == 'windows-latest'
@@ -532,17 +534,10 @@ jobs:
             echo "  $binary --version -> $out"
           }
 
-          if [ "${{ matrix.os }}" == "macos-latest" ]; then
-            assert_version "./${{ env.BINARY_PATH_ARM }}"
-            ./${{ env.BINARY_PATH_ARM }} init test-project-arm -y --no-up
-            # Skip running the x86_64 binary natively on the arm64 runner to avoid Rosetta / Architecture mismatch errors.
-          else
-            assert_version "./${{ env.BINARY_PATH }}"
-            ./${{ env.BINARY_PATH }} init test-project -y --no-up
-          fi
+          assert_version "./${{ env.BINARY_PATH }}"
+          ./${{ env.BINARY_PATH }} init test-project -y --no-up
 
       - name: Upload Artifacts (Linux/Windows)
-        if: matrix.os != 'macos-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ldm-binary-${{ matrix.os }}
@@ -550,7 +545,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Artifacts (macOS Multi)
-        if: matrix.os == 'macos-latest'
+        if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ldm-binary-macos
@@ -558,6 +553,45 @@ jobs:
             ldm-macos-arm64
             ldm-macos-x86_64
           if-no-files-found: error
+
+  # LDM-#2686: runs the Linux-built arm64 zipapp on a real Mac -- the same file
+  # users download. `release` does NOT need this job, so a macOS runner
+  # shortage no longer holds up a release; a failure here still shows on the
+  # run, and on the tag before anyone promotes it.
+  macos-smoke:
+    needs: build
+    runs-on: macos-latest
+    if: |
+      startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/preview-') || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Download macOS binaries
+        uses: actions/download-artifact@v8
+        with:
+          name: ldm-binary-macos
+
+      - name: Smoke-test the arm64 binary
+        shell: bash
+        run: |
+          # Same assertion as the build job's smoke test (LDM-#1437): the
+          # output, not just the exit status. x86_64 is not run: the runner is
+          # arm64, and Rosetta would test the emulator rather than the binary.
+          expected="$(grep -m1 -oE '^VERSION = "[^"]+"' ldm_core/constants.py \
+                      | sed -E 's/VERSION = "([^"]+)"/\1/')"
+          chmod +x ldm-macos-arm64 ldm-macos-x86_64
+          out="$(./ldm-macos-arm64 --version 2>/dev/null || true)"
+          if ! printf '%s' "$out" | grep -qF -- "$expected"; then
+            echo "::error::ldm-macos-arm64 --version printed '$out', expected it to contain '$expected'."
+            exit 1
+          fi
+          echo "  ldm-macos-arm64 --version -> $out"
+          ./ldm-macos-arm64 init test-project-arm -y --no-up
 
   release:
     needs: build
