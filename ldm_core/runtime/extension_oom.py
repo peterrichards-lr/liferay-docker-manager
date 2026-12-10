@@ -14,11 +14,19 @@ killed 5 seconds after it started, and nothing reported it.
 The composer labels each extension container with its LCP id and its source
 folder, so this needs no scan of the workspace: that scan rewrites files and
 persists ports, which a report must not do.
+
+`OOMKilled` alone misses kills. Measured on 2026-12-10 in ldm-cx-samples CI
+(Ubuntu, cgroup v2): an extension declaring 10 MB was killed with exit 137 and
+Docker reported `OOMKilled=false`. So an extension that exited 137 while its
+project's Liferay is still running is reported too, as a likely memory kill.
+Liferay still running rules out `ldm stop`, which stops everything and can also
+end an extension with 137 when it ignores SIGTERM.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +35,9 @@ from ldm_core.ui import UI
 
 EXTENSION_LABEL = "com.liferay.ldm.extension"
 EXTENSION_SOURCE_LABEL = "com.liferay.ldm.extension.source"
+
+# Docker's exit code for SIGKILL, which is how the kernel ends an OOM victim.
+KILLED_EXIT_CODE = 137
 
 # `memory` when LCP.json declares none (`workspace/metadata.py`, _parse_lcp_json).
 DEFAULT_MEMORY_MB = 512
@@ -56,7 +67,11 @@ def _run(cmd, run=None):
 
 
 def _extension_containers(project_name, docker_prefix, run=None):
-    """(container, LCP id, source folder) for each of the project's extensions."""
+    """(container, LCP id, source folder, exit code or None) per extension.
+
+    The exit code is read from `.Status` ("Exited (137) 2 minutes ago"), and is
+    None for a container that has not exited.
+    """
     out = _run(
         [
             *docker_prefix,
@@ -71,16 +86,41 @@ def _extension_containers(project_name, docker_prefix, run=None):
             f'"{EXTENSION_LABEL}"'
             "}}\t{{.Label "
             f'"{EXTENSION_SOURCE_LABEL}"'
-            "}}",
+            "}}\t{{.Status}}",
         ],
         run,
     )
     found = []
     for line in str(out).splitlines():
-        parts = line.split("\t")
-        if len(parts) == 3 and parts[0].strip():
-            found.append(tuple(p.strip() for p in parts))
+        parts = [p.strip() for p in line.split("\t")]
+        if len(parts) >= 3 and parts[0]:
+            found.append((*parts[:3], _exit_code(parts[3] if len(parts) > 3 else "")))
     return found
+
+
+def _exit_code(status):
+    """137 from "Exited (137) 2 minutes ago"; None when it has not exited."""
+    match = re.match(r"Exited \((-?\d+)\)", status)
+    return int(match.group(1)) if match else None
+
+
+def _liferay_running(project_name, docker_prefix, run=None):
+    """Is this project's Liferay container up? Then nobody ran `ldm stop`."""
+    out = _run(
+        [
+            *docker_prefix,
+            "ps",
+            "-q",
+            "--filter",
+            f"label=com.liferay.ldm.project={project_name}",
+            "--filter",
+            "label=com.docker.compose.service=liferay",
+            "--filter",
+            "status=running",
+        ],
+        run,
+    )
+    return bool(str(out).strip())
 
 
 def _settle(names, docker_prefix, run=None):
@@ -145,21 +185,42 @@ def find_extension_oom_kills(
         if containers and settle:
             _settle([c[0] for c in containers], docker_prefix, run)
         killed = []
-        for name, ext_id, source in containers:
-            if DockerService.container_was_oom_killed(name, target_name=target_name):
-                mb, declared = declared_memory(source)
-                killed.append(
-                    {
-                        "container": name,
-                        "id": ext_id,
-                        "lcp_json": str(Path(source) / "LCP.json"),
-                        "memory_mb": mb,
-                        "declared": declared,
-                    }
-                )
+        liferay_up = None
+        for name, ext_id, source, exit_code in containers:
+            confirmed = DockerService.container_was_oom_killed(
+                name, target_name=target_name
+            )
+            if not confirmed:
+                if exit_code != KILLED_EXIT_CODE:
+                    continue
+                if liferay_up is None:
+                    liferay_up = _liferay_running(project_name, docker_prefix, run)
+                if not liferay_up:
+                    continue
+            mb, declared = declared_memory(source)
+            killed.append(
+                {
+                    "container": name,
+                    "id": ext_id,
+                    "lcp_json": str(Path(source) / "LCP.json"),
+                    "memory_mb": mb,
+                    "declared": declared,
+                    "confirmed": bool(confirmed),
+                }
+            )
         return killed
     except Exception:
         return []
+
+
+def killed_phrase(kill) -> str:
+    """How sure LDM is: Docker said so, or only the exit code does."""
+    if kill.get("confirmed", True):
+        return "was killed for running out of memory"
+    return (
+        f"exited with code {KILLED_EXIT_CODE} while the project was running, "
+        "most likely killed for running out of memory"
+    )
 
 
 def limit_sentence(kill) -> str:
@@ -180,8 +241,8 @@ def report_extension_oom_kills(
     killed = find_extension_oom_kills(project_name, target_name, settle, run)
     for kill in killed:
         UI.error(
-            f"\nClient extension '{kill['id']}' was killed for running out of "
-            f"memory (container {kill['container']})."
+            f"\nClient extension '{kill['id']}' {killed_phrase(kill)} "
+            f"(container {kill['container']})."
         )
         UI.detail(limit_sentence(kill))
         UI.detail(

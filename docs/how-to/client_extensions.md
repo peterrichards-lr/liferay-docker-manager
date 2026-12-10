@@ -34,7 +34,7 @@ LDM manages SSCE containers out of the box:
 
 ### Memory limits
 
-The `memory` value in an extension's `LCP.json` is in MB, and LDM applies it as a hard Docker limit. An `LCP.json` without `memory` gets 512 MB. LDM never raises the value for you: it's yours, and it's the value Liferay Cloud applies too.
+The `memory` value in an extension's `LCP.json` is in MB, and LDM applies it as a hard Docker limit, with swap capped at the same value so a machine with swap cannot stretch it. An `LCP.json` without `memory` gets 512 MB. LDM never raises the value for you: it's yours, and it's the value Liferay Cloud applies too.
 
 If a service needs more than its limit, the kernel kills it and it stays down. `ldm run` and `ldm wait` then report it once Liferay is ready, and `ldm doctor` fails its **Extension Memory** check:
 
@@ -43,6 +43,8 @@ If a service needs more than its limit, the kernel kills it and it stays down. `
     Its limit is 50 MB, from "memory": 50 in client-extensions/ecopulse-headless-auth/LCP.json.
     Raise "memory" in that LCP.json, then run 'ldm run myproj' again. LDM applies the value as written and does not change it.
 ```
+
+Docker does not always flag such a kill as out of memory. When an extension has exited with code 137 while the project's Liferay is still running, LDM reports it the same way, worded as *exited with code 137 while the project was running, most likely killed for running out of memory*. An extension that exits after `ldm stop` is not reported.
 
 To see what a service actually uses, check `docker stats` while it runs.
 
