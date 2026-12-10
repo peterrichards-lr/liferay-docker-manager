@@ -32,6 +32,20 @@ LDM manages SSCE containers out of the box:
 - **Dynamic Docker Compose Sidecars**: Generates dynamic Compose fragments to spin up the SSCE microservice alongside Liferay on the same internal container network.
 - **Automated OAuth2 ERC Wiring**: Injects Liferay OAuth2 External Reference Codes (ERC) so the microservice and Liferay authenticate seamlessly.
 
+### Memory limits
+
+The `memory` value in an extension's `LCP.json` is in MB, and LDM applies it as a hard Docker limit. An `LCP.json` without `memory` gets 512 MB. LDM never raises the value for you: it's yours, and it's the value Liferay Cloud applies too.
+
+If a service needs more than its limit, the kernel kills it and it stays down. `ldm run` and `ldm wait` then report it once Liferay is ready, and `ldm doctor` fails its **Extension Memory** check:
+
+```text
+❌  Client extension 'ecopulseheadlessauth' was killed for running out of memory (container myproj-ecopulseheadlessauth).
+    Its limit is 50 MB, from "memory": 50 in client-extensions/ecopulse-headless-auth/LCP.json.
+    Raise "memory" in that LCP.json, then run 'ldm run myproj' again. LDM applies the value as written and does not change it.
+```
+
+To see what a service actually uses, check `docker stats` while it runs.
+
 ### Which extensions get a container
 
 Liferay's client-extension build writes a `Dockerfile` and an `LCP.json` into
@@ -481,4 +495,4 @@ optimistic.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*
+*Last Updated: 2026-12-10* | *Last Reviewed: 2026-12-10*

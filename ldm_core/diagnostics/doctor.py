@@ -1877,6 +1877,34 @@ class DoctorRunner:
                         f"{GITHUB_DOCS_URL}/reference/cli/core.md#logs",
                     )
 
+            # LDM-#2676: an extension the kernel killed for memory stays down,
+            # and its LCP.json is the only place to fix it.
+            from ldm_core.runtime.extension_oom import (
+                find_extension_oom_kills,
+                limit_sentence,
+            )
+
+            oom_kills = find_extension_oom_kills(
+                sanitize_id(meta.get("container_name") or p_path.name),
+                project_target_name,
+                run=run_command,
+            )
+            if oom_kills:
+                self.results.append(
+                    (
+                        f"[{p_path.name}] Extension Memory",
+                        "Out of memory: " + ", ".join(k["id"] for k in oom_kills),
+                        False,
+                    )
+                )
+                for kill in oom_kills:
+                    self.add_hint(
+                        f"[{p_path.name}] '{kill['id']}' was killed for running out "
+                        f'of memory. {limit_sentence(kill)} Raise "memory" there '
+                        f"and run '{UI.WHITE}ldm run {p_path.name}{UI.COLOR_OFF}' again.",
+                        f"{GITHUB_DOCS_URL}/how-to/client_extensions.md",
+                    )
+
             osgi_config_dir = p_path / "osgi" / "configs"
 
             # Smart Detection based on Liferay Version
