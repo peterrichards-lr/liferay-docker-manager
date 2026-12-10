@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.4-pre.2] - 2026-12-10
+
+### Fixed
+
+- **A client extension killed for running out of memory is now reported** (LDM-#2676). LDM applies the `memory` value in an extension's `LCP.json` as a hard limit. When a service needed more, the kernel killed it and it stayed down without a word. Once Liferay is ready, `ldm run` and `ldm wait` now name the extension and its limit, and say where the limit came from: the `LCP.json` value, or LDM's 512 MB default. They also say to raise `memory` there. `ldm doctor` fails an **Extension Memory** check with the same detail. LDM never changes the limit itself. Extension containers now carry their LCP id and folder as labels, so existing ones are recreated once on the next `ldm run`.
+
 ## [v2.27.4-pre.1] - 2026-12-10
 
 ### Added
