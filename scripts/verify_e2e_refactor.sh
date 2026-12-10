@@ -709,6 +709,32 @@ get_hash() {
 # reports on three platforms carried the heading and no round-trip container,
 # which reads exactly like "it was never created". A caller that is about to
 # destroy something captures it itself, first.
+# LDM-#2667: a restart that hangs on "Waiting on startup required bundles"
+# leaves nothing in the log saying WHAT is waiting -- the same line repeats
+# once a minute until the wait times out. Two things answer it, and both are
+# gone once the container is removed, so they are taken here, while it still
+# runs: the OSGi state the boot read (when was it last written, and how much
+# of it is there), and the threads that are blocked. Only for a container that
+# is running AND logged the hang, so every other failure report is unchanged.
+# The in-container command carries no double quotes: the PowerShell twin
+# passes the same string to `docker exec`, and Windows PowerShell 5.1 strips
+# embedded quotes from native arguments.
+# shellcheck disable=SC2016 # expanded inside the container, not here
+OSGI_STATE_PROBE='cd /opt/liferay/osgi/state && echo files=$(find . -type f | wc -l) size_kb=$(du -sk . | cut -f1) && find . -type f -exec ls -l --time-style=full-iso {} + | sort -k6,7 -r | head -5'
+capture_startup_hang() {
+    # `local`: the caller loops over `container`, and bash variables are global.
+    local hung="$1"
+    [ "$(docker inspect --format '{{.State.Running}}' "$hung" 2>/dev/null)" = "true" ] || return 0
+    docker logs "$hung" 2>&1 | grep -q 'Waiting on startup required bundles' || return 0
+    echo "   OSGi state, newest files first (LDM-#2667):"
+    docker exec "$hung" sh -c "$OSGI_STATE_PROBE" 2>&1 | head -n 10 | sed 's/^/     /'
+    echo "   thread dump: main, WAB, theme and Equinox threads (LDM-#2667):"
+    # Paragraph mode: jcmd separates threads with a blank line.
+    docker exec "$hung" jcmd org.apache.catalina.startup.Bootstrap Thread.print 2>&1 \
+        | awk 'BEGIN { RS = ""; ORS = "\n\n" } /^"main"|WabGenerator|theme|Start Level|Equinox/' \
+        | head -n 300 | sed 's/^/     /'
+}
+
 capture_container_diagnostics() {
     for container in "$@"; do
         # -qxF: exact whole line, literal. An unanchored match is what let a
@@ -736,6 +762,7 @@ capture_container_diagnostics() {
                     | grep -E 'ERROR|FATAL|Exception|Caused by' \
                     | grep -vE '^[[:space:]]+at ' \
                     | head -n 25 | cut -c1-400 | sed 's/^/     /'
+                capture_startup_hang "$container"
                 echo "   last 50 lines:"
                 docker logs "$container" --tail 50 2>&1
             } >> "$RESULTS_FILE_TMP"

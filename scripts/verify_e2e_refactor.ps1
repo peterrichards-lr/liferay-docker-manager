@@ -765,6 +765,28 @@ function Write-FailureDebugLogs {
                 ForEach-Object { if ($_.Length -gt 400) { $_.Substring(0, 400) } else { $_ } })
             Write-TrapNote "   first errors:"
             foreach ($line in $firstErrors) { Write-TrapNote "     $line" }
+
+            # LDM-#2667: a restart that hangs on "Waiting on startup required
+            # bundles" never says what is waiting. Take the OSGi state the boot
+            # read and the blocked threads now, while the container still runs.
+            # Parity with capture_startup_hang in the bash twin; the probe
+            # string carries no double quotes because PowerShell 5.1 strips
+            # them from native arguments.
+            $running = (& docker inspect --format '{{.State.Running}}' $container 2>$null | ConvertTo-LdmText).Trim()
+            if ($running -ceq 'true' -and ($allLogs | Where-Object { $_ -cmatch 'Waiting on startup required bundles' })) {
+                $stateProbe = 'cd /opt/liferay/osgi/state && echo files=$(find . -type f | wc -l) size_kb=$(du -sk . | cut -f1) && find . -type f -exec ls -l --time-style=full-iso {} + | sort -k6,7 -r | head -5'
+                Write-TrapNote "   OSGi state, newest files first (LDM-#2667):"
+                $stateLines = ((& docker exec $container sh -c $stateProbe 2>&1) | ConvertTo-LdmText) -split "`r?`n" | Select-Object -First 10
+                foreach ($line in $stateLines) { Write-TrapNote "     $line" }
+                Write-TrapNote "   thread dump: main, WAB, theme and Equinox threads (LDM-#2667):"
+                $dump = (& docker exec $container jcmd org.apache.catalina.startup.Bootstrap Thread.print 2>&1) | ConvertTo-LdmText
+                # jcmd separates threads with a blank line.
+                $threads = @($dump -split "(?:`r?`n){2,}" |
+                    Where-Object { $_ -cmatch '^"main"|WabGenerator|theme|Start Level|Equinox' })
+                $dumpLines = (($threads -join "`n`n") -split "`r?`n") | Select-Object -First 300
+                foreach ($line in $dumpLines) { Write-TrapNote "     $line" }
+            }
+
             Write-TrapNote "   last 50 lines:"
             $logs = & docker logs $container --tail 50 2>&1
             Write-TrapNote ($logs | ConvertTo-LdmText)
