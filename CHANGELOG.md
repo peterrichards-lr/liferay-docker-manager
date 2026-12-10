@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.4-pre.1] - 2026-12-10
+
+### Added
+
+- **A site-initializer timeout says when the JVM code cache filled up** (LDM-#2668). If Liferay's log shows `CodeCache is full`, the warning now says so and gives the commands to restart without `-XX:TieredStopAtLevel=1`: `ldm stop <name>`, then `ldm run <name> --jvm-tiered-stop-at-level false`.
+- **Verification reports capture a restart that hangs on startup-required bundles** (LDM-#2667). When a restarted Liferay repeats `Waiting on startup required bundles to activate`, the report now includes the OSGi state the boot read and a thread dump of the waiting threads. The hang itself is not fixed yet.
+
+### Fixed
+
+- **A `--jvm-*` tuning flag now takes effect on a project that already exists** (LDM-#2670). LDM reused the JVM arguments saved by the project's first run, so a flag such as `--jvm-heap-max` on a later `ldm run` was silently ignored. LDM now recalculates them and says so. `--jvm-args` still replaces them outright.
+- **The `lean` profile no longer sets `-XX:TieredStopAtLevel=1`** (LDM-#2669). `lean` is applied automatically under GitHub Actions. The flag shrinks the JVM code cache from 240 MB to 48 MB, which can fill during boot and stall it. To turn it back on, pass `--jvm-tiered-stop-at-level true`.
+- **OAuth client extensions are given addresses that answer** (LDM-#2601). Liferay calls a headless-server extension, such as an object or workflow action, at its address in the configuration. That was a public name, which resolves to Liferay itself inside the container, so the actions failed. It is now the extension's container on `liferay-net` (`<project>-<id>:<port>`). Browser-facing apps now get the host named after the extension's LCP id, which is the host Traefik routes, instead of its folder name, which answered 404.
+- **A microservice's image name is lowercase when the project name has capitals** (LDM-#2653). Docker refuses image names with uppercase letters, so such a project failed to build its microservices.
+
 ## [v2.27.3] - 2026-12-09
 
 ### Added
