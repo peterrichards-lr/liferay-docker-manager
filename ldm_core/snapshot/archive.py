@@ -794,7 +794,10 @@ class ArchiveSnapshotService:
             # re-widen them before the next boot, which is why this has never
             # surfaced. Not changed here: LDM-388's restore failure is the
             # better-evidenced of the two.
-            for tree in trees_to_reclaim(RECLAIM_HOST):
+            # LDM-#2688: native Windows has no uid/gid, and `os.getuid` raised
+            # AttributeError here on every snapshot ("module 'os' has no
+            # attribute 'getuid'"). There is nothing to reclaim there.
+            for tree in trees_to_reclaim(RECLAIM_HOST) if hasattr(os, "getuid") else []:
                 target = _resolve_tree(paths, tree)
                 if target is not None and target.exists():
                     reclaim_volume_permissions(
