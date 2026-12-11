@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.4] - 2026-12-11
+
+### Added
+
+- **A client extension killed for running out of memory is now reported** (LDM-#2676). LDM applies the `memory` value in an extension's `LCP.json` as a hard limit. When a service needed more, the kernel killed it and it stayed down without a word. Once Liferay is ready, `ldm run` and `ldm wait` now name the extension and its limit, and say where the limit came from: the `LCP.json` value, or LDM's 512 MB default. They also say to raise `memory` there. `ldm doctor` fails an **Extension Memory** check with the same detail. LDM never changes the limit itself. An extension that exited with code 137 while Liferay is still running is reported as most likely killed for memory, because Docker on cgroup v2 does not always flag the kill. An extension that exits after `ldm stop` is not reported.
+- **A site-initializer timeout says when the JVM code cache filled up** (LDM-#2668). If Liferay's log shows `CodeCache is full`, the warning now says so and gives the commands to restart without `-XX:TieredStopAtLevel=1`: `ldm stop <name>`, then `ldm run <name> --jvm-tiered-stop-at-level false`.
+- **Verification reports capture a restart that hangs on startup-required bundles** (LDM-#2667). The report now includes the OSGi state the boot read and a thread dump of the waiting threads. The hang itself is not fixed yet.
+
+### Changed
+
+- **Swap no longer stretches an extension's memory limit** (LDM-#2676). On a machine with swap, Docker let an extension use memory plus swap up to twice its declared `memory`, so a service could pass locally and be killed on Liferay Cloud. Swap is now capped at the declared value. Extension containers are recreated once on the next `ldm run`, because they now carry their LCP id and folder as labels and the swap cap.
+- **The `lean` profile no longer sets `-XX:TieredStopAtLevel=1`** (LDM-#2669). `lean` is applied automatically under GitHub Actions. The flag shrinks the JVM code cache from 240 MB to 48 MB, which can fill during boot and stall it. To turn it back on, pass `--jvm-tiered-stop-at-level true`.
+- **macOS binaries are built on Linux** (LDM-#2686). The macOS zipapps are now cross-packaged on the Linux build, so a release no longer waits for a macOS runner. A separate job still runs the arm64 binary on a Mac after every release build.
+
+### Fixed
+
+- **A `--jvm-*` tuning flag now takes effect on a project that already exists** (LDM-#2670). LDM reused the JVM arguments saved by the project's first run, so a flag such as `--jvm-heap-max` on a later `ldm run` was silently ignored. LDM now recalculates them and says so. `--jvm-args` still replaces them outright.
+- **OAuth client extensions are given addresses that answer** (LDM-#2601). Liferay calls a headless-server extension, such as an object or workflow action, at its address in the configuration. That was a public name, which resolves to Liferay itself inside the container, so the actions failed. It is now the extension's container on `liferay-net` (`<project>-<id>:<port>`). Browser-facing apps now get the host named after the extension's LCP id, which is the host Traefik routes, instead of its folder name, which answered 404.
+- **A microservice's image name is lowercase when the project name has capitals** (LDM-#2653). Docker refuses image names with uppercase letters, so such a project failed to build its microservices.
+
 ## [v2.27.4-pre.4] - 2026-12-10
 
 ### Fixed

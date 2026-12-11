@@ -2,8 +2,8 @@ import os
 from pathlib import Path
 
 # --- Constants & Configuration ---
-# LDM_MAGIC_VERSION: 2.27.3
-VERSION = "2.27.3"
+# LDM_MAGIC_VERSION: 2.27.4
+VERSION = "2.27.4"
 
 # Release commit v2.11.30
 
@@ -104,6 +104,11 @@ RELEASE_ANNOUNCEMENTS = {
     # announcements for it (LDM-#2412); `release.py --promote` refuses a
     # stable X.Y.Z (Z > 0) without one.
     "2.27.4": [
+        (
+            "Out-of-memory extensions are reported",
+            "'ldm run', 'ldm wait' and 'ldm doctor' name a client extension "
+            "killed for exceeding its LCP.json memory, and say where to raise it.",
+        ),
         (
             "Object and workflow actions reach their microservice",
             "OAuth client extensions are given the extension's container "
