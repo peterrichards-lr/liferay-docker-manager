@@ -4,6 +4,11 @@ import time
 from ldm_core.ui import UI
 from ldm_core.utils import search_index_pattern
 
+# LDM-#2689: how long a restored index may answer `_count` with an error
+# before it is reported dead -- 10 probes, 3 s apart, about 30 s in all.
+_DEAD_INDEX_ATTEMPTS = 10
+_DEAD_INDEX_RETRY_SECONDS = 3
+
 
 class SearchSnapshotService:
     def __init__(self, facade):
@@ -246,11 +251,37 @@ class SearchSnapshotService:
                 ],
                 check=False,
             )
-            # If no indices are currently recovering, we assume they are all restored or failed
-            if res and '"stage":"DONE"' in res and '"stage":"INDEX"' not in res:
+            if res and self._recovery_finished(res):
                 return True
             time.sleep(5)
         return False
+
+    @staticmethod
+    def _recovery_finished(res):
+        """True when every shard `_recovery` lists has reached DONE (LDM-#2689).
+
+        This used to accept any response holding one `"stage":"DONE"` and no
+        `"stage":"INDEX"`. Recovery passes through INIT, INDEX, VERIFY_INDEX,
+        TRANSLOG and FINALIZE before DONE, so shards in any stage but INDEX
+        passed the check, and the dead-index probe below then caught them
+        before they had started. The reported runs named 9, 5 and 13 indices,
+        a different set each time, and one run was clean.
+        """
+        try:
+            recovery = json.loads(res)
+        except (TypeError, ValueError):
+            # Not JSON (an error page, or a test double): the old reading.
+            return '"stage":"DONE"' in res and '"stage":"INDEX"' not in res
+        if not isinstance(recovery, dict):
+            return False
+        stages = [
+            shard.get("stage")
+            for index in recovery.values()
+            if isinstance(index, dict)
+            for shard in index.get("shards", [])
+            if isinstance(shard, dict)
+        ]
+        return bool(stages) and all(stage == "DONE" for stage in stages)
 
     def _indices_that_cannot_search(self, container_name, docker_prefix):
         """Restored indices that are STARTED but answer every search with 503.
@@ -267,27 +298,42 @@ class SearchSnapshotService:
         nothing about the index, and reporting it dead would send the user to
         restart shared search for no reason.
         """
-        dead = []
-        for name in self._project_index_names(container_name, docker_prefix):
-            code = self.manager.run_command(
-                [
-                    *docker_prefix,
-                    "exec",
-                    "liferay-search-global",
-                    "curl",
-                    "-s",
-                    "-o",
-                    "/dev/null",
-                    "-w",
-                    "%{http_code}",
-                    f"localhost:9200/{name}/_count",
-                ],
-                check=False,
-            )
-            code = str(code or "").strip()
-            if code and code != "200":
-                dead.append(name)
-        return dead
+        # LDM-#2689: one answer is not enough. A shard that has not started yet
+        # also answers 503, so a single probe reported healthy indices as dead,
+        # a different set on each run. Ask again for up to about 30 seconds and
+        # report only the indices that never answer. The #2316 dead shard
+        # answers 503 indefinitely, so it is still reported.
+        candidates = self._project_index_names(container_name, docker_prefix)
+        for attempt in range(_DEAD_INDEX_ATTEMPTS):
+            candidates = [
+                name
+                for name in candidates
+                if self._count_status(name, docker_prefix) not in ("", "200")
+            ]
+            if not candidates:
+                break
+            if attempt < _DEAD_INDEX_ATTEMPTS - 1:
+                time.sleep(_DEAD_INDEX_RETRY_SECONDS)
+        return candidates
+
+    def _count_status(self, name, docker_prefix):
+        """The HTTP status of `<name>/_count`, or "" when the probe could not run."""
+        code = self.manager.run_command(
+            [
+                *docker_prefix,
+                "exec",
+                "liferay-search-global",
+                "curl",
+                "-s",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                f"localhost:9200/{name}/_count",
+            ],
+            check=False,
+        )
+        return str(code or "").strip()
 
     def _project_index_names(self, container_name, docker_prefix=None):
         """The concrete indices this project owns on the shared search node.

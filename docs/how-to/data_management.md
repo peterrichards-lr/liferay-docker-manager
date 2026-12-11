@@ -104,10 +104,13 @@ LDM cannot create it -- the restore stops with exit code `3` before resetting
 anything, and says to run `ldm run`. It used to warn and carry on, leaving the
 previous build's documents in place (LDM-#2392).
 
-After restoring a search snapshot, LDM asks each restored index for a
-`_count` before reporting success (LDM-#2316). An index can come back listed
-as `STARTED` while every search against it answers 503, and Liferay's reindex
-then writes nothing to it. If any index fails, LDM names it, does not print
+After restoring a search snapshot, LDM waits until every restored shard has
+finished recovering, then asks each restored index for a `_count` before
+reporting success (LDM-#2316). An index can come back listed as `STARTED`
+while every search against it answers 503, and Liferay's reindex then writes
+nothing to it. A shard that is still starting also answers 503 for a few
+seconds, so LDM asks again for up to about 30 seconds and reports only an
+index that never answers (LDM-#2689). If any index fails, LDM names it, does not print
 "Restore complete.", and exits with code `3` once the reindex is scheduled, so
 a script does not go on to boot a portal with empty search-backed lists. The
 fix that worked when this was seen is `docker restart liferay-search-global`,
