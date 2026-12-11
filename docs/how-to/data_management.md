@@ -74,6 +74,13 @@ ldm restore demo --index 1 # Restore to index 1
 ldm restore demo --name "post-setup-gold-standard" # Restore by name
 ```
 
+**Snapshotting a stopped project.** You can take a snapshot after `ldm stop`.
+If the project's database container is stopped, `ldm snapshot` starts it for
+the dump and stops it again afterwards, so the project is left as it was. A
+shared database is started if needed and left running, because other projects
+use it. If the database cannot be started, the snapshot fails with exit code 3
+rather than saving a snapshot without its database.
+
 **What a restore does to the search indices.** A restore always clears the
 project's indices on the shared search node first, then restores the
 snapshot's search indices if it carries any. A snapshot taken while search ran
@@ -421,4 +428,4 @@ ldm re-seed demo              # Total project reset to Day Zero (Seeded)
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-04* | *Last Reviewed: 2026-12-04*
+*Last Updated: 2026-12-11* | *Last Reviewed: 2026-12-11*

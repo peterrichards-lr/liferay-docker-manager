@@ -69,9 +69,31 @@ class DatabaseSnapshotService:
                         db_container = candidate
                         break
 
-            if db_container and self.manager.run_command(
-                [*docker_prefix, "ps", "-q", "-f", f"name=^{db_container}$"]
+            # LDM-#2688: a stopped database used to skip the dump silently.
+            # The snapshot then wrote `includes_database: false`, printed
+            # "Snapshot saved" and exited 0 -- a snapshot of a database
+            # project without its database, which restores to an empty portal.
+            # Start it for the dump instead, the way the restore path already
+            # does, and stop it again afterwards so the project is left as
+            # found. A database that cannot be started fails the snapshot.
+            started_db_svc = None
+            if not (
+                db_container
+                and self.manager.run_command(
+                    [*docker_prefix, "ps", "-q", "-f", f"name=^{db_container}$"],
+                    timeout=_DB_PROBE_TIMEOUT,
+                )
             ):
+                db_container, started_db_svc = self._start_database_for_dump(
+                    db_type,
+                    db_mode,
+                    container_name,
+                    paths,
+                    target_name,
+                    docker_prefix,
+                )
+
+            try:
                 db_snapshot_file = snap_dir / "database.sql"
                 UI.detail(f"Triggering orchestrated database snapshot ({db_type})...")
 
@@ -132,7 +154,96 @@ class DatabaseSnapshotService:
                             except OSError:
                                 time.sleep(0.2)
                     UI.die(f"Database dump failed: {e}", exit_code=3)
+            finally:
+                if started_db_svc:
+                    self._stop_database_after_dump(started_db_svc, paths, target_name)
         return db_snapshot_file
+
+    def _start_database_for_dump(
+        self, db_type, db_mode, container_name, paths, target_name, docker_prefix
+    ):
+        """Start a stopped database so it can be dumped (LDM-#2688).
+
+        Returns ``(container, service)``: ``service`` is the compose service
+        this call started and must stop again, or None for the shared global
+        database, which other projects use and is left running. Exits 3 when
+        the database cannot be started or never accepts connections.
+        """
+        from ldm_core.docker_service import DockerService
+        from ldm_core.utils import sanitize_id
+
+        if db_mode == "shared":
+            from ldm_core.utils import shared_database_container
+
+            UI.info("The shared database is not running; starting it for the dump...")
+            # Waits for readiness itself and exits 3 if the database never comes up.
+            self.manager.infra.setup_global_database(db_type=db_type)
+            return shared_database_container(db_type), None
+
+        UI.info("The database container is stopped; starting it for the dump...")
+        db_svc = f"{sanitize_id(paths['root'].name)}-db"
+        compose_base = DockerService.get_compose_cmd_prefix(target_name)
+        if compose_base:
+            self.manager.run_command(
+                [*compose_base, "up", "-d", db_svc],
+                cwd=str(paths["root"]),
+                check=False,
+                timeout=_DB_START_TIMEOUT,
+            )
+
+        if db_type in ["mysql", "mariadb"]:
+            probe = ["mysqladmin", "ping", "-h", "127.0.0.1", "-ulportal", "-ptest"]
+        else:
+            probe = ["pg_isready", "-U", "lportal", "-d", "postgres"]
+
+        for _ in range(30):
+            for suffix in ["-db", "-db-1"]:
+                candidate = f"{container_name}{suffix}"
+                if self.manager.run_command(
+                    [*docker_prefix, "ps", "-q", "-f", f"name=^{candidate}$"],
+                    timeout=_DB_PROBE_TIMEOUT,
+                ) and (
+                    self.manager.run_command(
+                        [*docker_prefix, "exec", candidate, *probe],
+                        check=False,
+                        capture_output=True,
+                        timeout=_DB_PROBE_TIMEOUT,
+                    )
+                    is not None
+                ):
+                    return candidate, db_svc
+            time.sleep(2)
+
+        if compose_base:
+            self._stop_database_after_dump(db_svc, paths, target_name)
+        UI.die(
+            "The database container is stopped and could not be started for the "
+            "snapshot, so no snapshot was taken.",
+            tip="Start the project with 'ldm start', then run 'ldm snapshot' again.",
+            exit_code=3,
+        )
+        return None, None  # unreachable: UI.die exits
+
+    def _stop_database_after_dump(self, db_svc, paths, target_name):
+        """Stop the database this snapshot started, leaving the project as found."""
+        from ldm_core.docker_service import DockerService
+
+        compose_base = DockerService.get_compose_cmd_prefix(target_name)
+        if not compose_base:
+            return
+        try:
+            self.manager.run_command(
+                [*compose_base, "stop", db_svc],
+                cwd=str(paths["root"]),
+                check=False,
+                timeout=_DB_START_TIMEOUT,
+            )
+            UI.info("Stopped the database container again.")
+        except Exception as e:
+            UI.warning(
+                f"Could not stop the database container after the dump: {e}. "
+                "It is still running; stop it with 'ldm stop' if you need to."
+            )
 
     def _restore_database(self, paths, choice_path, project_meta, container_name):  # noqa: C901, PLR0912, PLR0915
         sql_file = choice_path / "database.sql"

@@ -396,6 +396,16 @@ class TestSnapshotService(unittest.TestCase):
                 patch("tarfile.open"),
                 patch("ldm_core.handlers.base.BaseHandler.write_meta") as mock_write,
                 patch("ldm_core.utils.calculate_sha256", return_value="dummy-sha"),
+                # LDM-#2688: this test is about the host_name/ssl overrides.
+                # Its fake Docker answers every command with "", so the
+                # database always looked stopped, and the test passed only
+                # because a stopped database used to be skipped silently. The
+                # dump itself is covered by test_snapshot_stopped_database.py.
+                patch.object(
+                    self.manager.snapshot.database,
+                    "_snapshot_database",
+                    return_value=None,
+                ),
             ):
                 self.manager.snapshot.cmd_snapshot("proj")
                 mock_write.assert_called_once()
