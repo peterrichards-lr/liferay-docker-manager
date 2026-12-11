@@ -451,7 +451,7 @@ class SnapshotService(BaseHandler):
 
         return backups
 
-    def cmd_snapshot(self, project_id=None, name=None):  # noqa: PLR0912
+    def cmd_snapshot(self, project_id=None, name=None):  # noqa: C901, PLR0912, PLR0915
         """Creates or manages snapshots of the project state."""
         is_dry_run = os.environ.get("LDM_DRY_RUN", "").lower() == "true"
         if is_dry_run:
@@ -501,67 +501,141 @@ class SnapshotService(BaseHandler):
             or root.name
         )
 
-        search_snapshot_name = self.search._snapshot_search(
-            project_meta, root, timestamp, container_name
-        )
-        db_snapshot_file = self.database._snapshot_database(
-            project_meta, container_name, snap_dir, paths
-        )
+        # LDM-#2667: never copy the OSGi state out of a running Liferay.
+        # Equinox may be mid-write, and a torn copy restores into a first boot
+        # that waits for ever on /classic-theme and /cms-theme. Seeds are
+        # snapshots of a running project too, so this protects every seed.
+        liferay_stopped = self._stop_liferay_for_snapshot(paths, project_meta)
+        try:
+            search_snapshot_name = self.search._snapshot_search(
+                project_meta, root, timestamp, container_name
+            )
+            db_snapshot_file = self.database._snapshot_database(
+                project_meta, container_name, snap_dir, paths
+            )
 
-        if search_snapshot_name:
-            if self.search._wait_for_search_snapshot(search_snapshot_name):
-                UI.success("Search snapshot completed.")
-                try:
-                    es_backup_source = (
-                        get_actual_home() / ".ldm" / "infra" / "search" / "backup"
+            if search_snapshot_name:
+                if self.search._wait_for_search_snapshot(search_snapshot_name):
+                    UI.success("Search snapshot completed.")
+                    try:
+                        es_backup_source = (
+                            get_actual_home() / ".ldm" / "infra" / "search" / "backup"
+                        )
+                        if es_backup_source.exists():
+                            snap_es_dir = paths["backups"] / timestamp / "search"
+                            from ldm_core.utils import safe_mkdir
+
+                            safe_mkdir(snap_es_dir, parents=True, exist_ok=True)
+                    except Exception as e:
+                        UI.warning(f"Could not copy search snapshots: {e}")
+                else:
+                    UI.warning(
+                        "Search snapshot failed or timed out. Project snapshot will proceed without it."
                     )
-                    if es_backup_source.exists():
-                        snap_es_dir = paths["backups"] / timestamp / "search"
-                        from ldm_core.utils import safe_mkdir
+                    search_snapshot_name = None
 
-                        safe_mkdir(snap_es_dir, parents=True, exist_ok=True)
-                except Exception as e:
-                    UI.warning(f"Could not copy search snapshots: {e}")
-            else:
-                UI.warning(
-                    "Search snapshot failed or timed out. Project snapshot will proceed without it."
-                )
-                search_snapshot_name = None
+            self.custom_containers._snapshot_custom_containers(project_meta, snap_dir)
 
-        self.custom_containers._snapshot_custom_containers(project_meta, snap_dir)
+            self.volumes._dehydrate_named_volumes(paths)
 
-        self.volumes._dehydrate_named_volumes(paths)
+            # LDM-#2444: give every patch JAR its sidecar before the archive is
+            # written, as `ldm run` would, so the package carries the release each
+            # patch was introduced against rather than leaving the consumer's first
+            # boot to stamp its own.
+            from ldm_core.runtime.portal_patches import discover_patches
 
-        # LDM-#2444: give every patch JAR its sidecar before the archive is
-        # written, as `ldm run` would, so the package carries the release each
-        # patch was introduced against rather than leaving the consumer's first
-        # boot to stamp its own.
-        from ldm_core.runtime.portal_patches import discover_patches
+            discover_patches(paths["root"], project_meta.get("tag"))
 
-        discover_patches(paths["root"], project_meta.get("tag"))
+            files_tar = self.archive._create_archive(
+                paths, snap_dir, search_snapshot_name
+            )
 
-        files_tar = self.archive._create_archive(paths, snap_dir, search_snapshot_name)
+            self.archive._generate_snapshot_metadata(
+                name,
+                timestamp,
+                project_meta,
+                root,
+                paths,
+                snap_dir,
+                db_snapshot_file,
+                search_snapshot_name,
+            )
 
-        self.archive._generate_snapshot_metadata(
-            name,
-            timestamp,
-            project_meta,
-            root,
-            paths,
-            snap_dir,
-            db_snapshot_file,
-            search_snapshot_name,
+            from ldm_core.utils import calculate_sha256
+
+            if files_tar.exists() and getattr(self.manager.args, "verify", True):
+                sha = calculate_sha256(files_tar)
+                (snap_dir / "files.tar.gz.sha256").write_text(sha)
+            elif files_tar.exists():
+                UI.warning("Integrity checksum generation skipped via --no-verify.")
+
+            UI.success(f"Snapshot saved: {snap_dir}")
+        finally:
+            if liferay_stopped:
+                self._start_liferay_after_snapshot(paths, project_meta)
+
+    # A clean Liferay shutdown can take well over Docker's default 10 s, after
+    # which it is killed and the state it was writing is torn again.
+    _LIFERAY_STOP_GRACE = 180
+
+    def _stop_liferay_for_snapshot(self, paths, project_meta):
+        """Stop the project's Liferay service if it is running (LDM-#2667).
+
+        Only Liferay: the database and search stay up for the dump and the
+        search snapshot. Returns True when Liferay was running, so the caller
+        starts it again afterwards.
+        """
+        from ldm_core.docker_service import DockerService
+
+        target_name = getattr(self.manager, "target", None) or project_meta.get(
+            "target"
         )
+        compose_base = DockerService.get_compose_cmd_prefix(target_name)
+        if not compose_base:
+            return False
+        running = self.manager.run_command(
+            [*compose_base, "ps", "-q", "--status", "running", "liferay"],
+            cwd=str(paths["root"]),
+            check=False,
+            capture_output=True,
+        )
+        if not running or not str(running).strip():
+            return False
+        UI.info(
+            "Stopping Liferay for the snapshot so its OSGi state is saved "
+            "consistently; it starts again afterwards."
+        )
+        self.manager.run_command(
+            [*compose_base, "stop", "-t", str(self._LIFERAY_STOP_GRACE), "liferay"],
+            cwd=str(paths["root"]),
+            check=False,
+            capture_output=True,
+            timeout=self._LIFERAY_STOP_GRACE + 120,
+        )
+        return True
 
-        from ldm_core.utils import calculate_sha256
+    def _start_liferay_after_snapshot(self, paths, project_meta):
+        """Start the Liferay service the snapshot stopped (LDM-#2667)."""
+        from ldm_core.docker_service import DockerService
 
-        if files_tar.exists() and getattr(self.manager.args, "verify", True):
-            sha = calculate_sha256(files_tar)
-            (snap_dir / "files.tar.gz.sha256").write_text(sha)
-        elif files_tar.exists():
-            UI.warning("Integrity checksum generation skipped via --no-verify.")
-
-        UI.success(f"Snapshot saved: {snap_dir}")
+        target_name = getattr(self.manager, "target", None) or project_meta.get(
+            "target"
+        )
+        compose_base = DockerService.get_compose_cmd_prefix(target_name)
+        res = self.manager.run_command(
+            [*compose_base, "start", "liferay"],
+            cwd=str(paths["root"]),
+            check=False,
+            capture_output=True,
+            timeout=300,
+        )
+        if res is None:
+            UI.warning(
+                "Could not start Liferay again after the snapshot. "
+                "Start it with 'ldm start'."
+            )
+            return
+        UI.info("Liferay is starting again. 'ldm wait' reports when it is ready.")
 
     def cmd_restore(  # noqa: C901, PLR0912, PLR0915
         self, project_id=None, auto_index=None, backup_dir=None, no_run=None

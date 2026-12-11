@@ -4974,6 +4974,14 @@ SEARCH_STRIP_CANARY="ldm.e2e.search.canary"
 } >> files/portal-ext.properties
 
 log_and_run "Creating Snapshot" "$LDM_CMD" -y snapshot --name "Binary-Verify"
+# LDM-#2667: a snapshot of a running project stops Liferay, so its OSGi state is
+# not copied while Equinox is writing it, and must start it again afterwards.
+if [ "$(docker inspect -f '{{.State.Running}}' "${PROJECT_NAME}" 2>/dev/null)" = "true" ]; then
+    report_ok "✅ Liferay is running again after the snapshot." | tee -a "$RESULTS_FILE_TMP"
+else
+    echo "❌ ERROR: the snapshot left Liferay stopped (LDM-#2667)." | tee -a "$RESULTS_FILE_TMP"
+    exit 1
+fi
 LATEST_DIR=$(find snapshots -maxdepth 1 -mindepth 1 -type d -print0 | xargs -0 ls -td | head -n 1)
 SHA_FILE="${LATEST_DIR}/files.tar.gz.sha256"
 echo "CORRUPTED" > "$SHA_FILE"
