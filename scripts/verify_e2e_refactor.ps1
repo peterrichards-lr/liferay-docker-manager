@@ -4920,6 +4920,15 @@ zf.close()
     Add-Content -Path "files/portal-ext.properties" -Value "$searchStripCanary=kept"
 
     Log-AndRun "Creating Snapshot" $LDM_CMD "-y snapshot --name Binary-Verify"
+    # LDM-#2667: a snapshot of a running project stops Liferay, so its OSGi
+    # state is not copied while Equinox is writing it, and must start it again.
+    # Parity with verify_e2e_refactor.sh.
+    $liferayRunning = ((& docker inspect --format '{{.State.Running}}' $PROJECT_NAME 2>$null) | Out-String).Trim()
+    if ($liferayRunning -ceq "true") {
+        Write-Verdict "[SUCCESS] Liferay is running again after the snapshot."
+    } else {
+        throw "The snapshot left Liferay stopped (LDM-#2667)."
+    }
     $latestSnapshotDir = (Get-ChildItem snapshots | Sort LastWriteTime -Desc | Select -First 1).FullName
     $shaFile = Join-Path $latestSnapshotDir "files.tar.gz.sha256"
     "CORRUPTED" | Out-File $shaFile -Encoding utf8

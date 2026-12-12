@@ -74,6 +74,15 @@ ldm restore demo --index 1 # Restore to index 1
 ldm restore demo --name "post-setup-gold-standard" # Restore by name
 ```
 
+**Snapshotting a running project.** If Liferay is running, `ldm snapshot`
+stops it first (allowing up to three minutes for a clean shutdown), takes the
+snapshot, then starts it again, even if the snapshot fails. The database and
+search keep running. Liferay is stopped so that its OSGi state is saved whole:
+a copy taken while Liferay was writing it could leave the restored project
+stuck at startup, waiting on bundles that never activate. Expect Liferay to be
+unavailable for the snapshot and its restart; `ldm wait` reports when it is
+ready again. `ldm package`, which takes a snapshot, behaves the same way.
+
 **Snapshotting a stopped project.** You can take a snapshot after `ldm stop`.
 If the project's database container is stopped, `ldm snapshot` starts it for
 the dump and stops it again afterwards, so the project is left as it was. A
