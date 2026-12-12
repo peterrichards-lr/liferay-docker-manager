@@ -358,6 +358,11 @@ class ThePackageKindIsAsserted(unittest.TestCase):
         "package_kind": "stateless",
         "container_hostname": None,
     }
+    STATEFUL_META: ClassVar[dict] = {
+        "container_hostname": None,
+        "db_type": "postgresql",
+        "includes_database": "true",
+    }
     STATELESS_PAYLOAD = (
         ("client-extensions", None),
         ("client-extensions/my-cx/LCP.json", b"{}"),
@@ -441,21 +446,50 @@ class ThePackageKindIsAsserted(unittest.TestCase):
 
     def test_a_stateful_manifest_passes_with_a_null_hostname(self):
         # LDM-#2445: the key must be present; null is the test project's value.
-        code, out = self._stateful({"container_hostname": None})
+        code, out = self._stateful({**self.STATEFUL_META})
         self.assertEqual(code, CLEAN, out)
 
     def test_a_stateful_package_declaring_stateless_fails(self):
         # The regression the stateful read exists for: every package stateless.
-        code, out = self._stateful(
-            {"container_hostname": None, "package_kind": "stateless"}
-        )
+        code, out = self._stateful({**self.STATEFUL_META, "package_kind": "stateless"})
         self.assertEqual(code, DEFECT, out)
         self.assertIn("package_kind", out)
 
     def test_a_stateful_manifest_without_the_hostname_key_fails(self):
-        code, out = self._stateful({"package_kind": None})
+        meta = {**self.STATEFUL_META, "package_kind": None}
+        del meta["container_hostname"]
+        code, out = self._stateful(meta)
         self.assertEqual(code, DEFECT, out)
         self.assertIn("container_hostname", out)
+
+    def test_a_stateful_package_without_its_database_fails(self):
+        # LDM-#2688: the package of a stopped project silently had no dump.
+        for db_type in ("postgresql", "mysql", "mariadb"):
+            for value in ("false", None):
+                with self.subTest(db_type=db_type, includes_database=value):
+                    meta = {
+                        **self.STATEFUL_META,
+                        "db_type": db_type,
+                        "includes_database": value,
+                    }
+                    code, out = self._stateful(meta)
+                    self.assertEqual(code, DEFECT, out)
+                    self.assertIn("carries no database dump", out)
+
+    def test_a_hypersonic_package_needs_no_separate_dump(self):
+        meta = {
+            **self.STATEFUL_META,
+            "db_type": "hypersonic",
+            "includes_database": "false",
+        }
+        code, out = self._stateful(meta)
+        self.assertEqual(code, CLEAN, out)
+
+    def test_a_manifest_without_a_db_type_is_never_a_pass(self):
+        meta = {k: v for k, v in self.STATEFUL_META.items() if k != "db_type"}
+        code, out = self._stateful(meta)
+        self.assertEqual(code, DEFECT, out)
+        self.assertIn("no db_type", out)
 
     def test_an_unreadable_package_is_never_a_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
