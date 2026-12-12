@@ -2,8 +2,8 @@ import os
 from pathlib import Path
 
 # --- Constants & Configuration ---
-# LDM_MAGIC_VERSION: 2.27.4
-VERSION = "2.27.4"
+# LDM_MAGIC_VERSION: 2.27.5-pre.1
+VERSION = "2.27.5-pre.1"
 
 # Release commit v2.11.30
 
@@ -103,6 +103,23 @@ RELEASE_ANNOUNCEMENTS = {
     # LDM-#1663: a patch needs its OWN key, or the banner shows no
     # announcements for it (LDM-#2412); `release.py --promote` refuses a
     # stable X.Y.Z (Z > 0) without one.
+    "2.27.5": [
+        (
+            "Restored projects no longer hang at startup",
+            "'ldm snapshot' stops Liferay while it copies the OSGi state, so a "
+            "restore no longer waits for ever on the theme bundles.",
+        ),
+        (
+            "Snapshots of a stopped project keep their database",
+            "'ldm snapshot' starts a stopped database for the dump instead of "
+            "silently leaving it out.",
+        ),
+        (
+            "Search restores report only indices that stay dead",
+            "'ldm restore' waits for every shard and re-checks before calling "
+            "an index dead.",
+        ),
+    ],
     "2.27.4": [
         (
             "Out-of-memory extensions are reported",

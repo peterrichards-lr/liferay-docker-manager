@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.5-pre.1] - 2026-12-12
+
+### Changed
+
+- **A snapshot of a running project stops Liferay first** (LDM-#2667). `ldm snapshot`, and `ldm package` which calls it, now stops only the Liferay container, waiting up to three minutes for a clean shutdown. It then takes the snapshot and starts Liferay again, even if the snapshot fails. The database and search keep running. Liferay is unavailable for the snapshot and its restart; `ldm wait` reports when it is ready.
+
+### Fixed
+
+- **A restored project no longer hangs at startup waiting for theme bundles** (LDM-#2667). The snapshot copied Liferay's OSGi state while Liferay was running. If Equinox was writing it at the time, the copy was incomplete, and the first boot after the restore waited for ever on `/classic-theme` and `/cms-theme`. Seeds are snapshots too: the published seeds for 2026.q4.3, 2026.q3.10, 2026.q2.12, 2026.q1.15-lts and 2025.q1.30-lts have been regenerated with Liferay stopped.
+- **A snapshot of a stopped project includes its database** (LDM-#2688). If the project's database container was stopped, the dump was skipped without a word and the snapshot had no database. LDM now starts the database for the dump and stops it again afterwards. A shared database is started if needed and left running. If the database cannot be started, the snapshot fails with exit code 3.
+- **A search restore no longer reports healthy indices as dead** (LDM-#2689). After restoring Elasticsearch, LDM checked each index once, as soon as any shard had finished. Indices that were still starting answered 503 and were reported dead, so the restore exited 3. LDM now waits until every shard has finished, and re-checks an index that does not answer for about 30 seconds before reporting it.
+
 ## [v2.27.4] - 2026-12-11
 
 ### Added
