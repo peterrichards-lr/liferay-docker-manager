@@ -584,6 +584,23 @@ def judge_stateful_manifest(meta: dict) -> tuple[int, list[str]]:
     # with no container hostname; applying it on import is unit-tested.
     if "container_hostname" not in meta:
         errors.append("meta has no container_hostname key (LDM-#2445)")
+    # LDM-#2688: the round trip packages the project just after `ldm stop`,
+    # and a snapshot of a stopped project used to drop its database silently.
+    # Hypersonic keeps its database inside data/, so it has no separate dump.
+    db_type = str(meta.get("db_type") or "").strip().lower()
+    if not db_type:
+        errors.append(
+            "meta has no db_type, so whether the package must carry a "
+            "database dump cannot be judged (LDM-#2688)"
+        )
+    elif (
+        db_type != "hypersonic"
+        and str(meta.get("includes_database") or "").lower() != "true"
+    ):
+        errors.append(
+            f"the package of a {db_type} project carries no database dump "
+            f"(includes_database is {meta.get('includes_database')!r}) (LDM-#2688)"
+        )
     if errors:
         return CHECK_FAILED, [
             "ERROR: the stateful package's manifest is wrong:",
@@ -591,8 +608,10 @@ def judge_stateful_manifest(meta: dict) -> tuple[int, list[str]]:
         ]
     return 0, [
         "ASSERTED: the stateful package is not stateless (package_kind "
-        f"{meta.get('package_kind')!r}) and its manifest carries the "
-        "container_hostname key."
+        f"{meta.get('package_kind')!r}), its manifest carries the "
+        "container_hostname key, and it holds the database it needs "
+        f"(db_type {meta.get('db_type')!r}, includes_database "
+        f"{meta.get('includes_database')!r})."
     ]
 
 
