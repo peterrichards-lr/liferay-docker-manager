@@ -2,6 +2,7 @@ import subprocess
 import sys
 
 from ldm_core.ui import UI
+from ldm_core.utils import child_process_environment
 
 
 def sanitize_taint(val: str) -> str:
@@ -42,7 +43,9 @@ class DashboardService:
                 f"Starting dashboard in background on http://{host}:{port}/?token={sanitize_taint(secret_key)}..."
             )
 
-            # Use subprocess.Popen to launch detached
+            # Use subprocess.Popen to launch detached. LDM-#2708: it outlives
+            # this process, so it must not reuse our PyInstaller folder.
+            env = child_process_environment()
             if sys.platform == "win32":
                 creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
                 subprocess.Popen(
@@ -50,6 +53,7 @@ class DashboardService:
                     creationflags=creationflags,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
+                    env=env,
                 )
             else:
                 subprocess.Popen(
@@ -57,6 +61,7 @@ class DashboardService:
                     start_new_session=True,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
+                    env=env,
                 )
 
             UI.success("Dashboard launched successfully.")

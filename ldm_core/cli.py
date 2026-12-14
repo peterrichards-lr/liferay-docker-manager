@@ -193,6 +193,7 @@ def preprocess_args(args_list: list[str]) -> list[str]:
         "rm",
         "logs",
         "deploy",
+        "undeploy",
         "reindex",
         "snapshot",
         "restore",
@@ -230,6 +231,7 @@ def preprocess_args(args_list: list[str]) -> list[str]:
         "relocate",
         "start",
         "inspector",
+        "token",
         "tray",
         "setup",
         "fetch",
@@ -1762,6 +1764,44 @@ def get_parser():  # noqa: PLR0915
     browser.add_argument("--remove", action="store_true")
     browser.add_argument("--list", action="store_true")
 
+    # Command: undeploy (LDM-#2654) -- the reverse of `deploy`, same positionals.
+    undeploy = subparsers.add_parser(
+        "undeploy",
+        parents=[base_sub_parent],
+        help="Remove OSGi modules and client extensions from a project",
+    )
+    undeploy.add_argument("project", nargs="?")
+    undeploy.add_argument(
+        "targets",
+        nargs="*",
+        help=(
+            "Modules (file name, name without version, or Bundle-SymbolicName) "
+            "or client extensions (folder name or LCP.json id) to undeploy"
+        ),
+    )
+    undeploy.add_argument("-p", "--project", dest="project_flag")
+    undeploy.add_argument(
+        "--all",
+        action="store_true",
+        help="Undeploy every module and client extension in the project (never LDM's own bundles)",
+    )
+    undeploy_kind = undeploy.add_mutually_exclusive_group()
+    undeploy_kind.add_argument(
+        "--cx-only",
+        action="store_true",
+        help="Only consider client extensions",
+    )
+    undeploy_kind.add_argument(
+        "--modules-only",
+        action="store_true",
+        help="Only consider OSGi modules",
+    )
+    undeploy.add_argument(
+        "--remove-image",
+        action="store_true",
+        help="Also remove each client extension's Docker image (kept by default)",
+    )
+
     scale = subparsers.add_parser("scale", parents=[base_sub_parent])
     scale.add_argument("project", nargs="?")
     scale.add_argument("service_scale", nargs="+")
@@ -2257,6 +2297,19 @@ def get_parser():  # noqa: PLR0915
     )
     share_stop.add_argument("project", nargs="?")
     share_stop.add_argument("-p", "--project", dest="project_flag")
+
+    # LDM-#2705: LDM keeps its own copies of the tunnel token (OS keyring and
+    # ~/.ldmrc); this names the one in use and clears them in one step.
+    share_token = share_subparsers.add_parser(
+        "token",
+        parents=[base_sub_parent],
+        help="Show which tunnel token source ldm share uses, or clear LDM's stored copies",
+    )
+    share_token.add_argument(
+        "--reset",
+        action="store_true",
+        help="Remove the tunnel token LDM stored in the OS keyring and ~/.ldmrc (~/.lfr-tunnel/token is left for lfr-tunnel login)",
+    )
 
     subparsers.add_parser(
         "tunnel-event",
@@ -3389,6 +3442,25 @@ def _resolve_service_disambiguation(args):
             args.project = None
 
 
+def _resolve_undeploy_positionals(args):
+    """`ldm undeploy my-ext` names what to undeploy, not a project (LDM-#2654).
+
+    The positionals are `deploy`'s, so argparse fills `project` first. With
+    one positional and no `--all` it is a target, and the project comes from
+    `-p` or the current directory. With `--all` it stays the project:
+    `ldm undeploy demo --all`.
+    """
+    if getattr(args, "command", None) != "undeploy":
+        return
+    if (
+        not getattr(args, "targets", None)
+        and not getattr(args, "all", False)
+        and getattr(args, "project", None)
+    ):
+        args.targets = [args.project]
+        args.project = None
+
+
 def _get_docker_required_commands():
     return [
         ("run", None),
@@ -3402,6 +3474,7 @@ def _get_docker_required_commands():
         ("rm", None),
         ("logs", None),
         ("deploy", None),
+        ("undeploy", None),
         ("snapshot", None),
         ("restore", None),
         ("hydrate", None),
@@ -3624,6 +3697,19 @@ def _build_command_map(args, manager):
         ("deploy", None): lambda: manager.runtime.cmd_deploy(
             getattr(args, "project", None), targets=getattr(args, "targets", [])
         ),
+        ("undeploy", None): lambda: manager.runtime.cmd_undeploy(
+            getattr(args, "project", None) or getattr(args, "project_flag", None),
+            getattr(args, "targets", None) or [],
+            all_items=getattr(args, "all", False),
+            kind=(
+                "cx"
+                if getattr(args, "cx_only", False)
+                else "modules"
+                if getattr(args, "modules_only", False)
+                else None
+            ),
+            remove_image=getattr(args, "remove_image", False),
+        ),
         ("reindex", None): lambda: manager.runtime.cmd_reindex(
             getattr(args, "project", None)
         ),
@@ -3720,6 +3806,9 @@ def _build_command_map(args, manager):
             port=getattr(args, "port", 4040),
         ),
         ("share", "status"): lambda: _share_status(args, manager),
+        ("share", "token"): lambda: manager.share.cmd_token(
+            reset=getattr(args, "reset", False),
+        ),
         ("share", "stop"): lambda: manager.share.cmd_stop(
             project_id=getattr(args, "project", None)
             or getattr(args, "project_flag", None),
@@ -4158,6 +4247,7 @@ def main():
     check_and_display_upgrade_banner()
 
     _resolve_service_disambiguation(args)
+    _resolve_undeploy_positionals(args)
 
     # Use a simpler project name detection for the docker_required check
     # to avoid failing if the detected root doesn't have a name yet (initialization case)

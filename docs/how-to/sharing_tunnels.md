@@ -60,8 +60,9 @@ Runs the exact same `lfr-tunnel` client, but completely isolated as a service si
 - **Direct Tomcat Bypass**: Directly connects to the `liferay` container internally on Tomcat's port `8080` (rather than routing through the Traefik proxy), which resolves Host header/Virtual Host url conflicts for external redirect services.
 - **Image**: `peterjrichards/lfr-tunnel:latest` unless you pass `--share-image`.
 - **Token**: never written to the project. The compose file names
-  `LFT_CLIENT_TOKEN` without a value, and LDM supplies it from your keyring
-  (or wherever `ldm share` found it) through the environment when it starts
+  `LFT_CLIENT_TOKEN` without a value, and LDM supplies it from wherever
+  `ldm share` found it (see [Authentication](#authentication-for-liferay-tunnel-lfr-tunnel))
+  through the environment when it starts
   the stack. A project's `.env` used to carry the token in plain text; LDM
   removes that line the next time it configures the sidecar, and says so.
   Starting the sidecar with a bare `docker compose up` therefore needs
@@ -489,6 +490,15 @@ rather than overwrites: a hook you have already set is left exactly as it is,
 a file LDM cannot parse is not touched, and it happens once -- remove a hook
 afterwards and it stays removed (LDM-#2507).
 
+On Windows, if the client log shows a hook failing with
+`Failed to load Python DLL ... _MEI...\python313.dll`, the client was started
+by an `ldm.exe` that handed it its own temporary folder, which was deleted when
+that `ldm.exe` exited. Every hook failed this way, so LDM never heard about a
+failover on Windows. LDM now starts the client without that hand-over
+(LDM-#2708). A client started by an older LDM keeps the old environment until
+it is restarted: run `ldm share stop` and `ldm share start` once after
+upgrading.
+
 ### Stop a Tunnel
 
 To terminate the active sharing session:
@@ -609,9 +619,55 @@ The Liferay Tunnel (`lfr-tunnel` or `lfr-tunnel-docker`) requires a Client Token
    export LFT_CLIENT_TOKEN="your_lfr_tunnel_token"
    ```
 
-2. **Token File**: A flat text file containing only the token saved at `~/.lfr-tunnel/token`.
-3. **LDM Global Config**: Stored in `~/.ldmrc` under the `lfr_tunnel_token` key.
-4. **Interactive Prompt**: If no token is found, LDM will prompt you to enter it interactively and save it to your `~/.ldmrc` global config for future commands.
+   Only a variable set in the shell that runs `ldm` counts. LDM also hands
+   the token to the client (and the Docker sidecar) as `LFT_CLIENT_TOKEN`,
+   whichever source it came from, so the client's own messages name that
+   variable even when your shell has none -- LDM's message names the real
+   source.
+
+2. **Token File**: A flat text file containing only the token, at
+   `~/.lfr-tunnel/token`. This is the file `lfr-tunnel login` writes, so a
+   token you replace with `lfr-tunnel login` is the one `ldm share` uses next.
+   When the OS keyring holds a different token, LDM updates the keyring from
+   this file.
+3. **OS Keyring**: service `liferay-docker-manager`, user `lfr_tunnel_token`
+   (macOS Keychain, Windows Credential Manager, or the Secret Service on
+   Linux). Set `LDM_NO_KEYRING=1` to skip it.
+4. **LDM Global Config**: Stored in `~/.ldmrc` under the `lfr_tunnel_token` key.
+5. **Interactive Prompt**: If no token is found, LDM prompts for one and saves
+   it to `~/.lfr-tunnel/token`, the OS keyring and `~/.ldmrc`.
+
+Before LDM-#2705 the keyring came before `~/.lfr-tunnel/token`. A token
+replaced with `lfr-tunnel login` was then ignored in favour of the copy LDM had
+saved to the keyring on first use, and every share failed with a 401.
+
+### Which token is in use, and replacing a refused one
+
+`ldm share token` names the source `ldm share` would use (never the token
+itself). Add `-v` to any `ldm share start` to see the same line as the tunnel
+starts.
+
+When the gateway refuses the token (`401 Unauthorized`), LDM's message names
+where it came from and how to replace it:
+
+| Source | Replace it with |
+|--------|-----------------|
+| `LFT_CLIENT_TOKEN` in your shell | Change or unset the variable. |
+| `~/.lfr-tunnel/token` | `lfr-tunnel login` |
+| OS keyring | `ldm share token --reset`, then `lfr-tunnel login` |
+| `~/.ldmrc` | Edit the `lfr_tunnel_token` key, or `ldm share token --reset` |
+
+To remove a stale token LDM stored, run one command:
+
+```bash
+ldm share token --reset
+```
+
+It deletes LDM's own copies -- the OS keyring entry and the
+`lfr_tunnel_token` key in `~/.ldmrc` -- and leaves `~/.lfr-tunnel/token`, which
+belongs to the client, in place. If the keyring cannot be reached (for
+example with `LDM_NO_KEYRING=1`), remove the entry by hand: on Windows,
+`cmdkey /delete:liferay-docker-manager`.
 
 ### Securing the Liferay Tunnel Personal Access Token (PAT)
 
@@ -854,4 +910,4 @@ If you are running the `lfr-tunnel` Go executable directly or writing custom scr
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-04* | *Last Reviewed: 2026-12-04*
+*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*

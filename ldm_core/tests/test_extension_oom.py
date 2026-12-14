@@ -149,6 +149,30 @@ class AKillDockerDidNotFlagIsReported(_WithExtensionFolder):
 
         self.assertEqual(0, count)
 
+    def test_a_137_mid_retry_is_reported_like_an_exited_one(self):
+        """LDM-#2594: `restart: on-failure:3` means a killed extension is often
+        between retries when this check runs. Docker then shows "Restarting
+        (137)", and the kill must still be reported, worded the same."""
+        self.lcp(memory=10)
+        count, out, _ = self.report(
+            killed=False, status="Restarting (137) 3 seconds ago"
+        )
+
+        self.assertEqual(1, count)
+        self.assertIn(f"Client extension '{EXT_ID}' exited with code 137", out)
+        self.assertIn("most likely killed for running out of memory", out)
+        self.assertIn(f'"memory": 10 in {self.source / "LCP.json"}', out)
+
+    def test_a_137_mid_retry_after_ldm_stop_is_not_a_kill(self):
+        """The same Liferay-running guard applies to a restarting container."""
+        self.lcp(memory=10)
+        count, out, _ = self.report(
+            killed=False, status="Restarting (137) 3 seconds ago", liferay_up=False
+        )
+
+        self.assertEqual(0, count)
+        self.assertEqual("", out)
+
     def test_docker_flagging_it_says_so_plainly(self):
         self.lcp(memory=10)
         _, out, _ = self.report(killed=True, status="Exited (137) 1 minute ago")

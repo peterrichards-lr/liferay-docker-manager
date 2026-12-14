@@ -180,9 +180,14 @@ class TestShareService(unittest.TestCase):
         token = self.service._get_auth_token()
         self.assertEqual(token, "env-token")
 
+    # LDM-#2705: the keyring is mocked in every resolution test. The file now
+    # outranks it and a differing keyring copy is refreshed from the file, so
+    # an unmocked keyring here would WRITE the developer's real vault.
+    @patch("ldm_core.utils.set_keyring_token")
+    @patch("ldm_core.utils.get_keyring_token", return_value=None)
     @patch("ldm_core.handlers.share.get_actual_home")
     @patch.dict(os.environ, {}, clear=True)
-    def test_get_auth_token_file(self, mock_home):
+    def test_get_auth_token_file(self, mock_home, _mock_get_kr, _mock_set_kr):
         mock_home.return_value = Path("/fake/home")
 
         # 2. From file
@@ -191,9 +196,10 @@ class TestShareService(unittest.TestCase):
                 token = self.service._get_auth_token()
                 self.assertEqual(token, "file-token")
 
+    @patch("ldm_core.utils.get_keyring_token", return_value=None)
     @patch("ldm_core.handlers.share.get_actual_home")
     @patch.dict(os.environ, {}, clear=True)
-    def test_get_auth_token_config(self, mock_home):
+    def test_get_auth_token_config(self, mock_home, _mock_get_kr):
         mock_home.return_value = Path("/fake/home")
 
         # 3. From global config
@@ -204,13 +210,18 @@ class TestShareService(unittest.TestCase):
             token = self.service._get_auth_token()
             self.assertEqual(token, "config-token")
 
+    @patch("ldm_core.handlers.share.get_actual_home")
     @patch("ldm_core.utils.get_keyring_token")
     @patch.dict(os.environ, {}, clear=True)
-    def test_get_auth_token_keyring(self, mock_get_keyring):
+    def test_get_auth_token_keyring(self, mock_get_keyring, mock_home):
         mock_get_keyring.return_value = "keyring-token"
+        # The token file now outranks the keyring (LDM-#2705): make sure there
+        # is none, rather than reading the developer's real one.
+        mock_home.return_value = Path("/fake/home")
 
-        # 1. OS Keyring
-        token = self.service._get_auth_token()
+        # OS Keyring, with no ~/.lfr-tunnel/token
+        with patch("pathlib.Path.exists", return_value=False):
+            token = self.service._get_auth_token()
         self.assertEqual(token, "keyring-token")
         mock_get_keyring.assert_called_with(
             "liferay-docker-manager", "lfr_tunnel_token"
@@ -238,7 +249,10 @@ class TestShareService(unittest.TestCase):
         self.mock_manager.non_interactive = False
         self.mock_manager.config.get_global_config = MagicMock(return_value={})  # type: ignore[method-assign]
 
-        with patch("pathlib.Path.exists", return_value=False):
+        with (
+            patch("pathlib.Path.exists", return_value=False),
+            patch("pathlib.Path.mkdir"),
+        ):
             token = self.service._get_auth_token()
             self.assertEqual(token, "user-entered-token")
             mock_set_keyring.assert_called_with(

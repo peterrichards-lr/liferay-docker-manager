@@ -40,6 +40,12 @@ class RuntimeService(BaseHandler):
     def cmd_scale(self, *args, **kwargs):
         return self.orchestration.cmd_scale(*args, **kwargs)
 
+    def cmd_undeploy(self, *args, **kwargs):
+        # LDM-#2654
+        from ldm_core.runtime.undeploy import UndeployService
+
+        return UndeployService(self.manager).cmd_undeploy(*args, **kwargs)
+
     def cmd_browser(self, *args, **kwargs):
         return self.orchestration.cmd_browser(*args, **kwargs)
 

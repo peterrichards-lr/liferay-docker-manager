@@ -24,6 +24,7 @@ from ldm_core.handlers.tunnel_client_path import (
 )
 from ldm_core.ui import UI
 from ldm_core.utils import (
+    child_process_environment,
     dns_label,
     get_actual_home,
     is_local_host,
@@ -206,6 +207,11 @@ class ShareService:
         self._derived_share_subdomain = None
         #: Which source the derived subdomain's host came from (LDM-#2019).
         self._derived_subdomain_from = None
+        # LDM-#2706: which source _get_auth_token() resolved the tunnel token
+        # from, so a 401 can name it. A digest, never the value, identifies
+        # the token LDM itself later exports into its own environment.
+        self._token_source = None
+        self._resolved_token_digest = None
 
     # LDM-#1569: every name the lfr-tunnel client reads as an explicit
     # gateway pin. Both region election and failover are gated on
@@ -306,7 +312,7 @@ class ShareService:
 
         The compose file names the variable without a value, so Compose reads
         it from here; nothing is written to the project. The value comes from
-        `_get_auth_token()` -- the keyring, as on the native path.
+        `_get_auth_token()`, in the same order as on the native path.
         """
         if token:
             os.environ["LFT_CLIENT_TOKEN"] = token
@@ -837,22 +843,34 @@ class ShareService:
         except Exception:
             pass
 
-    def _get_auth_token(self):
-        """Retrieves the access token in priority order, prompting the user if missing."""
-        # Priority 1: Env var
+    # LDM-#2705: where LDM keeps its own copy of the tunnel token.
+    TOKEN_KEYRING_SERVICE = "liferay-docker-manager"
+    TOKEN_KEYRING_USER = "lfr_tunnel_token"
+
+    @staticmethod
+    def _token_file_path():
+        return get_actual_home() / ".lfr-tunnel" / "token"
+
+    def _find_stored_token(self):
+        """Returns `(token, source)` without prompting and without writing.
+
+        LDM-#2705: `~/.lfr-tunnel/token` outranks the keyring. It is the only
+        copy `lfr-tunnel login` updates, so a token replaced the documented way
+        used to lose to the stale keyring copy LDM saved on first use -- at
+        both layers, since LDM then injected that copy as LFT_CLIENT_TOKEN and
+        the client ranks the variable above its own file.
+
+        `source` is one of "env", "token_file", "keyring", "ldmrc", or None.
+        """
+        # 1. An explicit variable in LDM's own environment. One LDM itself
+        # exported for the sidecar (export_sidecar_token) is not the user's:
+        # skip it, so it is neither credited nor blamed as theirs (LDM-#2706).
         token = os.environ.get("LFT_CLIENT_TOKEN")
-        if token:
-            return token
+        if token and not self._is_own_export(token):
+            return token, "env"
 
-        # Priority 2: OS Keyring
-        from ldm_core.utils import get_keyring_token
-
-        token = get_keyring_token("liferay-docker-manager", "lfr_tunnel_token")
-        if token:
-            return token
-
-        # Priority 3: ~/.lfr-tunnel/token file
-        token_file = get_actual_home() / ".lfr-tunnel" / "token"
+        # 2. ~/.lfr-tunnel/token -- what `lfr-tunnel login` writes.
+        token_file = self._token_file_path()
         if token_file.exists():
             if platform.system().lower() != "windows":
                 try:
@@ -862,13 +880,177 @@ class ShareService:
             with contextlib.suppress(Exception):
                 token = token_file.read_text().strip()
                 if token:
-                    return token
+                    return token, "token_file"
 
-        # Priority 4: LDM global config (.ldmrc)
+        # 3. OS keyring
+        from ldm_core.utils import get_keyring_token
+
+        token = get_keyring_token(self.TOKEN_KEYRING_SERVICE, self.TOKEN_KEYRING_USER)
+        if token:
+            return token, "keyring"
+
+        # 4. LDM global config (.ldmrc)
         config = self.manager.config.get_global_config()
         token = config.get("lfr_tunnel_token")
         if token:
+            return token, "ldmrc"
+
+        return None, None
+
+    @staticmethod
+    def _token_digest(token):
+        import hashlib
+
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    def _is_own_export(self, env_token):
+        """True when the environment variable holds the token this process
+        resolved from a stored source -- i.e. LDM put it there itself."""
+        resolved = getattr(self, "_resolved_token_digest", None)
+        return (
+            resolved is not None
+            and getattr(self, "_token_source", None) not in (None, "env")
+            and self._token_digest(env_token) == resolved
+        )
+
+    def _record_token_source(self, source, token):
+        self._token_source = source
+        self._resolved_token_digest = self._token_digest(token)
+        UI.detail(f"Tunnel token source: {self._describe_token_source(source)}")
+
+    def _refresh_keyring_from_file(self, token):
+        """LDM-#2705: a keyring copy that differs from the token file is stale
+        -- the file is what `lfr-tunnel login` replaces. Bring it in line, so
+        a later run without the file does not resurrect the old token. No
+        entry is created where there was none."""
+        from ldm_core.utils import get_keyring_token, set_keyring_token
+
+        stored = get_keyring_token(self.TOKEN_KEYRING_SERVICE, self.TOKEN_KEYRING_USER)
+        if stored and stored != token:
+            set_keyring_token(
+                self.TOKEN_KEYRING_SERVICE, self.TOKEN_KEYRING_USER, token
+            )
+            UI.detail(
+                "Updated the tunnel token in the OS keyring from "
+                f"{self._token_file_path()}."
+            )
+
+    def _describe_token_source(self, source):
+        """A human-readable name for a token source. Never the value."""
+        home = get_actual_home()
+        return {
+            "env": "the LFT_CLIENT_TOKEN environment variable",
+            "token_file": str(self._token_file_path()),
+            "keyring": (
+                f"the OS keyring ({self.TOKEN_KEYRING_SERVICE} / "
+                f"{self.TOKEN_KEYRING_USER})"
+            ),
+            "ldmrc": f"the {self.TOKEN_KEYRING_USER} key in {home / '.ldmrc'}",
+            "prompt": "the token you entered at the prompt",
+        }.get(source, "an unknown source")
+
+    def _token_source_hint(self):
+        """LDM-#2706: where the refused token came from, and how to replace
+        it. Names LFT_CLIENT_TOKEN only when that variable really was set in
+        LDM's own environment."""
+        source = getattr(self, "_token_source", None)
+        token_file = self._token_file_path()
+        if source == "env":
+            return (
+                "The token came from the LFT_CLIENT_TOKEN environment variable "
+                "in LDM's environment. Replace or unset that variable."
+            )
+        if source in ("token_file", "prompt"):
+            return (
+                f"The token came from {self._describe_token_source(source)}"
+                + (f" (saved to {token_file})" if source == "prompt" else "")
+                + ". Replace it with `lfr-tunnel login`."
+            )
+        if source == "keyring":
+            return (
+                f"The token came from {self._describe_token_source(source)}. "
+                "Clear it with `ldm share token --reset`, then run "
+                f"`lfr-tunnel login` to save a new token to {token_file}."
+            )
+        if source == "ldmrc":
+            return (
+                f"The token came from {self._describe_token_source(source)}. "
+                f"Replace that key, or clear it with `ldm share token --reset` "
+                f"and run `lfr-tunnel login` to save a new token to {token_file}."
+            )
+        return (
+            f"LDM reads the token from {token_file}, then the OS keyring, then "
+            f"{get_actual_home() / '.ldmrc'}; `ldm share token` shows which "
+            "one is in use."
+        )
+
+    def _auth_failure_reason(self, detail=None):
+        detail = detail or "Gateway returned 401 Unauthorized."
+        return f"Authentication Failed: {detail} {self._token_source_hint()}"
+
+    def cmd_token(self, reset=False):
+        """`ldm share token [--reset]` (LDM-#2705).
+
+        Without `--reset`, says which source `ldm share` would use. With it,
+        removes LDM's own copies -- the OS keyring entry and the `.ldmrc` key
+        -- leaving `~/.lfr-tunnel/token`, which belongs to the lfr-tunnel
+        client and is replaced with `lfr-tunnel login`. Never prints a token.
+        """
+        if not reset:
+            token, source = self._find_stored_token()
+            if token:
+                UI.info(f"Tunnel token source: {self._describe_token_source(source)}")
+            else:
+                UI.info(
+                    "No tunnel token is stored. `ldm share start` will ask for "
+                    "one, or run `lfr-tunnel login`."
+                )
+            return
+
+        from ldm_core.utils import delete_keyring_token, save_global_config_safe
+
+        cleared = []
+        if delete_keyring_token(self.TOKEN_KEYRING_SERVICE, self.TOKEN_KEYRING_USER):
+            cleared.append(self._describe_token_source("keyring"))
+
+        config = self.manager.config.get_global_config()
+        if self.TOKEN_KEYRING_USER in config:
+            config.pop(self.TOKEN_KEYRING_USER)
+            if save_global_config_safe(get_actual_home() / ".ldmrc", config):
+                cleared.append(self._describe_token_source("ldmrc"))
+
+        if cleared:
+            UI.success("Cleared the tunnel token from " + " and ".join(cleared) + ".")
+        else:
+            UI.info("LDM holds no copy of the tunnel token; nothing to clear.")
+
+        token_file = self._token_file_path()
+        if token_file.exists():
+            UI.info(
+                f"{token_file} is left in place: `ldm share` now uses it. "
+                "Replace it with `lfr-tunnel login` if it is stale too."
+            )
+        if os.environ.get("LFT_CLIENT_TOKEN"):
+            UI.warning(
+                "LFT_CLIENT_TOKEN is set in this environment and outranks every "
+                "stored copy. Unset it to use a stored token."
+            )
+
+    def _get_auth_token(self):
+        """Retrieves the access token in priority order, prompting the user if missing.
+
+        Records the source on `self._token_source` (LDM-#2706) rather than
+        widening the return value, which the composer and a dozen test doubles
+        depend on.
+        """
+        token, source = self._find_stored_token()
+        if token:
+            if source == "token_file":
+                self._refresh_keyring_from_file(token)
+            self._record_token_source(source, token)
             return token
+
+        token_file = self._token_file_path()
 
         # Priority 5: Interactive prompt
         if not self.manager.non_interactive:
@@ -879,7 +1061,9 @@ class ShareService:
                 # 1. Save in OS Keyring
                 from ldm_core.utils import set_keyring_token
 
-                set_keyring_token("liferay-docker-manager", "lfr_tunnel_token", token)
+                set_keyring_token(
+                    self.TOKEN_KEYRING_SERVICE, self.TOKEN_KEYRING_USER, token
+                )
 
                 # 2. Save securely in LDM global config
                 config = self.manager.config.get_global_config()
@@ -892,8 +1076,11 @@ class ShareService:
                 # 3. Write securely to ~/.lfr-tunnel/token (for the native client)
                 from ldm_core.utils import safe_write_text
 
+                with contextlib.suppress(OSError):
+                    token_file.parent.mkdir(parents=True, exist_ok=True)
                 safe_write_text(token_file, token, mode=0o600)
 
+                self._record_token_source("prompt", token)
                 return token
 
         UI.die(
@@ -1997,7 +2184,7 @@ class ShareService:
             # string.
             token = self._get_auth_token()
 
-            env = os.environ.copy()
+            env = child_process_environment()
             env["LFT_CLIENT_TOKEN"] = token
             env["LFR_TUNNEL_TOKEN"] = token
             # LDM-#1569: identity (token, subdomain, target host) is the
@@ -2241,7 +2428,7 @@ class ShareService:
             UI.detail("Starting lfr-tunnel container...")
             # LDM-#2505: the token reaches the sidecar from the keyring through
             # this environment; the compose file and .env no longer carry it.
-            compose_env = os.environ.copy()
+            compose_env = child_process_environment()
             if token:
                 compose_env["LFT_CLIENT_TOKEN"] = token
             res = subprocess.run(
@@ -3080,7 +3267,7 @@ class ShareService:
                     if dns_reason:
                         error_reason = dns_reason
                     elif "unauthorized" in logs_str.lower() or "401" in logs_str:
-                        error_reason = "Authentication Failed: Gateway returned 401 Unauthorized. Please verify your LFT_CLIENT_TOKEN."
+                        error_reason = self._auth_failure_reason()
                     elif (
                         "conflict" in logs_str.lower()
                         or "already taken" in logs_str.lower()
@@ -3203,7 +3390,7 @@ class ShareService:
                                     "unauthorized" in logs_str.lower()
                                     or "401" in logs_str
                                 ):
-                                    error_reason = "Authentication Failed: Gateway returned 401 Unauthorized. Please verify your LFT_CLIENT_TOKEN."
+                                    error_reason = self._auth_failure_reason()
                                 elif (
                                     "conflict" in logs_str.lower()
                                     or "already taken" in logs_str.lower()
@@ -3322,7 +3509,7 @@ class ShareService:
         auth = info.get("auth", {})
         if not auth.get("valid", True):
             msg = auth.get("error_message") or "Invalid gateway authentication token."
-            return f"Authentication Failed: {msg}"
+            return self._auth_failure_reason(msg)
 
         sub = info.get("subdomain", {})
         if sub.get("conflict", False) or not sub.get("leased", True):

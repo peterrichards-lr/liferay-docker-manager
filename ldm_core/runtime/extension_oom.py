@@ -69,8 +69,9 @@ def _run(cmd, run=None):
 def _extension_containers(project_name, docker_prefix, run=None):
     """(container, LCP id, source folder, exit code or None) per extension.
 
-    The exit code is read from `.Status` ("Exited (137) 2 minutes ago"), and is
-    None for a container that has not exited.
+    The exit code is read from `.Status` ("Exited (137) 2 minutes ago", or
+    "Restarting (137) ..." between retries), and is None for a container that
+    has not exited.
     """
     out = _run(
         [
@@ -99,8 +100,13 @@ def _extension_containers(project_name, docker_prefix, run=None):
 
 
 def _exit_code(status):
-    """137 from "Exited (137) 2 minutes ago"; None when it has not exited."""
-    match = re.match(r"Exited \((-?\d+)\)", status)
+    """137 from "Exited (137) 2 minutes ago"; None when it has not exited.
+
+    LDM-#2594: also from "Restarting (137) 3 seconds ago". Extension services
+    run under `restart: on-failure:3`, so one the kernel killed is often between
+    retries when this is asked, and its last exit is the kill.
+    """
+    match = re.match(r"(?:Exited|Restarting) \((-?\d+)\)", status)
     return int(match.group(1)) if match else None
 
 

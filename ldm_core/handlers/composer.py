@@ -154,6 +154,15 @@ def _named_volume_definition(safe_vol_key, project_name, project_uuid=None):
     }
 
 
+#: How many times Docker restarts a client extension service that exits with a
+#: non-zero status (LDM-#2594). Without it one crash at start-up -- an OOM kill
+#: under CPU contention -- left the service down for the session. Bounded so an
+#: extension that always fails stops, with its last exit still visible to
+#: `docker inspect`. Services only: a `kind: Job` is meant to exit and gets no
+#: container here at all, and Liferay's restarts are LDM's own.
+CX_SERVICE_RESTART_ATTEMPTS = 3
+CX_SERVICE_RESTART_POLICY = f"on-failure:{CX_SERVICE_RESTART_ATTEMPTS}"
+
 #: The memory sizes at which `heap_tier` changes tier (LDM-#2190).
 HEAP_TIER_BOUNDARIES_GB = (4, 8)
 
@@ -2821,6 +2830,11 @@ class ComposerService:
                     "image": f"{svc_id.lower()}:latest",
                     "build": {"context": Path(ext["path"]).as_posix()},
                     "pull_policy": "build",
+                    # LDM-#2594: a crash at start-up is retried, a bounded
+                    # number of times. Only this branch gets it: it is reached
+                    # for `is_service` extensions alone, which excludes Jobs
+                    # and static extensions (`cx_is_service`).
+                    "restart": CX_SERVICE_RESTART_POLICY,
                     "networks": ["liferay-net"],
                     "labels": labels,
                     # LDM-#1918: lets the extension resolve the project's host

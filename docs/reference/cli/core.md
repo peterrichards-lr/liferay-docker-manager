@@ -942,6 +942,63 @@ ldm deploy                # Sync all artifacts and refresh stack
 ldm deploy demo my-ext --rebuild  # Rebuild and restart one extension
 ```
 
+## `undeploy`
+
+The reverse of `deploy`: remove OSGi modules and client extensions from a
+project (LDM-#2654). Liferay is not restarted.
+
+```bash
+ldm undeploy [project] [targets...] [--all] [--cx-only | --modules-only] [--remove-image] [-y]
+
+# Examples:
+ldm undeploy my-ext                          # From inside the project folder
+ldm undeploy demo com.acme.greeter my-ext -y # A module and an extension
+ldm undeploy demo --all --modules-only       # Every module, after a prompt
+```
+
+- **`targets`**: what to undeploy. Each one is matched against both kinds:
+  - an OSGi module in `osgi/modules/` (a `.jar` or `.war`, which is all
+    `ldm deploy` places for a module), by file name, by name without the
+    version (`com.acme.greeter` for `com.acme.greeter-1.2.3.jar`), or by the
+    jar's `Bundle-SymbolicName`;
+  - a client extension, by folder or zip name in `client-extensions/` and
+    `osgi/client-extensions/` (hyphens, underscores and case ignored) or by
+    its LCP.json `id`.
+
+  With one positional and no `--all`, it is a target and the project comes
+  from `-p` or the current folder. With `--all`, it is the project.
+- **`--all`**: undeploy every module and client extension in the project.
+  Without targets, `--all` is required; LDM refuses (exit `1`) rather than
+  guess. It lists everything first, then asks.
+- **`--cx-only`** / **`--modules-only`**: consider only client extensions, or
+  only OSGi modules. Mutually exclusive. They narrow `--all` too, and settle a
+  name that matches both kinds, which is otherwise refused.
+- **`--remove-image`**: also remove each client extension's image,
+  `<project>-<LCP id>:latest`. Kept by default, as `ldm down` keeps volumes
+  unless asked.
+- **`-y`**: skip the confirmation. Without it, LDM lists what it will remove and
+  asks, defaulting to no. `--dry-run` lists it and stops.
+
+A module is undeployed by deleting its file: Liferay uninstalls the bundle. No
+container is touched. LDM's own workaround bundles in `osgi/modules/` (such as the one described in
+[The DXP domain carries no port](../../explanation/routes-tree.md#the-dxp-domain-carries-no-port-ldm-2289))
+are never undeployed: `--all` leaves them and lists them as kept, and naming one is
+refused.
+
+A client extension loses its container (`docker compose stop` and
+`docker compose rm -f` with that one service, on the project's target), its
+deployed zip in `osgi/client-extensions/`, and its source folder and zip in
+`client-extensions/`. Its service is removed from `docker-compose.yml`; the next
+`ldm run` regenerates the file in full. Before the prompt LDM warns that an
+object validation rule or workflow action that still uses the extension
+breaks once it is gone; remove those in Liferay first. LDM does not check for
+them.
+
+For a remote project the removal is synced to the node. Exits `1`, removing
+nothing, when a target is not found, matches both kinds or more than one
+extension, names an LDM-managed bundle or contains a path, or when anything
+resolves outside the project directory.
+
 ## `scale`
 
 Scale services within a project for multi-node simulation and clustering tests.

@@ -116,6 +116,28 @@ def no_real_tunnel_client(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_default_credentials_probe(request, monkeypatch):
+    """Keeps the share guard's sign-in probe off the network (LDM-#2712).
+
+    ``cmd_start`` runs ``assert_default_credentials_acceptable``, which signs in
+    to the project's URL with a real ``urlopen``. Every test reaching a share
+    start therefore depended on the machine: with a local Liferay on 8080 --
+    LDM's default port -- the probe signed in, the guard refused, and seven
+    ``test_share_start_messages`` tests died with SystemExit.
+
+    The stand-in answers None, "cannot be told", which is what a free port
+    gave. ``test_share_default_credentials`` exercises the real probe with
+    ``urlopen`` faked, so it keeps the original.
+    """
+    if request.module.__name__.endswith("test_share_default_credentials"):
+        return
+    monkeypatch.setattr(
+        "ldm_core.handlers.share_credentials.default_credentials_work",
+        lambda *_a, **_k: None,
+    )
+
+
+@pytest.fixture(autouse=True)
 def suppress_browser():
     """Globally suppresses browser launching during tests."""
     os.environ["LDM_TEST_MODE"] = "true"

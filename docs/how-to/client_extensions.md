@@ -36,7 +36,7 @@ LDM manages SSCE containers out of the box:
 
 The `memory` value in an extension's `LCP.json` is in MB, and LDM applies it as a hard Docker limit, with swap capped at the same value so a machine with swap cannot stretch it. An `LCP.json` without `memory` gets 512 MB. LDM never raises the value for you: it's yours, and it's the value Liferay Cloud applies too.
 
-If a service needs more than its limit, the kernel kills it and it stays down. `ldm run` and `ldm wait` then report it once Liferay is ready, and `ldm doctor` fails its **Extension Memory** check:
+If a service needs more than its limit, the kernel kills it. Docker restarts it up to three times (see *Restarts after a crash* below), and if it is still being killed after that it stays down. `ldm run` and `ldm wait` report it once Liferay is ready, and `ldm doctor` fails its **Extension Memory** check:
 
 ```text
 ❌  Client extension 'ecopulseheadlessauth' was killed for running out of memory (container myproj-ecopulseheadlessauth).
@@ -44,9 +44,15 @@ If a service needs more than its limit, the kernel kills it and it stays down. `
 ℹ  Raise "memory" in that LCP.json, then run 'ldm run myproj' again. LDM applies the value as written and does not change it.
 ```
 
-Docker does not always flag such a kill as out of memory. When an extension has exited with code 137 while the project's Liferay is still running, LDM reports it the same way, worded as *exited with code 137 while the project was running, most likely killed for running out of memory*. An extension that exits after `ldm stop` is not reported.
+Docker does not always flag such a kill as out of memory. When an extension has exited with code 137 while the project's Liferay is still running, or is between restarts after such an exit, LDM reports it the same way, worded as *exited with code 137 while the project was running, most likely killed for running out of memory*. An extension that exits after `ldm stop` is not reported.
 
 To see what a service actually uses, check `docker stats` while it runs.
+
+### Restarts after a crash
+
+Each extension that runs a service gets `restart: on-failure:3` in the generated compose file. If the service exits with a non-zero status (a crash at start-up, or an out-of-memory kill), Docker restarts it, up to three times. After that it stays down, and its last exit code and `OOMKilled` flag remain visible in `docker inspect`. If it recovers on a retry, `ldm status` shows it running, and `docker inspect -f '{{.RestartCount}}' <container>` shows how many retries it took (LDM-#2594).
+
+The policy applies only to service containers. `kind: Job` extensions are meant to exit, and get no container. Static extensions get no container either. Liferay, the database and search get no restart policy. `ldm stop` and `ldm down` are unaffected: Docker never restarts a container that was stopped on purpose.
 
 ### Which extensions get a container
 
@@ -223,6 +229,53 @@ which one is read depends on the working directory at runtime. Use the
 
 Do not try to put the list into the routes tree instead: Liferay recreates
 `routes/default/<project>` on every publish (LDM-#2407).
+
+### Removing an extension from a project
+
+`ldm undeploy` takes a client extension out of a project in one step
+(LDM-#2654). It is the reverse of `ldm deploy`, and also removes OSGi modules;
+see [`undeploy`](../reference/cli/core.md#undeploy).
+
+```bash
+# From inside the project folder; name it by folder name or LCP.json id
+ldm undeploy my-microservice
+
+# Name the project too, skip the prompt, and remove the image as well
+ldm undeploy my-project my-microservice -y --remove-image
+
+# Every client extension in the project, leaving the modules alone
+ldm undeploy my-project --all --cx-only
+```
+
+It lists what it will remove, prints a caution, and asks before removing
+anything (default: no). Then, for each extension, it:
+
+1. Stops and removes the extension's container, and only that one. Its Traefik
+   route is a label on the container, so the route goes too.
+2. Deletes `osgi/client-extensions/<name>.zip`. Liferay undeploys the extension
+   and removes its OAuth application.
+3. Deletes `client-extensions/<name>/` and `client-extensions/<name>.zip`. Left
+   in place, either would bring the service back on the next `ldm run`.
+4. Removes the service from `docker-compose.yml`. For a project on a remote
+   target, it syncs the project to the node so Liferay there loses the zip.
+5. With `--remove-image`, removes the image `<project>-<LCP id>:latest`. The
+   image is kept by default.
+
+Liferay is not restarted. The next `ldm run` regenerates `docker-compose.yml`
+in full, including Liferay's own variables for the extensions that remain.
+
+> [!WARNING]
+> **Remove what still uses the extension in Liferay first.** An object
+> validation rule whose extension is gone blocks every save of its object
+> (`Engine function#... does not exist`), and a workflow action whose extension
+> is gone leaves entries pending. Delete those validation rules, actions and
+> workflow steps before you remove the extension. LDM does not check for them.
+
+A name that also matches an OSGi module is refused until you add `--cx-only`.
+An unknown name, a name that matches more than one extension, a name
+containing a path, or an extension folder that resolves outside the project (a
+symlink into a linked workspace, say) is refused with exit code 1, and nothing
+is removed.
 
 ---
 
