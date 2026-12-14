@@ -1,12 +1,13 @@
 === LDM BINARY VERIFICATION REPORT ===
-Timestamp:    Fri Dec  4 09:00:23 UTC 2026
+Timestamp:    Mon Dec 14 12:21:04 UTC 2026
 Hostname:  [ANONYMIZED]
 Platform:     Ubuntu 26.04.1 LTS
 Env Label:    ubuntu
 Run Context:  ci
 Binary:    [ANONYMIZED]
-Version:      ldm 2.27.1
-Script Ver:   2.27.1
+Keep-awake:   unavailable (systemd-inhibit refused) -- the host may sleep during the run
+Version:      ldm 2.27.5
+Script Ver:   2.27.5
 Docker:    29.4.2
 Compose:   2.40.3+ds1-0ubuntu1
 
@@ -63,74 +64,78 @@ Compose:   2.40.3+ds1-0ubuntu1
 ╭────────┬─────────────────┬────────┬────────────────┬──────────────────┬────────────────────┬───────────╮
 │ TARGET │ HOST / ENDPOINT │ STATUS │ ENGINE VERSION │ CPUs / MEMORY    │ RUNNING CONTAINERS │ DISK FREE │
 ├────────┼─────────────────┼────────┼────────────────┼──────────────────┼────────────────────┼───────────┤
-│ local  │ localhost       │ ONLINE │ v29.4.2        │ 4 CPUs / 15.6 GB │ 3                  │ 74.9 GB   │
+│ local  │ localhost       │ ONLINE │ v29.4.2        │ 4 CPUs / 15.6 GB │ 3                  │ 74.0 GB   │
 ╰────────┴─────────────────┴────────┴────────────────┴──────────────────┴────────────────────┴───────────╯
 >> Target Add (Mock Node)
-✅  Target node 'e2e-target-51261' (127.0.0.1) registered successfully.
+✅  Target node 'e2e-target-60667' (127.0.0.1) registered successfully.
 ✅ Target registration verified.
 >> Target Remove (Mock Node)
-✅  Target node 'e2e-target-51261' removed.
+✅  Target node 'e2e-target-60667' removed.
 >> Target Add (127.0.0.2 Loopback)
-✅  Target node 'loopback-node-51261' (127.0.0.2) registered successfully.
+✅  Target node 'loopback-node-60667' (127.0.0.2) registered successfully.
 ✅ Loopback target registration verified.
 >> Target Status (Loopback Node)
 === Target Compute Nodes Status & Connectivity Probe ===
 ╭─────────────────────┬─────────────────┬────────┬────────────────┬──────────────────┬────────────────────┬───────────╮
 │ TARGET              │ HOST / ENDPOINT │ STATUS │ ENGINE VERSION │ CPUs / MEMORY    │ RUNNING CONTAINERS │ DISK FREE │
 ├─────────────────────┼─────────────────┼────────┼────────────────┼──────────────────┼────────────────────┼───────────┤
-│ loopback-node-51261 │ 127.0.0.2       │ ONLINE │ v29.4.2        │ 4 CPUs / 15.6 GB │ 3                  │ 74.9 GB   │
+│ loopback-node-60667 │ 127.0.0.2       │ ONLINE │ v29.4.2        │ 4 CPUs / 15.6 GB │ 3                  │ 74.0 GB   │
 ╰─────────────────────┴─────────────────┴────────┴────────────────┴──────────────────┴────────────────────┴───────────╯
 >> Target Remove (Loopback Node)
-✅  Target node 'loopback-node-51261' removed.
+✅  Target node 'loopback-node-60667' removed.
 >> Target Add (TEST-NET-1 Remote Node)
-✅  Target node 'announce-node-51261' (192.0.2.10) registered successfully.
-ℹ  Docker context 'announce-node-51261' dials ssh://192.0.2.10.
+✅  Target node 'announce-node-60667' (192.0.2.10) registered successfully.
+ℹ  Docker context 'announce-node-60667' dials ssh://192.0.2.10.
 === LDM Sandbox Projects ===
-ℹ  1 project targets a remote compute node (announce-proj-51261 -> announce-node-51261); this may take longer than usual, and will wait if the node is asleep.
+ℹ  1 project targets a remote compute node (announce-proj-60667 -> announce-node-60667); this may take longer than usual, and will wait if the node is asleep.
 ╭─────────────────────┬───────────────┬─────────────────────┬─────────────┬───────────────────────╮
 │ Project             │ Version       │ Target              │ Status      │ URL                   │
 ├─────────────────────┼───────────────┼─────────────────────┼─────────────┼───────────────────────┤
-│ announce-proj-51261 │ 2026.q1.7-lts │ announce-node-51261 │ Not Created │ http://localhost:8099 │
+│ announce-proj-60667 │ 2026.q1.7-lts │ announce-node-60667 │ Not Created │ http://localhost:8099 │
 ╰─────────────────────┴───────────────┴─────────────────────┴─────────────┴───────────────────────╯
 ✅ Remote compute node announced up front, naming project -> node (LDM-#1341).
 ✅ Announcement correctly suppressed under --json (LDM-#1093).
-ℹ  1 project targets a remote compute node (sshfail-proj-51261 -> sshfail-node-51261); this may take longer than usual, and will wait if the node is asleep.
-ℹ  Cannot reach compute node 'sshfail-node-51261' over SSH (nobody@127.0.0.1:55567 refused the connection). It may still be starting -- retrying for up to 30s. Set LDM_SSH_READY_TIMEOUT=0 to disable.
-❌  Cannot reach compute node 'sshfail-node-51261' over SSH (nobody@127.0.0.1:55567 refused the connection).
-💡 Tip:      Nothing is listening on port 55567. If the node was started moments ago, sshd may not be up yet -- wait a few seconds and retry. Otherwise it may be stopped or re-addressed: check with 'ldm target status sshfail-node-51261', then re-register with 'ldm target add sshfail-node-51261 --host <ip> --user nobody --key <key>'.
+ℹ  1 project targets a remote compute node (sshfail-proj-60667 -> sshfail-node-60667); this may take longer than usual, and will wait if the node is asleep.
+ℹ  Cannot reach compute node 'sshfail-node-60667' over SSH (nobody@127.0.0.1:52883 refused the connection). It may still be starting -- retrying for up to 30s. Set LDM_SSH_READY_TIMEOUT=0 to disable.
+❌  Cannot reach compute node 'sshfail-node-60667' over SSH (nobody@127.0.0.1:52883 refused the connection).
+💡 Tip:      Nothing is listening on port 52883. If the node was started moments ago, sshd may not be up yet -- wait a few seconds and retry. Otherwise it may be stopped or re-addressed: check with 'ldm target status sshfail-node-60667', then re-register with 'ldm target add sshfail-node-60667 --host <ip> --user nobody --key <key>'.
 ✅ Unreachable node diagnosed by name and cause, with no raw blob (LDM-#1345).
-ℹ  The LDM project 'portconflict-51261' already exists and this command will reconfigure it.
+ℹ  The LDM project 'portconflict-60667' already exists and this command will reconfigure it.
 ▶  Synchronizing Assets
 ℹ  Verifying Docker can mount the project directory (pulls alpine on first use)...
-❌  Port conflict detected: Port 5601 is already in use on the host and is required by service 'kibana' in your compose configuration. It is currently held by container 'ldm-e2e-port-holder-51261'.
+❌  Port conflict detected: Port 5601 is already in use on the host and is required by service 'kibana' in your compose configuration. It is currently held by container 'ldm-e2e-port-holder-60667'.
 💡 Tip:      Service 'kibana' has a fixed port, so a re-run will produce 5601 again. Free up port 5601 on the host, or disable/move that service, then re-run.
 ✅ Late port conflict exits 4 and gives honest advice for a fixed-port service (LDM-#1350/#1397).
 >> Running LDM Project
-ℹ  The LDM project 'ldm-smoke-test-51261' already exists and this command will reconfigure it.
+ℹ  The LDM project 'ldm-smoke-test-60667' already exists and this command will reconfigure it.
 ▶  Synchronizing Assets
 ℹ  Verifying Docker can mount the project directory (pulls alpine on first use)...
 ▶  Starting Container Stack
-✅  Project 'ldm-smoke-test-51261' started in background.
-💡  Next step: Run 'ldm link <path-to-cx>' to attach client extensions, or 'ldm logs -f ldm-smoke-test-51261' to tail logs.
-✅ All 3 named volume(s) carry ownership labels naming 'ldm-smoke-test-51261' with the right role (LDM-#2243).
+✅  Project 'ldm-smoke-test-60667' started in background.
+💡  Next step: Run 'ldm link <path-to-cx>' to attach client extensions, or 'ldm logs -f ldm-smoke-test-60667' to tail logs.
+✅ All 3 named volume(s) carry ownership labels naming 'ldm-smoke-test-60667' with the right role (LDM-#2243).
 ✅ The portal runs with umask 0022, so the config trees it publishes are readable by a client extension (LDM-#1944).
 >> Deploying artifact
 ✅  Artifact deployment complete.
 ✅ Hot Deploy verified.
 ✅ Hot Deploy verified.
-✅ Docker has room for the snapshot: 73 GB free, need 5 GB (host: 73 GB).
+✅ Docker has room for the snapshot: 72 GB free, need 5 GB (host: 72 GB).
 >> Creating Snapshot
 ℹ  Verifying Docker can mount the project directory (pulls alpine on first use)...
+ℹ  Stopping Liferay for the snapshot so its OSGi state is saved consistently; it starts again afterwards.
 ✅  Database dump completed.
 ℹ  Verifying Docker can mount the project directory (pulls alpine on first use)...
-✅  Snapshot saved: [HOME]/work/liferay-docker-manager/liferay-docker-manager/e2e-work-dir-51261/ldm-smoke-test-51261/snapshots/20261204_090921
+✅  Snapshot saved: [HOME]/work/liferay-docker-manager/liferay-docker-manager/e2e-work-dir-60667/ldm-smoke-test-60667/snapshots/20261214_123020
+ℹ  Liferay is starting again. 'ldm wait' reports when it is ready.
+✅ Liferay is running again after the snapshot.
+✅ Liferay is running again after the snapshot.
 ✅ Integrity check verified.
 >> Bypassing Integrity
-=== Snapshots for ldm-smoke-test-51261 ===
-[1] 20261204_090921 - Binary-Verify (1.0 GB) [DB,VOL,MOD]
-⚠️  Resetting ldm-smoke-test-51261 (all)...
-⚠️  Tearing down stack: ldm-smoke-test-51261
-✅  Project ldm-smoke-test-51261 reset successful.
+=== Snapshots for ldm-smoke-test-60667 ===
+[1] 20261214_123020 - Binary-Verify (1.0 GB) [DB,VOL,MOD]
+⚠️  Resetting ldm-smoke-test-60667 (all)...
+⚠️  Tearing down stack: ldm-smoke-test-60667
+✅  Project ldm-smoke-test-60667 reset successful.
 ⚠️  Integrity verification disabled via --no-verify.
 ▶  Restoring Workspace Data
 ⚠️  Discarded 11 search setting(s) from the package's portal-ext.properties; this machine resolved search_mode 'sidecar'.
@@ -164,20 +169,20 @@ Compose:   2.40.3+ds1-0ubuntu1
 ✅ Set User Default verified.
 ✅ Remove User Default verified.
 >> Scaling Liferay
-✅  Updated scale factors for project ldm-smoke-test-51261
+✅  Updated scale factors for project ldm-smoke-test-60667
 ✅ logs --instance routing verified.
 ✅ Trace Log (last-command.log) verified.
 >> Scaling Liferay back to 1 for logs export check
-✅  Updated scale factors for project ldm-smoke-test-51261
+✅  Updated scale factors for project ldm-smoke-test-60667
 >> Starting project for logs export check
-ℹ  The LDM project 'ldm-smoke-test-51261' already exists and this command will reconfigure it.
+ℹ  The LDM project 'ldm-smoke-test-60667' already exists and this command will reconfigure it.
 ▶  Synchronizing Assets
 ℹ  Verifying Docker can mount the project directory (pulls alpine on first use)...
 ▶  Starting Container Stack
-✅  Project 'ldm-smoke-test-51261' started in background.
-💡  Next step: Run 'ldm link <path-to-cx>' to attach client extensions, or 'ldm logs -f ldm-smoke-test-51261' to tail logs.
+✅  Project 'ldm-smoke-test-60667' started in background.
+💡  Next step: Run 'ldm link <path-to-cx>' to attach client extensions, or 'ldm logs -f ldm-smoke-test-60667' to tail logs.
 >> Exporting project logs
-✅ Logs Export verified (ldm-smoke-test-51261-ldm-smoke-test-51261_20261204_091054.log).
+✅ Logs Export verified (ldm-smoke-test-60667-ldm-smoke-test-60667_20261214_123156.log).
 ✅ ldm start fast-fail verified.
 ✅ ldm run reconfigure UX message verified.
 ✅ Safe SELECT SQL Query verified.
@@ -185,12 +190,12 @@ Compose:   2.40.3+ds1-0ubuntu1
 💡  Next step: Run 'ldm start' to start the container again, or 'ldm status' to view environment status.
 >> Rebuilding properties
 ℹ  Verifying Docker can mount the project directory (pulls alpine on first use)...
-=== Rebuilding Properties for project: ldm-smoke-test-51261 ===
+=== Rebuilding Properties for project: ldm-smoke-test-60667 ===
 ✅  Properties successfully rebuilt.
 ✅ Properties Override Cascade verified (rebuild).
 >> Resetting properties
 ℹ  Verifying Docker can mount the project directory (pulls alpine on first use)...
-=== Resetting Properties for project: ldm-smoke-test-51261 ===
+=== Resetting Properties for project: ldm-smoke-test-60667 ===
 ✅  Properties successfully reset.
 ✅ Properties Override Reset verified.
 ✅ ldm list --json schema verified.
@@ -198,15 +203,15 @@ Compose:   2.40.3+ds1-0ubuntu1
 ✅ ldm info --json schema verified (LDM-#2525).
 ✅ ldm doctor --json schema and exit code verified, no prompt with stdin closed (LDM-#2525).
 >> Starting project for idempotency check
-ℹ  The LDM project 'ldm-smoke-test-51261' already exists and this command will reconfigure it.
+ℹ  The LDM project 'ldm-smoke-test-60667' already exists and this command will reconfigure it.
 ▶  Synchronizing Assets
 ℹ  Verifying Docker can mount the project directory (pulls alpine on first use)...
 ⚠️  Global or local 'common/' folder not found. Some baseline assets may be missing.
 ▶  Starting Container Stack
 ▶  Awaiting Liferay Readiness
-✅  Liferay ready: http://localhost:51261  (52s awaiting readiness)
+✅  Liferay ready: http://localhost:60667  (50s awaiting readiness)
 ✅ Idempotent Exit Code 5 verified.
-✅ Reported access URL serves: http://localhost:51261 -> HTTP 200 (LDM-#1574).
+✅ Reported access URL serves: http://localhost:60667 -> HTTP 200 (LDM-#1574).
 >> Deploying Synthetic CX
 ✅  Artifact deployment complete.
 ✅ Client Extension deploy & staging verified.
@@ -214,6 +219,7 @@ Compose:   2.40.3+ds1-0ubuntu1
 >> Deploying CX service
 ✅  Artifact deployment complete.
 ✅ Routes tree scaffolded on the host: routes/default/dxp and routes/default/synthetic-svc (LDM-#1928).
+✅ The client-extension service started beside the portal and passed the healthcheck LDM mapped from its readinessProbe, on an image without curl (LDM-#2610/#2591).
 ✅ Client-extension service: routes anchored at /etc/liferay/lxc/routes with both trees addressed inside it (not over the app), domain supplied, host resolvable, and the extension's own /opt/liferay/routes code still visible inside the running container (LDM-#1911/#1918/#1944).
 ✅ No two services publish the same host port (LDM-#1987/#1969).
 ✅ Every routes directory Liferay published (synthetic-svc ) is one LDM points an extension at, inside the anchored mount (LDM-#1944).
@@ -222,9 +228,11 @@ Compose:   2.40.3+ds1-0ubuntu1
 ✅ LDM overrides the extension's declared routes paths (/opt/custom/lxc/dxp-tree, /opt/custom/lxc/ext-tree) and addresses both trees inside the anchored routes/default mount, under the projectName (LDM-#1944).
 >> Snapshot for manifest consistency
 ℹ  Verifying Docker can mount the project directory (pulls alpine on first use)...
+ℹ  Stopping Liferay for the snapshot so its OSGi state is saved consistently; it starts again afterwards.
 ✅  Database dump completed.
 ℹ  Verifying Docker can mount the project directory (pulls alpine on first use)...
-✅  Snapshot saved: [HOME]/work/liferay-docker-manager/liferay-docker-manager/e2e-work-dir-51261/ldm-smoke-test-51261/snapshots/20261204_091221
+✅  Snapshot saved: [HOME]/work/liferay-docker-manager/liferay-docker-manager/e2e-work-dir-60667/ldm-smoke-test-60667/snapshots/20261214_123330
+ℹ  Liferay is starting again. 'ldm wait' reports when it is ready.
 ✅ Snapshot manifest lists the client extension it claims (LDM-#1573).
 ✅ All 4 published config file(s) under routes/ are readable by a client extension (LDM-#1944/#1946).
    published DXP config tree:
@@ -264,23 +272,58 @@ ASSERTED: LDM recorded 6 startup phases including 'Tomcat Server Ready', and the
 ✅ 'ldm db start'/'db stop' drive the real global container, idempotently (LDM-#1400).
 ✅ Every service and volume carries the project UUID ownership label (LDM-#1393/#1395).
 ✅ Shared search mode verified (flag honoured, mode persisted, OSGi config written and mounted).
-✅ Docker has room for the .ldmp round trip: 62 GB free, need 5 GB (host: 62 GB).
+✅ Docker has room for the .ldmp round trip: 61 GB free, need 5 GB (host: 61 GB).
+ℹ  Stopped 'ldm-smoke-test-60667' so the imported copy boots alone (LDM-#2245).
 ASSERTED: the package's custom_env carries none of LDM's rendered keys (0 declared).
-✅ The package ldm-smoke-test-51261.ldmp carries none of the publisher's rendered environment (LDM-#2370).
+✅ The package ldm-smoke-test-60667.ldmp carries none of the publisher's rendered environment (LDM-#2370).
 SKIPPED (not run): the source project's osgi/modules held no LDM bundle when it was packaged -- its tag is outside every workaround's window -- so a package without one proves nothing about LDM-#2359.
 ⚠️  SKIPPED (not run): LDM-#2359 was NOT evaluated -- see the reason above. This is not a pass.
-ASSERTED: the stateful package is not stateless (package_kind None) and its manifest carries the container_hostname key.
-✅ The stateful package ldm-smoke-test-51261.ldmp is the package kind it should be (LDM-#2493/#2445).
-ASSERTED: the --stateless package declares package_kind 'stateless' and carries no database dump, data/, osgi/state or search backup (3 top-level members, 24 payload members).
-✅ The --stateless package ldm-smoke-test-51261.ldmp is the package kind it should be (LDM-#2493/#2445).
-ℹ  Stopped 'ldm-smoke-test-51261' so the imported copy boots alone (LDM-#2245).
-✅ .ldmp round trip verified: packed, imported as 'ldm-smoke-test-51261-roundtrip', booted and serving HTTP 200 on 51267 (LDM-#2131).
+ASSERTED: the stateful package is not stateless (package_kind None), its manifest carries the container_hostname key, and it holds the database it needs (db_type 'postgresql', includes_database 'true').
+✅ The stateful package ldm-smoke-test-60667.ldmp is the package kind it should be (LDM-#2493/#2445).
+OK: the package carries ldm-verify-batch.zip
+OK: the package carries ldm-verify-site-initializer.zip
+OK: the package carries deploy/ldm-verify-fragments.zip
+OK: the package carries ldm-verify-static.zip
+OK: the package carries osgi/configs/com.liferay.oauth2.provider.configuration.OAuth2ProviderApplicationHeadlessServerConfiguration~ldm-verify-config.config
+OK: the package carries .ldm/fragment-overrides.json once
+✅ The package ldm-smoke-test-60667.ldmp carries the first-boot fixtures, and its fragment overrides once (LDM-#2610).
+ASSERTED: the --stateless package declares package_kind 'stateless' and carries no database dump, data/, osgi/state or search backup (3 top-level members, 30 payload members).
+✅ The --stateless package ldm-smoke-test-60667.ldmp is the package kind it should be (LDM-#2493/#2445).
+OK: the import marked the project first_boot_pending
+OK: the import marked the project restored_from_package
+OK: the import parked ldm-verify-batch.zip
+OK: the import parked ldm-verify-site-initializer.zip
+OK: the import restored .ldm/fragment-overrides.json
+✅ The local import marked 'ldm-smoke-test-60667-roundtrip' for a first boot and parked its extensions (LDM-#2610).
+✅ 'ldm import <repository-url>' looked up the release, downloaded the package and its checksum, and imported it (LDM-#2610).
+OK: the import marked the project first_boot_pending
+OK: the import marked the project restored_from_package
+OK: the import parked ldm-verify-batch.zip
+OK: the import parked ldm-verify-site-initializer.zip
+OK: the import restored .ldm/fragment-overrides.json
+✅ The import by URL marked 'ldm-smoke-test-60667-urlimport' for a first boot and parked its extensions (LDM-#2610).
+OK: 'ldm run' deployed ldm-verify-batch.zip once the portal was ready
+OK: 'ldm run' deployed ldm-verify-fragments.zip once the portal was ready
+OK: 'ldm run' deployed ldm-verify-site-initializer.zip once the portal was ready
+OK: batch, then fragment collection, then site initializer
+OK: .ldm/deferred-client-extensions is empty after the boot
+OK: .ldm/deferred-deploy is empty after the boot
+OK: osgi/client-extensions/ldm-verify-batch.zip is in place after the boot
+OK: osgi/client-extensions/ldm-verify-site-initializer.zip is in place after the boot
+OK: the first-boot marker was cleared
+OK: .ldm/fragment-overrides.json was restored unchanged
+✅ The copy's first boot held back the batch, fragment collection and site initializer, then deployed them in order (LDM-#2610).
+OK: Liferay started the static extension (ldmverifystatic)
+OK: Liferay applied osgi/configs/com.liferay.oauth2.provider.configuration.OAuth2ProviderApplicationHeadlessServerConfiguration~ldm-verify-config.config
+✅ Liferay registered the static extension and applied the .config from osgi/configs (LDM-#2610).
+✅ .ldmp round trip verified: packed, imported as 'ldm-smoke-test-60667-roundtrip', booted and serving HTTP 200 on 60673 (LDM-#2131).
 ASSERTED: no key is duplicated in the copy's liferay environment (15 entries).
 ASSERTED: the copy's custom_env carries none of LDM's rendered keys (0 declared).
-✅ The imported copy 'ldm-smoke-test-51261-roundtrip' carries none of the publisher's rendered environment (LDM-#2370).
-   recorded: status='ready' pre_readiness_seconds=40.3 elapsed_seconds=46; measured wall clock 87s
+✅ The imported copy 'ldm-smoke-test-60667-roundtrip' carries none of the publisher's rendered environment (LDM-#2370).
+   recorded: status='ready' pre_readiness_seconds=38.0 elapsed_seconds=30; measured wall clock 121s
 ✅ A plain 'ldm run' recorded a positive pre_readiness_seconds that reconciles with the wall clock (LDM-#2200).
-✅ 'ldm reset all' removed the database volume ldm-smoke-test-51261-roundtrip-db-db-data (LDM-#2118).
+⚠️  SKIPPED (not run): mkcert is not installed, so a host with SSL cannot be served. LDM-#2610's SSL check was NOT evaluated. This is not a pass.
+✅ 'ldm reset all' removed the database volume ldm-smoke-test-60667-roundtrip-db-db-data (LDM-#2118).
 >> Checking Status
 === LDM Service Status ===
 Global Infrastructure:
@@ -299,3 +342,60 @@ No projects are currently running.
 ℹ  Removing 9 image(s) pulled by this run...
 ℹ  Still present after the reap: 1 image(s), 1 volume(s) -- in use, or removed by something else.
 ℹ  Disk: this run consumed 3 GB in Docker and 3 GB on the host; 83 GB now free (host: 83 GB).
+
+Phase timings (LDM-#2650):
+    0%    0m35s  Preparing the environment
+    2%    1m00s  Global infrastructure
+    4%    5m58s  Guardrails
+   32%    1m30s  Booting the test project
+   39%    1m27s  Deploy, snapshot and restore
+   48%    1m44s  Share, config and output checks
+   56%    0m52s  Client extensions
+   61%    1m23s  Portal patch overlay
+   65%    7m45s  Naming, shared modes and labels
+   68%    5m19s  .ldmp round trip
+   96%    0m24s  Custom host with SSL
+   98%    0m01s  Final status
+   99%    0m15s  Cleaning up
+  total 28m14s
+
+Guardrails check timings (LDM-#2662):
+    0m03s  Verifying Custom SSL Port & Recreate
+    0m00s  Verifying Dev Guardrails
+    0m00s  Verifying 'ldm dev-setup --help' prints usage (LDM-#2477)
+    0m00s  Verifying the cascading-default write guard (LDM-#1651)
+    0m01s  Verifying config reset-all and revert (LDM-#1853/#1854)
+    0m01s  Verifying 'ldm config' answers from the store that decides (LDM-#2174)
+    0m01s  Verifying the offline slice of 'ldm ai' (LDM-#2138)
+    0m00s  Verifying SSL renewal re-issues into the documented directory (LDM-#1958)
+    0m15s  Verifying --mac-address is persisted (LDM-#1759/#1771)
+    0m19s  Verifying the MAC pin's refusal fires (LDM-#1798/#1808)
+    0m33s  Verifying containers-removed-volumes-intact end-to-end (LDM-#1870/#1873)
+    0m23s  Verifying the stop hint and the start confirmation (LDM-#1937)
+    0m59s  Verifying a local --delete stays local (LDM-#2077)
+    0m25s  Verifying a node-targeted --delete announces and degrades (LDM-#2080)
+    0m17s  Verifying LDM_BRINGUP_TIMEOUT is read by the binary (LDM-#2064)
+    0m54s  Verifying the search wipe is guarded (LDM-#2083/#2109)
+    0m00s  Verifying --force is not an always-firing positional (LDM-#1835)
+    0m26s  Verifying --container is honoured and sanitised (LDM-#1836)
+    0m00s  Verifying 'ldm guide' precedence output (LDM-#1824)
+    0m00s  Verifying 'ldm init' accepts --tag-prefix (LDM-#2168)
+    0m00s  Verifying 'ldm config env -s <service>' refuses rather than writing to Liferay (LDM-#2384)
+    0m03s  Verifying 'ldm doctor' warns on a missing OAuth ERC list (LDM-#2407)
+    0m03s  Verifying the linked workspace path is recorded (LDM-#1684/#1689)
+    0m05s  Verifying Liferay Cloud workspace import (LDM-#1681)
+    0m02s  Verifying the workspace product-pin mismatch warning (LDM-#1658)
+    0m00s  Verifying local .ldmp manifest verification (LDM-#1621)
+    0m01s  Verifying the .ldmp manifest refusal on a saved HTTP error page (LDM-#1629)
+    0m01s  Verifying a portless localhost OAuth redirect is rewritten (LDM-#2175)
+    0m00s  Verifying Sudo Guard (Behavioral)
+    0m00s  Verifying System Tray (GUI)
+    0m02s  Verifying ldm doctor Dependency Integrity
+    0m06s  Verifying Project Collision Detection
+    0m02s  Verifying Tag Validation Guardrail
+    0m05s  Verifying Nightly & Master Build Flags (--nightly / --master)
+    0m01s  Verifying Compute Target Management & Connectivity Probe
+    0m00s  Testing Target CRUD Cycle
+    0m01s  Testing Loopback Subnet Target Registration & Local Context Resolution
+    0m42s  Verifying Remote Compute Node Announcement (LDM-#1341)
+    0m07s  Verifying Late Port Conflict Guidance (LDM-#1350)
