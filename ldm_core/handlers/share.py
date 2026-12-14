@@ -208,10 +208,11 @@ class ShareService:
         #: Which source the derived subdomain's host came from (LDM-#2019).
         self._derived_subdomain_from = None
         # LDM-#2706: which source _get_auth_token() resolved the tunnel token
-        # from, so a 401 can name it. A digest, never the value, identifies
-        # the token LDM itself later exports into its own environment.
+        # from, so a 401 can name it. The resolved token is kept in memory
+        # (never logged) to recognise the copy LDM itself later exports into
+        # its own environment.
         self._token_source = None
-        self._resolved_token_digest = None
+        self._resolved_token = None
 
     # LDM-#1569: every name the lfr-tunnel client reads as an explicit
     # gateway pin. Both region election and failover are gated on
@@ -897,25 +898,24 @@ class ShareService:
 
         return None, None
 
-    @staticmethod
-    def _token_digest(token):
-        import hashlib
-
-        return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
     def _is_own_export(self, env_token):
         """True when the environment variable holds the token this process
-        resolved from a stored source -- i.e. LDM put it there itself."""
-        resolved = getattr(self, "_resolved_token_digest", None)
+        resolved from a stored source -- i.e. LDM put it there itself.
+
+        Compared in memory against the token this process already holds; no
+        hash is kept, since nothing here outlives the process."""
+        import hmac
+
+        resolved = getattr(self, "_resolved_token", None)
         return (
             resolved is not None
             and getattr(self, "_token_source", None) not in (None, "env")
-            and self._token_digest(env_token) == resolved
+            and hmac.compare_digest(str(env_token), resolved)
         )
 
     def _record_token_source(self, source, token):
         self._token_source = source
-        self._resolved_token_digest = self._token_digest(token)
+        self._resolved_token = str(token)
         UI.detail(f"Tunnel token source: {self._describe_token_source(source)}")
 
     def _refresh_keyring_from_file(self, token):
