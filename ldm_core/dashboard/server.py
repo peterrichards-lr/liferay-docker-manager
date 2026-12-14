@@ -14,7 +14,7 @@ from flask import (
     send_from_directory,
 )
 
-from ldm_core.utils import run_command
+from ldm_core.utils import child_process_environment, run_command
 
 bp = Blueprint("dashboard", __name__)
 
@@ -77,6 +77,8 @@ def get_dir_size(path):
 
 def run_background_ldm_cmd(args_list):
     cmd = [sys.executable, str(Path(sys.argv[0]).resolve()), *args_list]
+    # LDM-#2708: detached, and outlives the request; never reuse our _MEI dir.
+    env = child_process_environment()
     if sys.platform == "win32":
         creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
         subprocess.Popen(
@@ -84,6 +86,7 @@ def run_background_ldm_cmd(args_list):
             creationflags=creationflags,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            env=env,
         )
     else:
         subprocess.Popen(
@@ -91,6 +94,7 @@ def run_background_ldm_cmd(args_list):
             start_new_session=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            env=env,
         )
 
 

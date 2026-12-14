@@ -192,7 +192,7 @@ This will output a public HTTPS URL (e.g., `https://my-awesome-demo.lfr.direct`)
 1. **`lfr-tunnel` (Native Liferay Tunnel - Recommended)**:
 
    * **How it works**: Runs the custom Liferay `lfr-tunnel` CLI binary directly on your host machine.
-   * **Security**: Resolves the tunnel token securely using the local token config (`LFT_CLIENT_TOKEN` or system keystore).
+   * **Security**: Resolves the tunnel token from `LFT_CLIENT_TOKEN` in your shell, then `~/.lfr-tunnel/token` (written by `lfr-tunnel login`), then the OS keyring, then `~/.ldmrc`. `ldm share token` shows which one is in use; `ldm share token --reset` clears LDM's stored copies. See [Authentication for Liferay Tunnel](../how-to/sharing_tunnels.md#authentication-for-liferay-tunnel-lfr-tunnel).
    * **Resolution**: LDM resolves an existing client -- it does not install
      one -- checking `LDM_LFR_TUNNEL_BIN`, then `lfr_tunnel_bin` in
      `~/.ldmrc`, then `PATH`, then `~/liferay/lfr-tunnel/` (the location
@@ -247,4 +247,4 @@ This maps your local Liferay HTTP port (`8080`) to a free, secure Cloudflare tun
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-23* | *Last Reviewed: 2026-11-23*
+*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*

@@ -183,6 +183,13 @@ jq -r '.bundles["com.liferay.custom.fragment.override"].asset' modules.json
 feature.flag.LPD-99955=true
 ```
 
+To remove the bundle again, undeploy it by its name without the version.
+Liferay uninstalls it; nothing is restarted:
+
+```bash
+ldm undeploy <project> com.liferay.custom.fragment.override --modules-only
+```
+
 **Require v3.0.0 or later.** Two earlier releases are unsafe or unusable here:
 v1.0.0 replaced `editableValues` wholesale, so a partial override destroyed
 every other value on the fragment; v2.0.0 fixed that but ships under the old
@@ -317,4 +324,4 @@ is not landing, check these before anything else:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-07* | *Last Reviewed: 2026-12-07*
+*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*

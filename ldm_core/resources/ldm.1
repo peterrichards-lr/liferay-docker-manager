@@ -52,6 +52,9 @@ View real-time logs. Use \fB-f\fR to follow. Use \fB--infra\fR for global servic
 \fBdeploy\fR [\fIPROJECT\fR]
 Hot-deploy built artifacts or rebuild extension images.
 .TP
+\fBundeploy\fR [\fIPROJECT\fR] [\fITARGET...\fR]
+The reverse of \fBdeploy\fR. Remove OSGi modules from \fIosgi/modules/\fR (matched by file name, name without version, or Bundle-SymbolicName) and client extensions (matched by folder name or LCP.json id: container stopped and removed, zip deleted from \fIosgi/client-extensions/\fR, folder and zip deleted from \fIclient-extensions/\fR). With no targets, \fB--all\fR is required; LDM's own workaround bundles are never removed. \fB--cx-only\fR or \fB--modules-only\fR narrows the kind and settles a name matching both. Warns that object validation rules and workflow actions using an extension break, then asks (defaults to no); \fB-y\fR skips the prompt. Use \fB--remove-image\fR to also remove extension images. Liferay is not restarted.
+.TP
 \fBscale\fR [\fIPROJECT\fR] \fISERVICE=N\fR
 Scale services within a running project for multi-node or clustering tests.
 .TP
@@ -444,4 +447,4 @@ Start with The First 5 Minutes:
 .nf
 https://peterrichards-lr.github.io/liferay-docker-manager/tutorials/first_5_minutes/
 .fi
-.\" Last Updated: 2026-12-09 | Last Reviewed: 2026-12-09
+.\" Last Updated: 2026-12-14 | Last Reviewed: 2026-12-14

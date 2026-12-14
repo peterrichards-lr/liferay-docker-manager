@@ -412,6 +412,24 @@ version's `ldm-linux` release binary after checking it against the release's
 `init-ci` again from the newer LDM with the same `--setup-step` and
 `--verify-step` flags.
 
+## `share token`
+
+Show which source `ldm share` takes the tunnel token from, or clear the copies
+LDM stored. It never prints the token itself.
+
+```bash
+# Name the source in use: LFT_CLIENT_TOKEN, ~/.lfr-tunnel/token, the OS keyring or ~/.ldmrc
+ldm share token
+
+# Remove LDM's stored copies: the OS keyring entry and lfr_tunnel_token in ~/.ldmrc
+ldm share token --reset
+```
+
+`--reset` leaves `~/.lfr-tunnel/token` alone: it belongs to the client, and
+`lfr-tunnel login` replaces it. See
+[Authentication for Liferay Tunnel](../../how-to/sharing_tunnels.md#authentication-for-liferay-tunnel-lfr-tunnel)
+for the order LDM reads the sources in (LDM-#2705).
+
 ## `config` (get / set / remove)
 
 View or set generic custom environment variables inside a project's metadata. The `config` command now has explicit subcommands for clarity, while the legacy positional form is still supported.
@@ -731,6 +749,7 @@ ldm tray --uninstall-autostart  # Remove launch-on-login autostart
 - **`--quiet`**: Quiet mode (suppress info logs).
 - **`--reboot`**: Force container reboot instead of runtime reindexing.
 - **`--reindex`**: Force full search reindex on startup.
+- **`--reset`** (`share token`): Remove the tunnel token LDM stored in the OS keyring and `~/.ldmrc`; `~/.lfr-tunnel/token` is left for `lfr-tunnel login`. See [`share token`](#share-token).
 - **`--restore`**: Restore project backup/snapshot.
 - **`--service`**: Specify container service.
 - **`--set`**: Directly set version string.
@@ -895,4 +914,4 @@ ldm target migrate win-wsl node-a
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*
+*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*

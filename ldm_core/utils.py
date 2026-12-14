@@ -2285,6 +2285,29 @@ def github_get(url, headers=None, timeout=20, **kwargs):
     return (response if anonymous.status_code == 404 else anonymous), None
 
 
+def child_process_environment():
+    """A copy of os.environ minus this ldm's PyInstaller state.
+
+    For any process that outlives this one, or that may start ldm again
+    (LDM-#2411, LDM-#2708). A PyInstaller one-file build unpacks into
+    %TEMP%\\_MEI... and exports variables (`_PYI_*`, and `_MEIPASS2` on older
+    bootloaders) telling any PyInstaller program it starts to reuse that
+    folder. Once this ldm.exe exits the folder is deleted, so a later ldm.exe
+    started from that environment -- by the updater, or by an lfr-tunnel hook
+    running `ldm tunnel-event` -- looks for python313.dll there and fails.
+    `PYINSTALLER_RESET_ENVIRONMENT=1` is PyInstaller's documented switch for a
+    frozen program launching another. On a non-frozen run none of the dropped
+    variables exist, and the reset flag is ignored by everything else.
+    """
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("_PYI_") and k != "_MEIPASS2"
+    }
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
 def get_actual_home():
     """Returns the home directory of the real user, even when running with sudo.
 
@@ -5510,6 +5533,29 @@ def set_keyring_token(service_name: str, username: str, token: str) -> bool:
             return True
         except Exception as e:
             UI.debug(f"Failed to store password in keyring: {e}")
+    return False
+
+
+def delete_keyring_token(service_name: str, username: str) -> bool:
+    """Removes a token from the OS-native credential vault (LDM-#2705).
+
+    Returns True only when an entry existed and was removed; a missing entry,
+    a disabled keyring and a backend error all return False.
+    """
+    if (
+        os.environ.get("GITHUB_ACTIONS") == "true"
+        or os.environ.get("LDM_NO_KEYRING") == "1"
+    ):
+        return False
+
+    if keyring is not None:
+        try:
+            if keyring.get_password(service_name, username) is None:
+                return False
+            keyring.delete_password(service_name, username)
+            return True
+        except Exception as e:
+            UI.debug(f"Failed to delete password from keyring: {e}")
     return False
 
 

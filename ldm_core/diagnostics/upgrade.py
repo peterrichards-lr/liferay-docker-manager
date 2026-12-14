@@ -14,6 +14,7 @@ from ldm_core.diagnostics.completions import is_completion_enabled
 from ldm_core.ui import UI
 from ldm_core.utils import (
     check_for_updates,
+    child_process_environment,
     version_to_tuple,
 )
 
@@ -382,15 +383,10 @@ def _updater_environment():
     `PYINSTALLER_RESET_ENVIRONMENT=1` is PyInstaller's documented switch for a
     frozen program launching another; the batch sets it too (see
     `_windows_updater_script`), because the elevated route goes through
-    Start-Process and need not pass this environment on.
+    Start-Process and need not pass this environment on. The scrub itself is
+    shared with every other long-lived child (LDM-#2708).
     """
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if not k.startswith("_PYI_") and k != "_MEIPASS2"
-    }
-    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-    return env
+    return child_process_environment()
 
 
 def _launch_windows_updater(bat_path, has_access):
