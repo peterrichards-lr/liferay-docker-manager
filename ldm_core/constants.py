@@ -1071,3 +1071,10 @@ ASCII_TRANSCODE_MAP = {
 # disabled that check for the sidecar.
 LFR_TUNNEL_IMAGE = "peterjrichards/lfr-tunnel"
 LFR_TUNNEL_IMAGE_LATEST = f"{LFR_TUNNEL_IMAGE}:latest"
+
+# LDM-#2667 / LDM-#2697: seconds Liferay is given to shut down before Docker
+# SIGKILLs it. Docker's default is 10 s; a clean shutdown -- Equinox writing its
+# OSGi state -- can take longer, and the kill can tear the state in the
+# project's `-state` volume. Used as the liferay service's `stop_grace_period`
+# (every compose stop/down/restart) and as the snapshot's own `stop -t`.
+LIFERAY_STOP_GRACE_SECONDS = 180

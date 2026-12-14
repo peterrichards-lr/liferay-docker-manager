@@ -111,6 +111,8 @@ def _project_paths(project):
 class _RealHydration:
     """The workspace service's `_hydrate_from_workspace`, unmodified."""
 
+    manager: "_Manager"
+
     def _hydrate_from_workspace(self, workspace_root, paths, overwrite=True):
         return hydration._hydrate_from_workspace(self, workspace_root, paths, overwrite)
 
@@ -120,6 +122,11 @@ class _Manager:
         self.run_command = MagicMock(return_value="")
         self._check_gradle_java_version = MagicMock(return_value=True)
         self.workspace = _RealHydration()
+        # The real workspace service reaches the manager as `self.manager`
+        # (BaseHandler); `_sync_cx_artifact` reads the project meta through it
+        # (LDM-#2707). No `host_name` here, so the OAuth rewrite is skipped.
+        self.workspace.manager = self
+        self.read_meta = MagicMock(return_value={})
         self.config = MagicMock()
         self.non_interactive = True
         self.args = type("Args", (), {"target_env": "local"})()

@@ -6,6 +6,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from ldm_core.constants import LIFERAY_STOP_GRACE_SECONDS
 from ldm_core.handlers.base import BaseHandler
 from ldm_core.pipelines.base import die_if_the_pipeline_failed
 from ldm_core.snapshot.archive import (
@@ -576,7 +577,7 @@ class SnapshotService(BaseHandler):
 
     # A clean Liferay shutdown can take well over Docker's default 10 s, after
     # which it is killed and the state it was writing is torn again.
-    _LIFERAY_STOP_GRACE = 180
+    _LIFERAY_STOP_GRACE = LIFERAY_STOP_GRACE_SECONDS
 
     def _stop_liferay_for_snapshot(self, paths, project_meta):
         """Stop the project's Liferay service if it is running (LDM-#2667).

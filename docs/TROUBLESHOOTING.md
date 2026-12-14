@@ -565,6 +565,26 @@ If you see Python encoding errors (like `'\u25cf' character maps to <undefined>`
 
 ---
 
+## ☕ JVM & Memory
+
+### **Liferay's JVM arguments list `-Xms`/`-Xmx` twice**
+
+For example `-Xms2560m -Xmx2560m ... -Xms1536m -Xmx2048m ...`. This is expected, and the heap is not misconfigured.
+
+- The first pair is the `liferay/dxp` image's built-in default, from its Tomcat `setenv.sh`.
+- The second pair is LDM's. LDM passes it in `LIFERAY_JVM_OPTS`, which the image adds after its defaults.
+- The JVM uses the last occurrence of a flag, so LDM's heap is the one in effect.
+
+To see which heap LDM chose and why, run `ldm info <project>`; its **JVM Arguments** list names the source of each flag. To ask the running JVM itself:
+
+```bash
+docker exec <project> jcmd org.apache.catalina.startup.Bootstrap VM.flags
+```
+
+See [Why Liferay logs the heap flags twice](reference/tuning.md#why-liferay-logs-the-heap-flags-twice) for the details.
+
+---
+
 ## 🔍 Search (Elasticsearch)
 
 ### **"Refusing to wipe the shared search data while other LDM projects are running"**
@@ -1001,4 +1021,4 @@ Projects are discovered from the current folder, its parent, `~/ldm`, the LDM in
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-24* | *Last Reviewed: 2026-11-24*
+*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*

@@ -64,6 +64,55 @@ def _urls_left_on_localhost(data: dict) -> list[str]:
     return stranded
 
 
+_ABSOLUTE_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+_ACTION_ERC = "oAuth2ApplicationExternalReferenceCode"
+
+
+def _container_resource_path(path: str, base: str) -> str:
+    """``base`` + a relative ``path``; an absolute one is returned as written."""
+    if not path or _ABSOLUTE_URL.match(path):
+        return path
+    return f"{base}{path if path.startswith('/') else '/' + path}"
+
+
+def _point_user_agent_actions_at(data: dict, base: str) -> None:
+    """Make the resource paths of a user-agent application's actions absolute.
+
+    LDM-#2707. Liferay calls an object action, workflow action or validation
+    rule at its application's address plus the action's ``resourcePath``. A
+    user-agent application keeps its public address for the browser, and
+    inside the Liferay container that name resolves to Liferay itself. Liferay
+    calls an absolute ``resourcePath`` as written, so a relative one is
+    prefixed with the extension's container on ``liferay-net`` (``base``).
+
+    The shape is the CX build's: an application is keyed
+    ``<configuration PID>~<ERC>`` (a bare ``<ERC>`` in client-extension.yaml),
+    and an action names it in ``oAuth2ApplicationExternalReferenceCode``, with
+    ``resourcePath`` both as a field and as a ``typeSettings`` entry.
+    """
+    ercs = {
+        str(key).rpartition("~")[2]
+        for key, block in data.items()
+        if isinstance(block, dict) and block.get("type") == "oAuthApplicationUserAgent"
+    }
+    if not ercs:
+        return
+    for block in data.values():
+        if not isinstance(block, dict) or block.get(_ACTION_ERC) not in ercs:
+            continue
+        path = block.get("resourcePath")
+        if isinstance(path, str):
+            block["resourcePath"] = _container_resource_path(path, base)
+        settings = block.get("typeSettings")
+        if isinstance(settings, list):
+            for i, setting in enumerate(settings):
+                if isinstance(setting, str) and setting.startswith("resourcePath="):
+                    value = setting.partition("=")[2]
+                    settings[i] = (
+                        f"resourcePath={_container_resource_path(value, base)}"
+                    )
+
+
 def cmd_init(self, project_id=None):
     """Scaffolds a project without starting it."""
     UI.detail(f"Initializing project shell: {project_id or 'interactively'}")
@@ -136,6 +185,10 @@ def _rewrite_oauth_urls_in_zip(  # noqa: C901, PLR0912, PLR0915
       ``liferay-net`` instead: ``service_host`` (``<project>-<id>:<port>``)
       over http. A user-agent block is called by a browser, so it keeps the
       public URL, as do the redirect URIs.
+
+    LDM-#2707: Liferay also calls a user-agent application, for the actions
+    bound to it, so their relative ``resourcePath`` is made absolute on
+    ``service_host`` (``_point_user_agent_actions_at``).
     """
     if not host_name:
         return
@@ -304,6 +357,9 @@ def _rewrite_oauth_urls_in_zip(  # noqa: C901, PLR0912, PLR0915
                             if wanted != setting:
                                 ts[i] = wanted
                                 modified = True
+
+            if service_host is not None:
+                _point_user_agent_actions_at(data, f"http://{service_host}")
 
             if "localhost" not in external_url:
                 stranded = _urls_left_on_localhost(data)

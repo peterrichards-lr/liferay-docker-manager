@@ -1615,6 +1615,26 @@ function Get-PortHolderDiagnostic {
     }
 }
 
+function Write-InfraSetupFailureDiagnostic {
+    # LDM-#2696: 'infra setup' failed. Its usual cause in the multi-OS
+    # verification is that liferay-proxy-global cannot bind the host SSL port
+    # ("address already in use"), and nothing recorded what held it. Name the
+    # holder, and list every container. The port is the one 'infra setup'
+    # binds without --ssl-port: LDM_SSL_PORT, else 443 (infra-compose.yml).
+    # Best-effort: every step swallows its own errors. Twin of
+    # diagnose_infra_setup_failure in the bash half.
+    $sslPort = 443
+    if ($env:LDM_SSL_PORT -cmatch '^\d+$') { $sslPort = [int]$env:LDM_SSL_PORT }
+    try { Get-PortHolderDiagnostic -Port $sslPort } catch { }
+    Write-Verdict "[DIAG] docker ps -a:"
+    try {
+        $psAll = & docker ps -a 2>&1
+        foreach ($line in @($psAll)) { Write-Verdict "     $line" }
+    } catch {
+        Write-Verdict "     (docker ps -a failed: $($_.Exception.Message))"
+    }
+}
+
 # LDM-#1621: a local .ldmp whose manifest cannot be parsed must be refused.
 #
 # Functional twin of verify_ldmp_manifest_refusal() in verify_e2e_refactor.sh.
@@ -3868,7 +3888,15 @@ try {
     & docker pull postgres:16.2 --quiet
 
     Set-ProgressPhase 2 "Global infrastructure"
-    Log-AndRun "Initializing Infrastructure" $LDM_CMD "-y infra setup --search"
+    # LDM-#2696: on failure, name what holds the SSL port and list every
+    # container before the failure propagates unchanged. Parity with the
+    # LOG_AND_RUN_ON_FAIL hook in the bash half.
+    try {
+        Log-AndRun "Initializing Infrastructure" $LDM_CMD "-y infra setup --search"
+    } catch {
+        try { Write-InfraSetupFailureDiagnostic } catch { }
+        throw
+    }
 
     # LDM-#2244: the global infra containers are labelled as LDM's. 'infra
     # setup --search' has just succeeded, so liferay-search-global is running
