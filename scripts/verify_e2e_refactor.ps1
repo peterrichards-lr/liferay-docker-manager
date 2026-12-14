@@ -3638,6 +3638,21 @@ function Test-PortlessRedirectRewrite {
     $cxSrc = Join-Path $srcRoot $cxName
     $deployed = Join-Path $projDir "osgi/client-extensions/$cxName.zip"
     $fail = ""
+    $deployRedirects = @()
+    # The redirect URIs in the DEPLOYED zip, one per line. Read twice: after
+    # 'ldm deploy' (LDM-#2707) and after the second run (LDM-#2175).
+    function Read-RedirectUris {
+        $env:LDM_E2E_DEPLOYED = $deployed
+        try {
+            & $VenvPython -c @"
+import os, zipfile
+text = zipfile.ZipFile(os.environ['LDM_E2E_DEPLOYED']).read('client-extension.yaml').decode()
+print('\n'.join(l.strip().lstrip('-').strip() for l in text.splitlines() if '/o/oauth2/redirect' in l))
+"@ 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ }
+        } finally {
+            Remove-Item Env:LDM_E2E_DEPLOYED -ErrorAction SilentlyContinue
+        }
+    }
 
     foreach ($stale in @($projDir, $srcRoot)) {
         if (Test-Path $stale) { Remove-Item -Recurse -Force $stale -ErrorAction SilentlyContinue }
@@ -3694,6 +3709,14 @@ shutil.make_archive(os.path.join(proj, cx), 'zip', cx_src)
             & $LdmCmd -y deploy . "$cxName.zip" *> $null
             if ($LASTEXITCODE -ne 0) { $fail = "'ldm deploy' refused the fixture" }
         }
+        # LDM-#2707: read the zip BEFORE the second run. 'ldm deploy' itself
+        # must write the addresses; the run below rewrites them too, so a read
+        # after it cannot tell a deploy that skipped the rewrite from one that
+        # did it.
+        if (-not $fail) {
+            $deployRedirects = @(Read-RedirectUris)
+            if ($LASTEXITCODE -ne 0) { $fail = "could not read $deployed after the deploy: $($deployRedirects -join ' ')" }
+        }
         if (-not $fail) {
             & $LdmCmd -y run . --no-up --no-seed *> $null
             if ($LASTEXITCODE -ne 0) { $fail = "'ldm run --no-up' failed after the deploy" }
@@ -3704,14 +3727,8 @@ shutil.make_archive(os.path.join(proj, cx), 'zip', cx_src)
 
     $redirects = @()
     if (-not $fail) {
-        $env:LDM_E2E_DEPLOYED = $deployed
-        $redirects = @(& $VenvPython -c @"
-import os, zipfile
-text = zipfile.ZipFile(os.environ['LDM_E2E_DEPLOYED']).read('client-extension.yaml').decode()
-print('\n'.join(l.strip().lstrip('-').strip() for l in text.splitlines() if '/o/oauth2/redirect' in l))
-"@ 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+        $redirects = @(Read-RedirectUris)
         if ($LASTEXITCODE -ne 0) { $fail = "could not read ${deployed}: $($redirects -join ' ')" }
-        Remove-Item Env:LDM_E2E_DEPLOYED -ErrorAction SilentlyContinue
     }
 
     Set-Location $WorkDir
@@ -3728,7 +3745,11 @@ print('\n'.join(l.strip().lstrip('-').strip() for l in text.splitlines() if '/o/
         $shown = if ($redirects.Count) { $redirects -join ', ' } else { "<none>" }
         return @{ Ok = $false; Message = "[ERROR] ERROR: the portless OAuth redirect was not rewritten -- deployed value(s): $shown (LDM-#2175)." }
     }
-    return @{ Ok = $true; Message = "[SUCCESS] Portless OAuth redirect rewritten on deploy: http://localhost/o/oauth2/redirect -> $($rewritten -join ', ') (LDM-#2175)." }
+    if (@($deployRedirects | Where-Object { $_ -cmatch '^http://localhost:[0-9]+/o/oauth2/redirect$' }).Count -eq 0) {
+        $shown = if ($deployRedirects.Count) { $deployRedirects -join ', ' } else { "<none>" }
+        return @{ Ok = $false; Message = "[ERROR] ERROR: 'ldm deploy' did not rewrite the OAuth redirect; only the next 'ldm run' did -- value(s) after the deploy: $shown (LDM-#2707)." }
+    }
+    return @{ Ok = $true; Message = "[SUCCESS] Portless OAuth redirect rewritten on deploy: http://localhost/o/oauth2/redirect -> $($rewritten -join ', ') (LDM-#2175, LDM-#2707)." }
 }
 
 function Log-AndRun {
@@ -5931,6 +5952,46 @@ zf.close()
         Get-ChildItem "osgi/client-extensions" -ErrorAction SilentlyContinue | Out-String | Write-Host
         throw "Client Extension deploy & staging verification failed."
     }
+
+    # LDM-#2654: 'ldm undeploy' is the reverse of the deploy above. A SECOND,
+    # throwaway extension is deployed and undeployed, because later checks rely
+    # on synthetic-cx staying deployed -- and that gives the scoping assertion
+    # for free: undeploying one extension must leave the other in place.
+    # Observed before landing: both the expanded folder and the deployed zip
+    # go, exit 0.
+    $undeployCx = "undeploy-cx"
+    Remove-Item -Recurse -Force "cx-build/$undeployCx", "$undeployCx.zip" -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path "cx-build/$undeployCx" | Out-Null
+    @(
+        "${undeployCx}:",
+        "    name: Undeploy CX",
+        "    type: customElement",
+        "    url: $undeployCx.js"
+    ) | Set-Content -Path "cx-build/$undeployCx/client-extension.yaml" -Encoding ascii
+    'console.log("undeploy");' | Set-Content -Path "cx-build/$undeployCx/$undeployCx.js" -Encoding ascii
+    Compress-Archive -Path "cx-build/$undeployCx/*" -DestinationPath "$undeployCx.zip" -Force
+    Log-AndRun "Deploying $undeployCx" $LDM_CMD "-y deploy . $undeployCx.zip"
+    Log-AndRun "Undeploying $undeployCx" $LDM_CMD "-y undeploy . $undeployCx"
+
+    $undeployed = $true
+    foreach ($left in @("osgi/client-extensions/$undeployCx.zip", "client-extensions/$undeployCx", "client-extensions/$undeployCx.zip")) {
+        if (Test-Path $left) {
+            Write-Host "[ERROR] 'ldm undeploy' left $left behind." -ForegroundColor Red
+            $undeployed = $false
+        }
+    }
+    if (-not (Test-Path "osgi/client-extensions/$cxName.zip") -or -not (Test-Path "client-extensions/$cxName")) {
+        Write-Host "[ERROR] 'ldm undeploy $undeployCx' also removed $cxName." -ForegroundColor Red
+        $undeployed = $false
+    }
+    if ($undeployed) {
+        Write-Verdict "[SUCCESS] Client Extension undeploy verified (LDM-#2654)."
+    } else {
+        Get-ChildItem "client-extensions" -ErrorAction SilentlyContinue | Out-String | Write-Host
+        Get-ChildItem "osgi/client-extensions" -ErrorAction SilentlyContinue | Out-String | Write-Host
+        throw "Client Extension undeploy verification failed."
+    }
+    Remove-Item -Force "$undeployCx.zip" -ErrorAction SilentlyContinue
 
     Remove-Item -Recurse -Force "cx-build" -ErrorAction SilentlyContinue
 
