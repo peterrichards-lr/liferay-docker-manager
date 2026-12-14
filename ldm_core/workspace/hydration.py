@@ -12,7 +12,13 @@ from ldm_core.utils import (
     safe_copy,
     safe_move,
 )
-from ldm_core.workspace.metadata import warn_erc_list_gaps
+from ldm_core.workspace.metadata import (
+    _resolve_and_persist_cx_port,
+    _scan_extension_metadata,
+    _service_host,
+    warn_erc_list_gaps,
+    zip_cx_is_service,
+)
 from ldm_core.workspace.site_initializers import (
     should_defer_zip,
     stage_for_deferred_deploy,
@@ -194,6 +200,42 @@ def _reject_unidentified_cx(zip_path, paths) -> bool:
     return True
 
 
+def _rewrite_oauth_for_deploy(self, zip_path, root_zip_path, paths):
+    """Give the zip the OAuth addresses `ldm run` would write. LDM-#2707.
+
+    `ldm deploy`, the `ldm dev` monitor and `ldm import` reach Liferay through
+    `_sync_cx_artifact`, which used to move the zip as built, still on
+    `http://localhost:<port>`. The arguments are the run path's
+    (`_process_built_cx_zips`), from the same helpers. Without a `host_name`
+    -- `ldm import` before first boot -- it is skipped, as the run path skips
+    it, and the next `ldm run` writes them.
+    """
+    root = paths["root"]
+    meta = self.manager.read_meta(root)
+    if not isinstance(meta, dict):
+        return
+    host_name = meta.get("host_name")
+    if not host_name or not isinstance(host_name, str):
+        return
+    try:
+        with zipfile.ZipFile(root_zip_path, "r") as zip_ref:
+            ext_info = _scan_extension_metadata(self, zip_ref=zip_ref)
+            is_service = zip_cx_is_service(zip_ref)
+        ext_id = ext_info.get("id") or zip_path.stem
+        if is_service:
+            _resolve_and_persist_cx_port(self, ext_info, ext_id, meta, root)
+        self._rewrite_oauth_urls_in_zip(
+            root_zip_path,
+            host_name,
+            zip_path.stem.lower().replace("_", "-"),
+            root,
+            ext_id=ext_id,
+            service_host=_service_host(meta, root, ext_id, ext_info, is_service),
+        )
+    except Exception as e:
+        UI.warning(f"  ! Could not rewrite OAuth URLs in {zip_path.name}: {e}")
+
+
 def _sync_cx_artifact(
     self, zip_path, paths, overwrite=True, defer_site_initializers=False
 ):
@@ -267,6 +309,10 @@ def _sync_cx_artifact(
                 os.remove(root_zip_path)
             return
         os.remove(dest_zip)
+
+    # LDM-#2707: before the zip reaches the directory Liferay watches, or the
+    # deferred staging area, so Liferay never reads it on localhost.
+    _rewrite_oauth_for_deploy(self, zip_path, root_zip_path, paths)
 
     # LDM-#1779: ...unless it is a site initializer and the portal has not
     # booted yet, in which case it is staged for post-readiness deployment.

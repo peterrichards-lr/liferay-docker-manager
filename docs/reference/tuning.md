@@ -243,6 +243,38 @@ stays adaptive, so a value can change because of a file you are not looking at.
 Without attribution, "why is my heap this size?" means reading three config
 files and knowing the adaptive tiers.
 
+### Why Liferay logs the heap flags twice
+
+Liferay's logged JVM arguments can show two heap pairs, for example under
+`--lean`:
+
+```text
+-Xms2560m -Xmx2560m ... -Xms1536m -Xmx2048m ...
+```
+
+The first pair is the `liferay/dxp` image's built-in default. The image's
+Tomcat `bin/setenv.sh` sets `CATALINA_OPTS` with `-Xms2560m -Xmx2560m`, and the
+image build then appends `CATALINA_OPTS="${CATALINA_OPTS} ${LIFERAY_JVM_OPTS}"`
+to the same file. LDM sets the heap only through `LIFERAY_JVM_OPTS`, so its pair
+always comes second.
+
+When a flag appears more than once, the JVM uses the last one. The heap is
+therefore LDM's, and nothing is applied wrongly. The image has no setting that
+removes its default pair; only replacing the whole `setenv.sh` would (LDM-#2692).
+
+The same rule covers the image's other defaults in that line
+(`-XX:NewSize=1536m -XX:MaxNewSize=1536m -XX:MaxMetaspaceSize=768m
+-XX:MetaspaceSize=768m -XX:SurvivorRatio=7`). A flag LDM also sets is LDM's; a
+flag LDM does not set keeps the image's value. `--lean` sets no `NewSize`, so
+under it the image's `-XX:NewSize=1536m -XX:MaxNewSize=1536m` apply.
+
+To check the values the running JVM settled on, ask it directly. The Liferay
+container is named after the project, and the image ships `jcmd`:
+
+```bash
+docker exec <project> jcmd org.apache.catalina.startup.Bootstrap VM.flags
+```
+
 ### The blunt instrument
 
 `--jvm-args` still replaces everything, and is documented in
@@ -392,4 +424,4 @@ Two cautions that example illustrates:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*
+*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*

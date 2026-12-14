@@ -1289,12 +1289,25 @@ log_and_run() {
 
     if [ "$exit_code" -ne 0 ]; then
         echo "❌ ERROR: Command failed with exit code $exit_code." | tee -a "$RESULTS_FILE_TMP"
+        run_log_and_run_on_fail
         exit 1
     fi
 
     if grep -Ei "FATAL|❌|ERROR:" "$tmp_out" | grep -vEi "not found|already in sync|ℹ|>>" > /dev/null; then
         echo "❌ ERROR: Critical failure marker detected in output." | tee -a "$RESULTS_FILE_TMP"
+        run_log_and_run_on_fail
         exit 1
+    fi
+}
+
+# LDM-#2696: an optional diagnosis for the NEXT log_and_run step to run if it
+# fails, before log_and_run exits. Set it immediately before the step and clear
+# it immediately after. Best-effort: the hook's own failure is swallowed, so it
+# can never mask the step's failure or change the exit status (still 1).
+LOG_AND_RUN_ON_FAIL=""
+run_log_and_run_on_fail() {
+    if [ -n "$LOG_AND_RUN_ON_FAIL" ]; then
+        "$LOG_AND_RUN_ON_FAIL" || true
     fi
 }
 # LDM-#1327: a verification verdict must reach the REPORT, not just the console.
@@ -1401,6 +1414,26 @@ diagnose_port_holder() {
             echo "      A container in another Docker context may hold ${port};" | tee -a "$RESULTS_FILE_TMP"
             echo "      try: docker context ls, then docker ps --filter publish=${port}" | tee -a "$RESULTS_FILE_TMP"
         fi
+    fi
+}
+
+# LDM-#2696: `infra setup` failed. Its usual cause in the multi-OS verification
+# is that liferay-proxy-global cannot bind the host SSL port ("address already
+# in use"), and nothing recorded what held it. Name the holder, and list every
+# container, so the next occurrence explains itself. The port is the one
+# `infra setup` binds without --ssl-port: LDM_SSL_PORT, else 443
+# (infra-compose.yml). Hooked via LOG_AND_RUN_ON_FAIL; best-effort.
+diagnose_infra_setup_failure() {
+    local ssl_port="${LDM_SSL_PORT:-443}"
+    case "$ssl_port" in
+        ''|*[!0-9]*) ssl_port=443 ;;
+    esac
+    diagnose_port_holder "$ssl_port" || true
+    echo "🔎 docker ps -a:" | tee -a "$RESULTS_FILE_TMP"
+    if command -v docker >/dev/null 2>&1; then
+        docker ps -a 2>&1 | sed 's/^/     /' | tee -a "$RESULTS_FILE_TMP" || true
+    else
+        echo "     (docker not found on PATH)" | tee -a "$RESULTS_FILE_TMP"
     fi
 }
 
@@ -1773,7 +1806,9 @@ docker pull liferay/dxp:2026.q1.7-lts --quiet
 docker pull postgres:16.2 --quiet
 
 progress_phase 2 "Global infrastructure"
+LOG_AND_RUN_ON_FAIL=diagnose_infra_setup_failure
 log_and_run "Initializing Infrastructure" "$LDM_CMD" -y infra setup --search
+LOG_AND_RUN_ON_FAIL=""
 
 # LDM-#2244: the global infra containers are labelled as LDM's. `infra setup
 # --search` has just succeeded, so liferay-search-global is running here and

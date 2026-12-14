@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import ClassVar
 
-from ldm_core.constants import LFR_TUNNEL_IMAGE_LATEST
+from ldm_core.constants import LFR_TUNNEL_IMAGE_LATEST, LIFERAY_STOP_GRACE_SECONDS
 from ldm_core.ui import UI
 from ldm_core.utils import (
     dict_to_yaml,
@@ -1241,6 +1241,10 @@ class ComposerService:
                 "start_period": "600s",
                 "retries": 10,
             },
+            # LDM-#2697: `ldm stop` and every other compose stop/down/restart
+            # would otherwise SIGKILL Liferay after Docker's default 10 s,
+            # which can tear the OSGi state (the mechanism of LDM-#2667).
+            "stop_grace_period": f"{LIFERAY_STOP_GRACE_SECONDS}s",
             "labels": [
                 f"com.liferay.ldm.project={project_name}",
                 "com.liferay.ldm.managed=true",

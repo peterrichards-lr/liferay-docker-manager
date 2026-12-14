@@ -464,6 +464,8 @@ When a port check cannot proceed, both scripts name what holds the port
 (LDM-#1428) rather than aborting with only the port number. The output goes to
 the durable report, not just the console.
 
+If the `Initializing Infrastructure` step (`ldm -y infra setup --search`) fails, both scripts also diagnose the proxy's SSL port (`LDM_SSL_PORT`, else 443) and print `docker ps -a` before failing as before (LDM-#2696).
+
 **Two sources are queried, and both are needed.** Neither can answer the
 question alone:
 
@@ -1285,4 +1287,4 @@ table above as the CI budget** — the workflow prints its own timings from
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*
+*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*

@@ -839,6 +839,8 @@ ldm down [project] [service]      # Remove containers (and optionally -v volumes
 ldm rm [project]                  # Alias for 'down'
 ```
 
+The generated `docker-compose.yml` gives the `liferay` service a `stop_grace_period` of 180 s, so `stop`, `restart` and `down` wait up to three minutes for Liferay to shut down cleanly instead of Docker's default 10 s, after which a killed Liferay can leave its OSGi state torn (LDM-#2697); a project picks this up the next time `ldm run` writes its compose file.
+
 `start` confirms what it did and closes with a next-step hint, rather than succeeding silently (LDM-#1937):
 
 ```text
@@ -1120,4 +1122,4 @@ The following flags can be passed to almost any command:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-08* | *Last Reviewed: 2026-12-08*
+*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*

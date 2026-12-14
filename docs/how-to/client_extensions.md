@@ -119,18 +119,36 @@ reachable URL while importing the zip, and bumps `buildTimestamp` so Liferay
 re-evaluates the extension instead of reusing what a restored snapshot
 database already holds.
 
+`ldm run`, `ldm deploy <zip>` and the `ldm dev` file watcher all write the same
+addresses, and `ldm deploy` and the watcher write them before the zip reaches
+`osgi/client-extensions/`, so a running Liferay never reads it on `localhost`
+and no restart is needed
+([LDM-#2707](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2707)).
+`ldm import` rewrites too once the project has a host name. Before the first
+boot it may not have one yet, and then the next `ldm run` writes the addresses.
+
 Where each URL points depends on who calls it
 ([LDM-#2601](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2601)):
 
 | Block | Called by | `.serviceAddress` / `homePageURL` |
 |---|---|---|
 | `oAuthApplicationHeadlessServer` (a microservice) | Liferay, for object and workflow actions | the extension's container on `liferay-net`: `<project>-<LCP id>:<port>` over `http` |
-| `oAuthApplicationUserAgent` | a browser | the public host Traefik routes: `<LCP id>.<host>` |
+| `oAuthApplicationUserAgent` | a browser, and Liferay for the actions bound to it (below) | the public host Traefik routes: `<LCP id>.<host>` |
 
 Liferay calls a headless server at its `homePageURL` plus the action's path.
 Inside the Liferay container the public host resolves to Liferay itself, so the
 container address is the only one that answers there. Redirect URIs are always
-public, because the browser follows them. The public host uses the extension's
+public, because the browser follows them.
+
+Liferay also calls a user-agent application: for the object actions, workflow
+actions and validation rules bound to it, at its address plus each action's
+`resourcePath`. That address stays public for the browser, so LDM makes each
+of those actions' relative `resourcePath` absolute on the container instead:
+`/object-action` becomes `http://<project>-<LCP id>:<port>/object-action`.
+Liferay calls an absolute `resourcePath` as written. One that is already
+absolute is left as it is (LDM-#2707).
+
+The public host uses the extension's
 LCP id, not its folder name: Traefik routes `ecopulseheadlessauth.<host>`, and
 `ecopulse-headless-auth.<host>` answered 404. An address an older LDM wrote
 with the folder name is corrected on the next run.
@@ -497,4 +515,4 @@ optimistic.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-10* | *Last Reviewed: 2026-12-10*
+*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*
