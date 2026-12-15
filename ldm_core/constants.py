@@ -2,8 +2,8 @@ import os
 from pathlib import Path
 
 # --- Constants & Configuration ---
-# LDM_MAGIC_VERSION: 2.27.5
-VERSION = "2.27.5"
+# LDM_MAGIC_VERSION: 2.27.6
+VERSION = "2.27.6"
 
 # Release commit v2.11.30
 
@@ -103,6 +103,23 @@ RELEASE_ANNOUNCEMENTS = {
     # LDM-#1663: a patch needs its OWN key, or the banner shows no
     # announcements for it (LDM-#2412); `release.py --promote` refuses a
     # stable X.Y.Z (Z > 0) without one.
+    "2.27.6": [
+        (
+            "Remove modules and client extensions with 'ldm undeploy'",
+            "The reverse of 'ldm deploy': by name or --all, with --cx-only "
+            "and --modules-only to narrow it. Liferay is not restarted.",
+        ),
+        (
+            "'ldm stop' no longer kills Liferay",
+            "Liferay gets three minutes to shut down cleanly instead of "
+            "Docker's 10 seconds. Applies after the next 'ldm run'.",
+        ),
+        (
+            "Share uses your latest lfr-tunnel login",
+            "~/.lfr-tunnel/token now outranks the keyring copy; "
+            "'ldm share token' shows which source is used.",
+        ),
+    ],
     "2.27.5": [
         (
             "Restored projects no longer hang at startup",
