@@ -2037,17 +2037,27 @@ class ComposerService:
                 # configured". It therefore always gets one: the gateway the
                 # user pinned, else the one its share domain resolves to.
                 # LDM-#2536: as LFT_CLIENT_BOOTSTRAP -- region election and
-                # failover -- on an image tagged v1.52.12 or later, unless the
-                # user pinned it; as LFT_CLIENT_SERVER otherwise, `:latest`
-                # included. Exactly one: the client refuses both together.
+                # failover -- on an image known to be v1.52.12 or later, unless
+                # the user pinned it; as LFT_CLIENT_SERVER otherwise. Known
+                # means its tag, or for `:latest` the version `share start`
+                # probed (LDM-#2542). Exactly one: the client refuses both.
                 from ldm_core.handlers.share_sidecar import sidecar_gateway_env
 
                 gateway_url = pinned_url or share_service.resolve_tunnel_gateway_url(
                     share_domain
                 )
                 lfr_env.append(
-                    sidecar_gateway_env(image, gateway_url, pinned=bool(pinned_url))
+                    sidecar_gateway_env(
+                        image, gateway_url, pinned=bool(pinned_url), meta=meta
+                    )
                 )
+                # LDM-#2543: the project's own custom domain, which
+                # project_custom_domain() returns only for an image known to
+                # read it (v1.52.12+). The subdomain stays: the status lookup
+                # finds the tunnel by it, as with the native -domain.
+                sidecar_custom_domain = share_service.project_custom_domain(meta)
+                if sidecar_custom_domain:
+                    lfr_env.append(f"LFT_CLIENT_CUSTOM_DOMAIN={sidecar_custom_domain}")
 
                 from ldm_core.utils import sanitize_id
 

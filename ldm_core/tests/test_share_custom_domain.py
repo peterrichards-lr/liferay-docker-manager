@@ -239,14 +239,58 @@ class ACustomDomainIsRefusedWhereItCannotWork(_Start):
         self.start(mock_run, subdomain="demo", domain="lfr-demo.se")
         self.assertNotIn("-domain", self.argv(mock_run))
 
-    def test_the_docker_provider_is_refused(self, mock_run):
+    def test_the_docker_provider_is_refused_when_its_image_is_too_old(self, mock_run):
+        """LDM-#2543: refused for an image older than v1.52.12, before any write.
+
+        `_get_docker_installed_version` runs for real here, against the
+        recorded `docker run --rm <image> -version`.
+        """
         with self.assertRaises(SystemExit) as ctx:
             self.start(
-                mock_run, subdomain="demo", domain=CUSTOM, provider="lfr-tunnel-docker"
+                mock_run,
+                run_result=_completed(stdout="lfr-tunnel version v1.52.11"),
+                subdomain="demo",
+                domain=CUSTOM,
+                provider="lfr-tunnel-docker",
             )
         self.assertEqual(ctx.exception.code, 3)
         self.assertFalse(self.written)
-        self.assertFalse(mock_run.called)
+        # Only the version probe ran: nothing was composed or started.
+        (probe,) = [c.args[0] for c in mock_run.call_args_list]
+        self.assertEqual(probe[-1], "-version")
+
+    def test_the_docker_provider_is_refused_when_its_version_is_unknown(self, mock_run):
+        with self.assertRaises(SystemExit) as ctx:
+            self.start(
+                mock_run,
+                run_result=_completed(stdout=""),
+                subdomain="demo",
+                domain=CUSTOM,
+                provider="lfr-tunnel-docker",
+            )
+        self.assertEqual(ctx.exception.code, 3)
+        self.assertFalse(self.written)
+
+    def test_the_docker_provider_is_accepted_when_its_image_is_new_enough(
+        self, mock_run
+    ):
+        """LDM-#2543: v1.52.12+ gets the domain, recorded with the probed version."""
+        self.mock_manager.runtime = MagicMock()
+        with patch("ldm_core.utils.get_compose_cmd", return_value=["docker-compose"]):
+            self.start(
+                mock_run,
+                run_result=_completed(stdout="lfr-tunnel version v1.52.19"),
+                subdomain="demo",
+                domain=CUSTOM,
+                provider="lfr-tunnel-docker",
+            )
+        self.assertEqual(self.written.get("share_custom_domain"), CUSTOM)
+        self.assertEqual(self.written.get("share_image_version"), "1.52.19")
+        # Probed once, then reused for the compatibility check.
+        probes = [
+            c.args[0] for c in mock_run.call_args_list if c.args[0][-1] == "-version"
+        ]
+        self.assertEqual(len(probes), 1)
 
 
 @patch.dict(os.environ, {}, clear=True)

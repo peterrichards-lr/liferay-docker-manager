@@ -17,9 +17,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ldm_core.constants import LFR_TUNNEL_IMAGE
+from ldm_core.constants import LFR_TUNNEL_IMAGE, LFR_TUNNEL_IMAGE_LATEST
 from ldm_core.handlers.composer import ComposerService
-from ldm_core.handlers.share_sidecar import image_tag_version
+from ldm_core.handlers.share_sidecar import (
+    image_tag_version,
+    record_probed_image_version,
+)
 from ldm_core.tests.test_share_tunnel_audit import _SidecarManager
 
 GATEWAY = "https://tunnel.lfr-demo.se"
@@ -104,6 +107,92 @@ class TheSidecarGatewayVariableFollowsTheImageTag(unittest.TestCase):
             self.env(f"{LFR_TUNNEL_IMAGE}:v1.52.12"),
             "LFT_CLIENT_SERVER=https://tunnel.example",
         )
+
+
+class LatestIsResolvedByTheProbedVersion(TheSidecarGatewayVariableFollowsTheImageTag):
+    """LDM-#2542: `share start` probes the image; the composer uses the answer.
+
+    The meta keys are the ones `record_probed_image_version` writes, so the
+    seam between the probe and the compose file is the meta, as in production.
+    """
+
+    def probed(self, version, image=LFR_TUNNEL_IMAGE_LATEST):
+        meta: dict = {}
+        record_probed_image_version(meta, image, version)
+        return meta
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_latest_probed_as_new_enough_gets_bootstrap(self):
+        self.assertEqual(
+            self.env(None, **self.probed("1.52.19")),
+            f"LFT_CLIENT_BOOTSTRAP={GATEWAY}",
+        )
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_latest_probed_as_too_old_keeps_server(self):
+        self.assertEqual(
+            self.env(None, **self.probed("1.52.11")), f"LFT_CLIENT_SERVER={GATEWAY}"
+        )
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_a_probe_of_another_image_does_not_count(self):
+        meta = self.probed("1.52.19", image="mirror.example/lfr-tunnel:latest")
+        self.assertEqual(self.env(None, **meta), f"LFT_CLIENT_SERVER={GATEWAY}")
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_a_failed_probe_forgets_an_earlier_one(self):
+        meta = self.probed("1.52.19")
+        record_probed_image_version(meta, LFR_TUNNEL_IMAGE_LATEST, None)
+        self.assertEqual(self.env(None, **meta), f"LFT_CLIENT_SERVER={GATEWAY}")
+
+
+class TheSidecarRequestsTheProjectsCustomDomain(unittest.TestCase):
+    """LDM-#2543: LFT_CLIENT_CUSTOM_DOMAIN only on an image known to read it."""
+
+    CUSTOM = "dev.solaramoto.com"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.manager = _SidecarManager(self.root)
+        self.manager.args.share_image = None
+        self.composer = ComposerService(self.manager)
+
+    def environment(self, version):
+        meta = {
+            "share": "true",
+            "share_provider": "lfr-tunnel-docker",
+            "share_domain": self.CUSTOM,
+            "share_custom_domain": self.CUSTOM,
+        }
+        record_probed_image_version(meta, LFR_TUNNEL_IMAGE_LATEST, version)
+        with (
+            patch("ldm_core.handlers.composer.UI"),
+            patch("ldm_core.handlers.share.UI"),
+        ):
+            svc = self.composer._build_lfr_tunnel_service(
+                {"root": self.root}, meta, "proj"
+            )
+        return svc["environment"]
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_a_new_enough_image_is_given_the_domain(self):
+        self.assertIn(
+            f"LFT_CLIENT_CUSTOM_DOMAIN={self.CUSTOM}", self.environment("1.52.19")
+        )
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_an_older_or_unknown_image_is_not(self):
+        for version in ("1.52.11", None):
+            with self.subTest(version=version):
+                self.assertFalse(
+                    [
+                        e
+                        for e in self.environment(version)
+                        if e.startswith("LFT_CLIENT_CUSTOM_DOMAIN=")
+                    ]
+                )
 
 
 class TheTagIsReadCarefully(unittest.TestCase):
