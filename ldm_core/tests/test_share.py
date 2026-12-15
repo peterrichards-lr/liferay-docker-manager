@@ -507,7 +507,7 @@ class TestShareService(unittest.TestCase):
 
         self.service.cmd_stop(project_id="myproj")
 
-        mock_run.assert_called_once_with(
+        mock_run.assert_any_call(
             ["docker-compose", "rm", "-fs", "lfr-tunnel"],
             cwd="/fake/myproj",
             capture_output=True,

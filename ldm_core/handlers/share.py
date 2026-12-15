@@ -19,6 +19,10 @@ from ldm_core.handlers.share_custom_domain import (
     is_loopback_host_name,
     projects_claiming_domain,
 )
+from ldm_core.handlers.share_sidecar import (
+    image_version,
+    record_probed_image_version,
+)
 from ldm_core.handlers.tunnel_client_path import (
     install_command as tunnel_install_command,
 )
@@ -52,6 +56,32 @@ LDM_TUNNEL_HOOK_EVENTS = (
     "started",
 )
 LDM_TUNNEL_HOOK_COMMAND = "ldm tunnel-event"
+
+
+#: LDM-#2553: `lfr-tunnel check-subdomain` exits 3 for "free, but reserve it
+#: first, or your quota is full" from this release; earlier ones exited 0.
+MIN_CHECK_SUBDOMAIN_CLIENT_VERSION = "1.52.13"
+CHECK_SUBDOMAIN_NOT_YET_USABLE = 3
+
+#: LDM-#2600: how long `docker compose up -d lfr-tunnel` may take, pull included.
+SIDECAR_UP_TIMEOUT_SECONDS = 300
+
+
+def native_client_spawn_options(platform_name=None):
+    """Extra `subprocess` options for starting the native client (LDM-#2554).
+
+    On Windows the `-background` tunnel stayed attached to the console LDM ran
+    in, so closing that terminal sent it CTRL_CLOSE_EVENT and ended the share
+    (lfr-tunnel #2610). Started detached, with no console of its own to
+    inherit, it outlives the terminal. Output capture is unaffected: stdout
+    and stderr are still pipes. Elsewhere, nothing changes.
+    """
+    if (platform_name or os.name) != "nt":
+        return {}
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(
+        subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
+    )
+    return {"creationflags": flags}
 
 
 def lfr_tunnel_hook_paths():
@@ -1490,20 +1520,34 @@ class ShareService:
         stored = (project_meta or {}).get(CUSTOM_DOMAIN_META_KEY)
         return bool(stored) and share_host_from_url(stored) == domain
 
+    def _sidecar_image(self, project_meta=None):
+        """The lfr-tunnel-docker image a share of this project uses."""
+        args = getattr(self.manager, "args", None)
+        image = getattr(args, "share_image", None)
+        if isinstance(image, str) and image:
+            return image
+        return (project_meta or {}).get("share_image") or LFR_TUNNEL_IMAGE_LATEST
+
     def project_custom_domain(self, project_meta=None):
         """The custom domain this project's share requests, or None (LDM-#2503).
 
         For callers that compose rather than start a tunnel -- the composer
         pins Liferay's `web.server.host` with it. A flag on this invocation
-        wins, then the project's `share_custom_domain`. Native provider only:
-        the Docker sidecar does not request custom domains (see `cmd_start`).
+        wins, then the project's `share_custom_domain`. The Docker sidecar
+        requests one only when its image is known to be new enough
+        (LDM-#2543): by its tag, or by the version `share start` probed.
         """
         meta = project_meta or {}
         args = getattr(self.manager, "args", None)
         provider = getattr(args, "share_provider", None)
         if not isinstance(provider, str) or not provider:
             provider = meta.get("share_provider") or "lfr-tunnel"
-        if provider != "lfr-tunnel":
+        if provider == "lfr-tunnel-docker":
+            if not client_supports_custom_domain(
+                image_version(self._sidecar_image(meta), meta)
+            ):
+                return None
+        elif provider != "lfr-tunnel":
             return None
         for attr in ("share_domain", "domain"):
             value = getattr(args, attr, None)
@@ -1962,27 +2006,36 @@ class ShareService:
         custom_domain = (
             share_domain if self.is_custom_share_domain(share_domain) else None
         )
-        if custom_domain and provider == "lfr-tunnel-docker":
-            # The image reads LFT_CLIENT_CUSTOM_DOMAIN, but the sidecar is not
-            # a `-background` start: a refusal is a container exit rather than
-            # the exit 1 and gateway line LDM reports below, and its client
-            # version cannot be known when the compose file is written for an
-            # unpinned `:latest`. Refused before anything is written or started.
-            # Supporting it there is LDM-#2543.
-            UI.die(
-                f"Custom domain '{custom_domain}' is not supported with the "
-                "lfr-tunnel-docker provider.",
-                details=(
-                    "A custom domain is served by one tunnel at a time, and LDM "
-                    "requests it only with the native lfr-tunnel client."
-                ),
-                tip=(
-                    "Share with the native client:\n"
-                    f"    ldm share start --provider lfr-tunnel --domain {custom_domain}\n"
-                    "or use the standard gateway with --domain default."
-                ),
-                exit_code=3,
+        # LDM-#2543: the sidecar's image is probed once, here, when it matters
+        # before anything is written; the sidecar branch below reuses it.
+        sidecar_version = None
+        if custom_domain and provider == "lfr-tunnel-docker" and not dry_run:
+            sidecar_image = image or self._sidecar_image(project_meta)
+            sidecar_version = self._get_docker_installed_version(
+                sidecar_image, project_meta.get("target")
             )
+            # The image reads LFT_CLIENT_CUSTOM_DOMAIN from v1.52.12, the same
+            # release as the native client's -domain. An unknown version is
+            # refused, before anything is written or started: an older image
+            # ignores the variable and would serve the gateway's address.
+            if not client_supports_custom_domain(sidecar_version):
+                found = f"v{sidecar_version}" if sidecar_version else "unknown"
+                UI.die(
+                    f"Custom domain '{custom_domain}' needs lfr-tunnel "
+                    f"v{MIN_CUSTOM_DOMAIN_CLIENT_VERSION} or later "
+                    f"(image {sidecar_image}: {found}).",
+                    details=(
+                        "An older image ignores the custom domain and would "
+                        "share the project on the gateway's address instead."
+                    ),
+                    tip=(
+                        "Pull the current image and share again:\n"
+                        f"    docker pull {LFR_TUNNEL_IMAGE_LATEST}\n"
+                        "or share with the native client:\n"
+                        f"    ldm share start --provider lfr-tunnel --domain {custom_domain}"
+                    ),
+                    exit_code=3,
+                )
         # LDM-#2567: the native client dials a port on THIS machine, and an SSL
         # project publishes none -- the composer binds Liferay's port only for
         # `localhost` or without SSL, and serves the rest through the proxy
@@ -2023,6 +2076,7 @@ class ShareService:
         # which meant the one path that could have been exercised in CI
         # was the one path that could not.
         bin_path = "lfr-tunnel"
+        installed_ver = None
         if provider == "lfr-tunnel" and not dry_run:
             bin_path = self._ensure_binary()
             installed_ver = self._get_installed_version(bin_path)
@@ -2052,10 +2106,13 @@ class ShareService:
         # LDM-#2569: what the project held before this share, restored if the
         # tunnel does not come up. A refused custom domain stayed in meta and
         # was requested again by the next share of the same project.
+        # LDM-#2543: a sidecar share of a custom domain too, so a refused
+        # domain is not requested again by the next `ldm run`.
+        restores_meta = provider == "lfr-tunnel" or (
+            provider == "lfr-tunnel-docker" and bool(custom_domain)
+        )
         meta_before_share = (
-            dict(project_meta)
-            if root and provider == "lfr-tunnel" and not dry_run
-            else None
+            dict(project_meta) if root and restores_meta and not dry_run else None
         )
         if root and share_domain and not dry_run:
             project_meta["share_domain"] = share_domain
@@ -2199,11 +2256,23 @@ class ShareService:
 
             self._register_tunnel_hooks_once()
 
+            # LDM-#2553: an unreserved name is refused by the gateway with a
+            # 403 only after the client has started and failed. Asked first.
+            if subdomain and not custom_domain:
+                self._refuse_unreserved_subdomain(
+                    bin_path, installed_ver, subdomain, env, meta_before_share, root
+                )
+
             try:
                 UI.detail("Starting lfr-tunnel in the background...")
                 try:
                     res = subprocess.run(
-                        cmd, env=env, capture_output=True, text=True, check=False
+                        cmd,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        **native_client_spawn_options(),
                     )
                     if res.returncode == 0:
                         success, err_msg = self._poll_tunnel_health(
@@ -2388,12 +2457,16 @@ class ShareService:
             )
             target_name = project_meta.get("target")
             docker_prefix = DockerService.get_docker_cmd_prefix(target_name)
-            installed_ver = self._get_docker_installed_version(
+            installed_ver = sidecar_version or self._get_docker_installed_version(
                 docker_image, target_name
             )
             self._verify_compatibility(
                 [*docker_prefix, "run", "--rm", docker_image], installed_ver
             )
+            # LDM-#2542: recorded with the image it came from, so the compose
+            # file written next can give an unpinned `:latest` that reads it
+            # LFT_CLIENT_BOOTSTRAP (failover) rather than LFT_CLIENT_SERVER.
+            record_probed_image_version(project_meta, docker_image, installed_ver)
 
             self.manager.write_meta(root, project_meta)
 
@@ -2431,14 +2504,47 @@ class ShareService:
             compose_env = child_process_environment()
             if token:
                 compose_env["LFT_CLIENT_TOKEN"] = token
-            res = subprocess.run(
-                [*compose_base, "up", "-d", "lfr-tunnel"],
-                cwd=str(root),
-                env=compose_env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            # LDM-#2600: this call sat for over ten minutes with no container
+            # created and nothing reported. Its stdin was inherited, so a hidden
+            # compose prompt could wait for ever; and there was no limit.
+            try:
+                res = subprocess.run(
+                    [*compose_base, "up", "-d", "lfr-tunnel"],
+                    cwd=str(root),
+                    env=compose_env,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=SIDECAR_UP_TIMEOUT_SECONDS,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired as e:
+                partial = e.stderr or e.stdout or ""
+                if isinstance(partial, bytes):
+                    partial = partial.decode(errors="replace")
+                self._restore_meta_after_failed_share(root, meta_before_share)
+                UI.die(
+                    "Starting the tunnel container did not finish within "
+                    f"{SIDECAR_UP_TIMEOUT_SECONDS} seconds.",
+                    details=(
+                        f"'{' '.join(compose_base)} up -d lfr-tunnel' was still "
+                        "running, so it was stopped. It pulls "
+                        f"{docker_image} first (pull_policy: always), then "
+                        "creates the container."
+                        + (
+                            f"\nLast output:\n{partial.strip()}"
+                            if partial.strip()
+                            else ""
+                        )
+                    ),
+                    tip=(
+                        "Check Docker can pull the image:\n"
+                        f"    docker pull {docker_image}\n"
+                        "then share again. To see Compose's own output, run in "
+                        f"the project folder:\n    {' '.join(compose_base)} up lfr-tunnel"
+                    ),
+                    exit_code=3,
+                )
             if res.returncode == 0:
                 container_name = (
                     project_meta.get("tunnel_container_name")
@@ -2449,6 +2555,8 @@ class ShareService:
                     container_name=container_name,
                     domain=share_domain,
                     target_name=target_name,
+                    custom_domain=custom_domain,
+                    other_claimants=other_claimants,
                 )
                 if success:
                     UI.success("Tunnel container started in the background.")
@@ -2485,6 +2593,7 @@ class ShareService:
                         )
                     except Exception:
                         pass
+                    self._restore_meta_after_failed_share(root, meta_before_share)
                     UI.die("Unable to establish tunnel connection.", exit_code=3)
             else:
                 UI.error(f"Failed to start tunnel container (Exit {res.returncode})")
@@ -2493,6 +2602,7 @@ class ShareService:
                 # LDM-#1548: project_meta["share"] was written before the boot,
                 # so exiting 0 here left the meta claiming a tunnel that does
                 # not exist.
+                self._restore_meta_after_failed_share(root, meta_before_share)
                 UI.die("Tunnel container failed to start.", exit_code=3)
 
         elif provider == "ngrok":
@@ -2823,6 +2933,70 @@ class ShareService:
             except Exception as e:
                 UI.die(f"Process invocation error: {e}")
 
+    def _refuse_unreserved_subdomain(
+        self, bin_path, installed_ver, subdomain, env, meta_before_share, root
+    ):
+        """Refuse a subdomain the gateway says must be reserved first (LDM-#2553).
+
+        `lfr-tunnel check-subdomain` exits 3 when the name is free but this
+        user cannot connect with it yet: it must be reserved in the portal, or
+        the reservation quota is full. Only exit 3 refuses. Exit 1 (taken)
+        can be this project's own running tunnel, and 2 is an unknown answer,
+        so both leave the start to report what happens, as before. Clients
+        older than v1.52.13 exit 0 for that case, so they are not asked.
+        """
+        if not installed_ver or version_to_tuple(installed_ver) < version_to_tuple(
+            MIN_CHECK_SUBDOMAIN_CLIENT_VERSION
+        ):
+            return
+        try:
+            res = subprocess.run(
+                [str(bin_path), "check-subdomain", subdomain],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+        except Exception as e:
+            UI.debug(f"check-subdomain did not run: {e}")
+            return
+        if res.returncode != CHECK_SUBDOMAIN_NOT_YET_USABLE:
+            return
+        self._restore_meta_after_failed_share(root, meta_before_share)
+        UI.die(
+            f"Subdomain '{subdomain}' must be reserved before you can share on it.",
+            details=(res.stdout or res.stderr or "").strip() or None,
+            tip=(
+                f"Reserve '{subdomain}' in the tunnel portal "
+                f"({self._tunnel_portal_urls_text()}), or share on one you "
+                "have reserved:\n    ldm share start --subdomain <name>"
+            ),
+            exit_code=3,
+        )
+
+    def _tunnel_container_exists(self, project_meta, project_id):
+        """True or False when Docker can say whether the sidecar exists, else None."""
+        base = project_meta.get("container_name") or project_id
+        name = project_meta.get("tunnel_container_name") or f"{base}-lfr-tunnel"
+        try:
+            prefix = DockerService.get_docker_cmd_prefix(project_meta.get("target"))
+            res = subprocess.run(
+                [*prefix, "container", "inspect", "-f", "{{.Id}}", name],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+        except Exception:
+            return None
+        if res.returncode == 0:
+            return True
+        if "no such" in (res.stderr or "").lower():
+            return False
+        return None
+
     def cmd_stop(self, project_id=None):  # noqa: C901, PLR0912, PLR0915
         """Terminates the active sharing tunnel."""
         root = self.manager.detect_project_path(project_id)
@@ -2897,6 +3071,9 @@ class ShareService:
                 UI.success("Tunnel container stopped and removed.")
                 return
 
+            # LDM-#2600: said "stopped and removed" whether or not a tunnel
+            # container existed, which hid a share that never started.
+            existed = self._tunnel_container_exists(project_meta, project_id)
             UI.detail("Stopping lfr-tunnel container...")
             res = subprocess.run(
                 [*compose_base, "rm", "-fs", "lfr-tunnel"],
@@ -2906,7 +3083,13 @@ class ShareService:
                 check=False,
             )
             if res.returncode == 0:
-                UI.success("Tunnel container stopped and removed.")
+                if existed is False:
+                    UI.info(
+                        "No tunnel container was running. Sharing is now off "
+                        "for this project."
+                    )
+                else:
+                    UI.success("Tunnel container stopped and removed.")
                 self._sync_gui_state("stop", project_id)
             else:
                 UI.error(f"Failed to stop tunnel container (Exit {res.returncode})")
@@ -3263,9 +3446,21 @@ class ShareService:
                     )
                     logs_str = (log_res.stdout or "") + (log_res.stderr or "")
                     dns_reason = self._diagnose_dns_failure(logs_str, domain)
+                    # LDM-#2543: the sidecar's refusal of a custom domain is a
+                    # container exit, so it is read from the container's log
+                    # with the same classifier the native start uses. Before
+                    # the subdomain-conflict branch, which "already taken"
+                    # would otherwise match and blame the wrong name.
+                    refusal = (
+                        custom_domain_refusal(logs_str, custom_domain, other_claimants)
+                        if custom_domain
+                        else None
+                    )
 
                     if dns_reason:
                         error_reason = dns_reason
+                    elif refusal:
+                        error_reason = refusal.as_reason()
                     elif "unauthorized" in logs_str.lower() or "401" in logs_str:
                         error_reason = self._auth_failure_reason()
                     elif (

@@ -69,8 +69,18 @@ Runs the exact same `lfr-tunnel` client, but completely isolated as a service si
   `LFT_CLIENT_TOKEN` exported in your shell.
 - **Gateway**: not pinned, so the client elects the nearest gateway and fails
   over -- the same rule as the native client (see *Pinning a gateway* below).
-  The address `share start` prints is the one the sidecar registered in the
-  region it elected, read from the sidecar itself (LDM-#2570).
+  That needs an image of v1.52.12 or later, which reads `LFT_CLIENT_BOOTSTRAP`.
+  For `:latest`, whose release the tag does not say, `share start` asks the
+  image (`docker run --rm <image> -version`) before writing the compose file
+  and records the answer in the project. An older image, or one whose version
+  cannot be read, is given `LFT_CLIENT_SERVER` instead, which works on every
+  image but pins it (LDM-#2542). The address `share start` prints is the one
+  the sidecar registered in the region it elected, read from the sidecar
+  itself (LDM-#2570).
+- **Start and stop**: `share start` gives `docker compose up` five minutes,
+  pull included, and stops it with a message naming what it was waiting for
+  instead of waiting for ever. `share stop` says when there was no tunnel
+  container to remove (LDM-#2600).
 
 #### Conceptual Flow
 
@@ -180,6 +190,18 @@ ldm share start [project] --provider lfr-tunnel --subdomain my-subdomain --ports
     target port 8080 is not responsive", and LDM stopped a working tunnel.
   - Later releases check every port. A secondary port that is still starting,
     such as a client extension, is now a warning naming it, not a failed share.
+
+- **A name that must be reserved is refused before the client starts.** With
+  lfr-tunnel v1.52.13 or later, LDM first runs `lfr-tunnel check-subdomain
+  <name>`. When the name is free but must be reserved in the portal first, or
+  your reservation quota is full, it stops there and says so, instead of
+  starting the client and reporting the gateway's 403. A name that is taken
+  (perhaps by this project's own running tunnel) or an answer that does not
+  come leaves the start to report as before (LDM-#2553).
+
+- **On Windows the tunnel outlives the terminal.** The client is started
+  detached from LDM's console, so closing the terminal no longer ends the
+  share (LDM-#2554).
 
 - The client is started with `-preserve-host`, so Liferay sees the public
   host name. Without it, Liferay saw `127.0.0.1` and sent sign-in redirects
@@ -291,11 +313,12 @@ Requirements:
   health check would stop a working tunnel -- what happened in v2.26.16-pre.1.
   LDM refuses a custom domain on an older client, before writing anything to
   the project, and tells you to run `lfr-tunnel -upgrade`.
-- **The native `lfr-tunnel` provider.** `lfr-tunnel-docker` refuses a custom
-  domain: the sidecar's refusals arrive as a container exit rather than the
-  explained exit above, and an unpinned `:latest` image's version cannot be
-  checked when its compose file is written. Custom domains on the sidecar are
-  tracked in LDM-#2543.
+- **On `lfr-tunnel-docker`, an image of v1.52.12 or later** (LDM-#2543). LDM
+  asks the image its version before writing anything, and refuses an older
+  one, or one whose version it cannot read: an older image ignores
+  `LFT_CLIENT_CUSTOM_DOMAIN` and would share on the gateway's address instead.
+  The sidecar's refusals arrive as a container exit, so LDM reads them from the
+  container's log and explains them as above.
 
 ### Asking for the standard gateway
 
@@ -910,4 +933,4 @@ If you are running the `lfr-tunnel` Go executable directly or writing custom scr
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*
+*Last Updated: 2026-12-15* | *Last Reviewed: 2026-12-15*
