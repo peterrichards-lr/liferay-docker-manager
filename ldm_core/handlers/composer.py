@@ -253,15 +253,23 @@ class ComposerService:
     # added later without breaking absolutes -- doing it the other way round
     # could not.
     #
-    # `new_size: None` means "omit the flag", which is what lean did by
-    # returning a string without it.
+    # `new_size_mb: None` means "omit the flag". That is not "no young
+    # generation size": the image's setenv.sh then decides (LDM-#2711).
     TUNING_PROFILES: ClassVar[dict] = {
         "lean": {
             # Optimized for 7GB GitHub Runners (2GB heap)
             "heap_min_mb": 1536,
             "heap_max_mb": 2048,
             "metaspace": "512m",
-            "new_size_mb": None,
+            # LDM-#2711: explicit, NOT None. Omitting the flag left the
+            # liferay/dxp image's own `-XX:NewSize=1536m -XX:MaxNewSize=1536m`
+            # in force, which pinned the young generation at the whole
+            # 1536 MB initial heap. Measured on 2026.q1.15-lts: the old
+            # generation was 476 MB and 99.9% full straight after boot, with
+            # no room to grow. 675 is the adaptive path's own rule for a
+            # 2 GB heap (a third, `max(512, ...)`); it gave 822 MB of old
+            # generation, 58% used, with the same boot time and GC time.
+            "new_size_mb": 675,
             # LDM-#2669: no `tiered_stop_at_level`. It cut the code cache to
             # 48 MB, and in CI (where lean is implicit) site initializers then
             # aborted silently after "CodeCache is full". Without it, ten
