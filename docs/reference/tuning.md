@@ -218,8 +218,14 @@ were ignored without a word.
 anything it does not mention adaptive:
 
 ```text
-lean: heap_min 1536m, heap_max 2048m, metaspace 512m, no NewSize
+lean: heap_min 1536m, heap_max 2048m, metaspace 512m, NewSize 675m
 ```
+
+The `NewSize` is a third of the heap, the same rule the adaptive sizing uses.
+Before LDM-#2711 lean set none, so the image's 1536 MB young generation applied
+(see below): the old generation was left at about 476 MB and was 99.9% full
+straight after boot. With 675 MB it is about 822 MB and 58% used, and boot time
+and GC time measured the same.
 
 It is also applied implicitly when `GITHUB_ACTIONS=true`.
 
@@ -265,8 +271,11 @@ removes its default pair; only replacing the whole `setenv.sh` would (LDM-#2692)
 The same rule covers the image's other defaults in that line
 (`-XX:NewSize=1536m -XX:MaxNewSize=1536m -XX:MaxMetaspaceSize=768m
 -XX:MetaspaceSize=768m -XX:SurvivorRatio=7`). A flag LDM also sets is LDM's; a
-flag LDM does not set keeps the image's value. `--lean` sets no `NewSize`, so
-under it the image's `-XX:NewSize=1536m -XX:MaxNewSize=1536m` apply.
+flag LDM does not set keeps the image's value. LDM sets `NewSize` and
+`MaxNewSize` under `--lean` and the adaptive sizing alike (LDM-#2711), so the
+image's 1536 MB young generation applies only in the fallback LDM uses when it
+cannot read the host's memory (a 4 to 12 GB heap, where 1536 MB is reasonable).
+`-XX:SurvivorRatio=7` is always the image's.
 
 To check the values the running JVM settled on, ask it directly. The Liferay
 container is named after the project, and the image ships `jcmd`:
@@ -424,4 +433,4 @@ Two cautions that example illustrates:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*
+*Last Updated: 2026-12-15* | *Last Reviewed: 2026-12-15*

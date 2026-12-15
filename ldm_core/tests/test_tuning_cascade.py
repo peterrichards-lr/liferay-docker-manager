@@ -36,11 +36,17 @@ from ldm_core.handlers.composer import ComposerService
 # In CI, where lean is implicit, the 48MB cache filled during heavy first boots
 # and site initializers aborted silently; ten ldm-cx-samples boots without it
 # ran clean and about three times faster.
+#
+# UPDATED DELIBERATELY for LDM-#2711: the `lean=True` rows gained
+# `-XX:NewSize=675m -XX:MaxNewSize=675m`. Without them the image's 1536 MB young
+# generation applied under lean's 2 GB heap, and the old generation was 99.9%
+# full after boot. Alternating warm boots at 1536 and 675-680 MB measured the
+# same boot time; only the old-generation headroom differed.
 GOLDEN = """
 4|Darwin|False|-Xms1024m -Xmx2048m -XX:MaxMetaspaceSize=384m -XX:MetaspaceSize=384m -XX:NewSize=675m -XX:MaxNewSize=675m
-4|Darwin|True|-Xms1536m -Xmx2048m -XX:MaxMetaspaceSize=512m -XX:MetaspaceSize=512m
+4|Darwin|True|-Xms1536m -Xmx2048m -XX:MaxMetaspaceSize=512m -XX:MetaspaceSize=512m -XX:NewSize=675m -XX:MaxNewSize=675m
 4|Linux|False|-Xms1024m -Xmx2048m -XX:MaxMetaspaceSize=384m -XX:MetaspaceSize=384m -XX:NewSize=675m -XX:MaxNewSize=675m
-4|Linux|True|-Xms1536m -Xmx2048m -XX:MaxMetaspaceSize=512m -XX:MetaspaceSize=512m
+4|Linux|True|-Xms1536m -Xmx2048m -XX:MaxMetaspaceSize=512m -XX:MetaspaceSize=512m -XX:NewSize=675m -XX:MaxNewSize=675m
 """.strip()
 
 
