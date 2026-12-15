@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.6-pre.1] - 2026-12-15
+
+### Added
+
+- **`ldm undeploy` takes modules and client extensions out of a project** (LDM-#2654). It is the reverse of `ldm deploy`: name a module (by file name, name without version, or Bundle-SymbolicName) or a client extension (by folder name or LCP.json id), or pass `--all`. By default it considers both kinds; `--cx-only` and `--modules-only` narrow it. For a client extension it deletes the deployed zip, so Liferay undeploys it and removes its OAuth application, then the sources `ldm run` would rebuild it from, and stops and removes its container. `--remove-image` also removes the extension's image. Liferay is not restarted. LDM's own workaround bundles are never undeployed. `--dry-run` shows what would be removed.
+- **`ldm share token` shows where the tunnel token comes from** (LDM-#2705). `ldm share token --reset` removes the copies LDM stored in the OS keyring and `~/.ldmrc`, and leaves `~/.lfr-tunnel/token` to `lfr-tunnel login`.
+
+### Changed
+
+- **`ldm stop` gives Liferay three minutes to shut down** (LDM-#2697). Docker's default of 10 seconds is shorter than a clean Liferay shutdown, which takes about 18 seconds, so every `ldm stop` killed Liferay (exit code 137) part-way through writing its OSGi state. The Liferay service now has a 180-second stop grace period. Existing projects pick it up on their next `ldm run`.
+- **A client extension service restarts if it fails** (LDM-#2594). A service that crashes at start-up, for example because Liferay was not ready yet, is restarted up to three times instead of staying down. An extension killed for running out of memory is still reported (LDM-#2676).
+- **The tunnel token from `lfr-tunnel login` takes priority** (LDM-#2705). `ldm share` now reads `~/.lfr-tunnel/token` before the copy in the OS keyring, and refreshes the keyring from it, so logging in again replaces a stale token. `LFT_CLIENT_TOKEN` still comes first.
+
+### Fixed
+
+- **`ldm deploy` writes the OAuth addresses of a client extension** (LDM-#2707). Only `ldm run` rewrote them, so an OAuth extension deployed to a running project kept `http://localhost` addresses until the next run. Liferay can also now reach the actions bound to a user-agent application: their resource paths point at the extension's container.
+- **A rejected tunnel token says where it came from** (LDM-#2706). A 401 now names the source LDM used (the environment, `~/.lfr-tunnel/token`, the OS keyring or `~/.ldmrc`) instead of always pointing at `LFT_CLIENT_TOKEN`.
+- **Tunnel-event hooks run on Windows** (LDM-#2708). The tunnel client inherited the LDM binary's own runtime environment, so every hook it started failed to load `python313.dll`. The client, and the dashboard's background processes, now start with a clean environment.
+
+### Documentation
+
+- **Why Liferay logs the heap flags twice** (LDM-#2692). The first pair is the Liferay image's default and the second is LDM's; the JVM uses the last, so the heap is LDM's. See *Tuning*.
+
 ## [v2.27.5] - 2026-12-14
 
 ### Changed
