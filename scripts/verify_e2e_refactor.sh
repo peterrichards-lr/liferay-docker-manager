@@ -2229,6 +2229,13 @@ verify_portless_redirect_rewrite() {
     local cx_src="${work_dir}/${project_name}-cx-src/${cx_name}"
     local deployed="${proj_dir}/osgi/client-extensions/${cx_name}.zip"
     local fail=""
+    local deploy_redirects=""
+    local read_redirects="
+import sys, zipfile
+text = zipfile.ZipFile(sys.argv[1]).read('client-extension.yaml').decode()
+print('\n'.join(l.strip().lstrip('-').strip() for l in text.splitlines()
+                 if '/o/oauth2/redirect' in l))
+"
 
     rm -rf "$proj_dir" "${work_dir:?}/${project_name}-cx-src"
     mkdir -p "$proj_dir" "$cx_src"
@@ -2254,18 +2261,18 @@ shutil.make_archive(sys.argv[1], 'zip', sys.argv[2])
         fail="'ldm run --no-up' failed on the throwaway project"
     elif ! (cd "$proj_dir" && "$ldm_cmd" -y deploy . "${cx_name}.zip" >/dev/null 2>&1); then
         fail="'ldm deploy' refused the fixture"
+    # LDM-#2707: read the zip BEFORE the second run. `ldm deploy` itself must
+    # write the addresses; the run below rewrites them too, so a read after it
+    # cannot tell a deploy that skipped the rewrite from one that did it.
+    elif ! deploy_redirects=$("$VENV_PYTHON" -c "$read_redirects" "$deployed" 2>&1); then
+        fail="could not read ${deployed} after the deploy: ${deploy_redirects}"
     elif ! (cd "$proj_dir" && "$ldm_cmd" -y run . --no-up --no-seed >/dev/null 2>&1); then
         fail="'ldm run --no-up' failed after the deploy"
     fi
 
     local redirects=""
     if [ -z "$fail" ]; then
-        redirects=$("$VENV_PYTHON" -c "
-import sys, zipfile
-text = zipfile.ZipFile(sys.argv[1]).read('client-extension.yaml').decode()
-print('\n'.join(l.strip().lstrip('-').strip() for l in text.splitlines()
-                 if '/o/oauth2/redirect' in l))
-" "$deployed" 2>&1) || fail="could not read ${deployed}: ${redirects}"
+        redirects=$("$VENV_PYTHON" -c "$read_redirects" "$deployed" 2>&1) || fail="could not read ${deployed}: ${redirects}"
     fi
 
     (cd "$work_dir" && "$ldm_cmd" -y rm "$project_name" --delete >/dev/null 2>&1) || true
@@ -2279,7 +2286,11 @@ print('\n'.join(l.strip().lstrip('-').strip() for l in text.splitlines()
         echo "❌ ERROR: the portless OAuth redirect was not rewritten -- deployed value(s): ${redirects:-<none>} (LDM-#2175)."
         return 1
     fi
-    echo "✅ Portless OAuth redirect rewritten on deploy: http://localhost/o/oauth2/redirect -> ${redirects} (LDM-#2175)."
+    if ! printf '%s\n' "$deploy_redirects" | grep -qE '^http://localhost:[0-9]+/o/oauth2/redirect$'; then
+        echo "❌ ERROR: 'ldm deploy' did not rewrite the OAuth redirect; only the next 'ldm run' did -- value(s) after the deploy: ${deploy_redirects:-<none>} (LDM-#2707)."
+        return 1
+    fi
+    echo "✅ Portless OAuth redirect rewritten on deploy: http://localhost/o/oauth2/redirect -> ${redirects} (LDM-#2175, LDM-#2707)."
 }
 
 verify_ldmp_manifest_refusal() {
@@ -5849,6 +5860,48 @@ else
     echo "-- osgi/client-extensions/ --"; ls -la "osgi/client-extensions" 2>&1 || true
     exit 1
 fi
+
+# LDM-#2654: `ldm undeploy` is the reverse of the deploy above. A SECOND,
+# throwaway extension is deployed and undeployed, because later checks rely on
+# synthetic-cx staying deployed -- and that gives the scoping assertion for
+# free: undeploying one extension must leave the other in place. Observed
+# before landing: both the expanded folder and the deployed zip go, exit 0.
+UNDEPLOY_CX="undeploy-cx"
+rm -rf "cx-build/${UNDEPLOY_CX}" "${UNDEPLOY_CX}.zip"
+mkdir -p "cx-build/${UNDEPLOY_CX}"
+cat > "cx-build/${UNDEPLOY_CX}/client-extension.yaml" <<CXEOF
+${UNDEPLOY_CX}:
+    name: Undeploy CX
+    type: customElement
+    url: ${UNDEPLOY_CX}.js
+CXEOF
+echo 'console.log("undeploy");' > "cx-build/${UNDEPLOY_CX}/${UNDEPLOY_CX}.js"
+"$VENV_PYTHON" -c "
+import shutil, sys
+shutil.make_archive(sys.argv[1], 'zip', sys.argv[2])
+" "${UNDEPLOY_CX}" "cx-build/${UNDEPLOY_CX}"
+log_and_run "Deploying ${UNDEPLOY_CX}" "$LDM_CMD" -y deploy . "${UNDEPLOY_CX}.zip"
+log_and_run "Undeploying ${UNDEPLOY_CX}" "$LDM_CMD" -y undeploy . "${UNDEPLOY_CX}"
+
+UNDEPLOYED=true
+for left in "osgi/client-extensions/${UNDEPLOY_CX}.zip" "client-extensions/${UNDEPLOY_CX}" "client-extensions/${UNDEPLOY_CX}.zip"; do
+    if [ -e "$left" ]; then
+        echo "❌ ERROR: 'ldm undeploy' left ${left} behind." | tee -a "$RESULTS_FILE_TMP"
+        UNDEPLOYED=false
+    fi
+done
+if [ ! -f "osgi/client-extensions/${CX_NAME}.zip" ] || [ ! -d "client-extensions/${CX_NAME}" ]; then
+    echo "❌ ERROR: 'ldm undeploy ${UNDEPLOY_CX}' also removed ${CX_NAME}." | tee -a "$RESULTS_FILE_TMP"
+    UNDEPLOYED=false
+fi
+if [ "$UNDEPLOYED" = true ]; then
+    report_ok "✅ Client Extension undeploy verified (LDM-#2654)."
+else
+    echo "-- client-extensions/ --"; ls -la "client-extensions" 2>&1 || true
+    echo "-- osgi/client-extensions/ --"; ls -la "osgi/client-extensions" 2>&1 || true
+    exit 1
+fi
+rm -f "${UNDEPLOY_CX}.zip"
 
 rm -rf "cx-build"
 
