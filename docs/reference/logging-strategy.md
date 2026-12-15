@@ -399,6 +399,15 @@ That is why LDM-#1668 could print a full Python traceback over a controlled `UI.
 and why no flag suppressed it: `-v/--verbose` sets `UI.VERBOSE`, which belongs to the
 tier system above and has nothing to do with the `logging` module.
 
+### A failed stage still reaches the console (LDM-#2718)
+
+Keeping `logging` off the console has one cost: an *unexpected* exception in a
+stage was reported only through `logger.error`, so the console showed that the
+command had failed and nothing about why, and the next command overwrote the trace.
+`Pipeline.run` therefore also prints one `UI.error` line naming the stage and the
+exception (`Stage 'Synchronizing Assets' failed: OSError: boom`). The traceback
+stays in the trace log, the same split as the top-level handler in `cli.py`.
+
 **Installing any handler retires `lastResort`**, so attaching the bridge is what keeps
 `logging` output off the console — not a separate suppression step.
 
@@ -424,4 +433,4 @@ tier system above and has nothing to do with the `logging` module.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-23* | *Last Reviewed: 2026-11-23*
+*Last Updated: 2026-12-15* | *Last Reviewed: 2026-12-15*
