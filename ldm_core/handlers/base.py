@@ -1312,6 +1312,24 @@ class BaseHandler:
                 filter_str = ""
                 continue
 
+            # LDM-#2719: a filter that matched was applied without a word, so
+            # the redrawn list read as the question simply being asked again.
+            if filter_str:
+                if len(filtered) == len(project_roots):
+                    # Matching every project changes nothing, so the input was
+                    # almost certainly meant as an option, not a filter.
+                    UI.warning(
+                        f"'{filter_str}' is not an option, and every project "
+                        "contains it. Enter a number, n, s or q."
+                    )
+                    filter_str = ""
+                else:
+                    UI.info(
+                        f"Showing projects whose name contains '{filter_str}' "
+                        f"({len(filtered)} of {len(project_roots)}). "
+                        "Press Enter to clear the filter."
+                    )
+
             # Check for duplicate names to decide if we need to show paths
             names = [r["path"].name for r in filtered]
             from collections import Counter

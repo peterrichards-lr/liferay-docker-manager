@@ -181,6 +181,15 @@ class Pipeline:
                 self._rollback(context)
                 raise
             except Exception as e:
+                # LDM-#2718: the logger alone is not enough. Since LDM-#1669
+                # every logging record goes only to the trace log, so this
+                # error never reached the console, and the next command
+                # overwrote the trace. One line on the console names the stage
+                # and the exception; the traceback stays in the trace log, the
+                # same split as the top-level handler in cli.py (LDM-#1615).
+                from ldm_core.ui import UI
+
+                UI.error(f"Stage '{stage.name}' failed: {type(e).__name__}: {e}")
                 self.logger.error(f"Stage {stage.name} failed: {e}", exc_info=True)
                 context.errors.append(e)
                 self._rollback(context)
