@@ -22,7 +22,18 @@ tar -xzf "$archive" -C "$install_dir"
 root="$install_dir/ldm"
 ln -s "$root/bin/ldm" "$work/path/ldm"
 
-shiv_before="$(find "$HOME/.shiv" -maxdepth 1 -name 'ldm_*' 2>/dev/null | wc -l | tr -d ' ')"
+# How many ldm_* extractions ~/.shiv holds. A fresh runner has no ~/.shiv at
+# all, and a bare `find` on it fails the pipeline under pipefail, ending the
+# script silently before any check runs.
+shiv_count() {
+    if [ -d "$HOME/.shiv" ]; then
+        find "$HOME/.shiv" -maxdepth 1 -name 'ldm_*' | wc -l | tr -d ' '
+    else
+        echo 0
+    fi
+}
+
+shiv_before="$(shiv_count)"
 
 out="$("$work/path/ldm" --version 2>/dev/null || true)"
 if ! printf '%s' "$out" | grep -qF -- "$expected"; then
@@ -51,7 +62,7 @@ esac
 
 (cd "$work" && "$work/path/ldm" init test-project-standalone -y --no-up)
 
-shiv_after="$(find "$HOME/.shiv" -maxdepth 1 -name 'ldm_*' 2>/dev/null | wc -l | tr -d ' ')"
+shiv_after="$(shiv_count)"
 if [ "$shiv_after" != "$shiv_before" ]; then
     echo "::error::$archive: running it added an ldm_* extraction to ~/.shiv ($shiv_before -> $shiv_after)."
     exit 1
