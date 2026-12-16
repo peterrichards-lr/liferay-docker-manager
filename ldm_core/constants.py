@@ -2,8 +2,8 @@ import os
 from pathlib import Path
 
 # --- Constants & Configuration ---
-# LDM_MAGIC_VERSION: 2.27.6
-VERSION = "2.27.6"
+# LDM_MAGIC_VERSION: 2.27.7
+VERSION = "2.27.7"
 
 # Release commit v2.11.30
 
@@ -103,6 +103,22 @@ RELEASE_ANNOUNCEMENTS = {
     # LDM-#1663: a patch needs its OWN key, or the banner shows no
     # announcements for it (LDM-#2412); `release.py --promote` refuses a
     # stable X.Y.Z (Z > 0) without one.
+    "2.27.7": [
+        (
+            "Custom share domains on the Docker sidecar",
+            "'ldm share start --provider lfr-tunnel-docker --domain' works "
+            "with lfr-tunnel v1.52.12 or later.",
+        ),
+        (
+            "Unreserved subdomains are caught before the tunnel starts",
+            "With lfr-tunnel v1.52.13 or later, 'ldm share start' checks the "
+            "name first and says if it must be reserved in the portal.",
+        ),
+        (
+            "The lean profile leaves Liferay more old-generation heap",
+            "A 675 MB young generation instead of the image's 1536 MB.",
+        ),
+    ],
     "2.27.6": [
         (
             "Remove modules and client extensions with 'ldm undeploy'",

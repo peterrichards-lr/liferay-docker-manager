@@ -5,6 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.27.7] - 2026-12-16
+
+### Added
+
+- **Custom share domains on the Docker sidecar** (LDM-#2543). `ldm share start --provider lfr-tunnel-docker --domain <custom domain>` now works when the sidecar image is lfr-tunnel v1.52.12 or later. LDM asks the image its version before writing anything, and refuses an older image, or one whose version it cannot read, saying which version it found. A refusal from the gateway (domain taken, not registered to you, over quota) is read from the container's log and explained as for the native client, and the project's settings are put back.
+- **An unreserved subdomain is refused before the tunnel starts** (LDM-#2553). With lfr-tunnel v1.52.13 or later, `ldm share start` first asks `lfr-tunnel check-subdomain`. When the name is free but must be reserved in the portal first, or your reservation quota is full, it stops there and says so, instead of starting the client and reporting the gateway's 403.
+
+### Changed
+
+- **The `lean` profile gives Liferay a 675 MB young generation** (LDM-#2711). It set none, so the Liferay image's 1536 MB applied under lean's 2 GB heap. Measured straight after boot, the old generation had 476 MB and was 99.9% full. With 675 MB, the same rule the adaptive sizing uses, it has 822 MB and is 58% used. Boot time and GC time measured the same. `lean` is applied automatically in GitHub Actions. `--jvm-new-size` still overrides it.
+- **The Docker sidecar fails over on `:latest`** (LDM-#2542). It was always pinned to one gateway, because the `:latest` tag does not say which release it is. `ldm share start` now records the version the image reports, and an image of v1.52.12 or later gets region election and failover.
+
+### Fixed
+
+- **A failed `ldm run` step says why** (LDM-#2718). The console showed only that a step had failed, with nothing above it, and the next command overwrote the log that held the reason. It now prints the step and the error, for example `Stage 'Synchronizing Assets' failed: OSError: ...`.
+- **The project picker says when it applied a filter** (LDM-#2719). Text that matched a project was taken as a filter without a word, so the list looked as if it had just been asked again. It now says which projects the filter shows, and text that every project contains is reported as not an option.
+- **`ldm share start` with the Docker sidecar can no longer hang** (LDM-#2600). Starting the sidecar could wait for ever with no container created. It now has five minutes, pull included, and then stops and says what it was waiting for. `ldm share stop` no longer says it removed a tunnel container that did not exist.
+- **On Windows, a share survives closing the terminal** (LDM-#2554). The tunnel client stayed attached to the terminal's console and ended when it closed. It is now started detached.
+
+## [v2.27.7-pre.1] - 2026-12-16
+
+### Added
+
+- **Custom share domains on the Docker sidecar** (LDM-#2543). `ldm share start --provider lfr-tunnel-docker --domain <custom domain>` now works when the sidecar image is lfr-tunnel v1.52.12 or later. LDM asks the image its version before writing anything, and refuses an older image, or one whose version it cannot read, saying which version it found. A refusal from the gateway (domain taken, not registered to you, over quota) is read from the container's log and explained as for the native client, and the project's settings are put back.
+- **An unreserved subdomain is refused before the tunnel starts** (LDM-#2553). With lfr-tunnel v1.52.13 or later, `ldm share start` first asks `lfr-tunnel check-subdomain`. When the name is free but must be reserved in the portal first, or your reservation quota is full, it stops there and says so, instead of starting the client and reporting the gateway's 403.
+
+### Changed
+
+- **The `lean` profile gives Liferay a 675 MB young generation** (LDM-#2711). It set none, so the Liferay image's 1536 MB applied under lean's 2 GB heap. Measured straight after boot, the old generation had 476 MB and was 99.9% full. With 675 MB, the same rule the adaptive sizing uses, it has 822 MB and is 58% used. Boot time and GC time measured the same. `lean` is applied automatically in GitHub Actions. `--jvm-new-size` still overrides it.
+- **The Docker sidecar fails over on `:latest`** (LDM-#2542). It was always pinned to one gateway, because the `:latest` tag does not say which release it is. `ldm share start` now records the version the image reports, and an image of v1.52.12 or later gets region election and failover.
+
+### Fixed
+
+- **A failed `ldm run` step says why** (LDM-#2718). The console showed only that a step had failed, with nothing above it, and the next command overwrote the log that held the reason. It now prints the step and the error, for example `Stage 'Synchronizing Assets' failed: OSError: ...`.
+- **The project picker says when it applied a filter** (LDM-#2719). Text that matched a project was taken as a filter without a word, so the list looked as if it had just been asked again. It now says which projects the filter shows, and text that every project contains is reported as not an option.
+- **`ldm share start` with the Docker sidecar can no longer hang** (LDM-#2600). Starting the sidecar could wait for ever with no container created. It now has five minutes, pull included, and then stops and says what it was waiting for. `ldm share stop` no longer says it removed a tunnel container that did not exist.
+- **On Windows, a share survives closing the terminal** (LDM-#2554). The tunnel client stayed attached to the terminal's console and ended when it closed. It is now started detached.
+
 ## [v2.27.6] - 2026-12-15
 
 ### Added
