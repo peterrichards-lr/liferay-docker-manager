@@ -495,12 +495,59 @@ jobs:
           done
           chmod +x ldm-macos-arm64 ldm-macos-x86_64
 
+      # LDM-#2714/#2537: self-contained archives. Each unpacks to one ldm/
+      # folder holding a bundled CPython with LDM installed into it, so the
+      # running interpreter and code live in ~/liferay/ldm and nothing is
+      # unpacked at run time. Cross-packaged here like the zipapps (#2686).
+      # The single-file assets above stay published while existing installs
+      # still upgrade by those names (#2510).
+      - name: Build Self-Contained Archives (macOS, Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          python3 scripts/package_standalone.py --target all --out standalone --cache "$RUNNER_TEMP/pbs-cache"
+
+      - name: Smoke-test the Linux x86_64 archive
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          expected="$(grep -m1 -oE '^VERSION = "[^"]+"' ldm_core/constants.py \
+                      | sed -E 's/VERSION = "([^"]+)"/\1/')"
+          scripts/smoke_standalone.sh standalone/ldm-linux-x86_64.tar.gz "$expected"
+
       - name: Build Standalone (Windows)
         if: matrix.os == 'windows-latest'
         shell: bash
         run: |
           pyinstaller --onefile --name ldm-windows --add-data "ldm_core/resources;ldm_core/resources" liferay_docker.py
           echo "BINARY_PATH=dist/ldm-windows.exe" >> "$GITHUB_ENV"
+          # LDM-#2714: --onedir as well. ldm.exe and _internal\ run in place,
+          # so nothing is unpacked to %TEMP%\_MEI* on any run.
+          pyinstaller --onedir --name ldm --distpath onedir --workpath build-onedir --add-data "ldm_core/resources;ldm_core/resources" liferay_docker.py
+          (cd onedir && 7z a -tzip -bso0 ../ldm-windows.zip ldm)
+
+      - name: Smoke-test the Windows onedir build
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $expected = (Select-String -Path ldm_core/constants.py -Pattern '^VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          $temp = [System.IO.Path]::GetTempPath()
+          $before = @(Get-ChildItem -Path $temp -Directory -Filter '_MEI*' -ErrorAction SilentlyContinue).Count
+          $dest = Join-Path $env:RUNNER_TEMP 'liferay home'
+          Expand-Archive -Path ldm-windows.zip -DestinationPath $dest -Force
+          $exe = Join-Path $dest 'ldm\ldm.exe'
+          $out = (& $exe --version 2>$null | Out-String)
+          if ($out -notmatch [regex]::Escape($expected)) {
+            Write-Output "::error::ldm.exe --version printed '$out', expected '$expected'."
+            exit 1
+          }
+          Write-Output "  ldm.exe --version -> $($out.Trim())"
+          & $exe init test-project-onedir -y --no-up
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $after = @(Get-ChildItem -Path $temp -Directory -Filter '_MEI*' -ErrorAction SilentlyContinue).Count
+          if ($after -ne $before) {
+            Write-Output "::error::running the onedir build created a _MEI folder in $temp ($before -> $after)."
+            exit 1
+          }
+          Write-Output "  no _MEI folder created ($after before and after)"
 
       - name: Verify Compiled Binary (Smoke Test)
         shell: bash
@@ -554,6 +601,22 @@ jobs:
             ldm-macos-x86_64
           if-no-files-found: error
 
+      - name: Upload Self-Contained Archives (macOS, Linux)
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ldm-standalone
+          path: standalone/*.tar.gz
+          if-no-files-found: error
+
+      - name: Upload Onedir Archive (Windows)
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ldm-windows-onedir
+          path: ldm-windows.zip
+          if-no-files-found: error
+
   # LDM-#2686: runs the Linux-built arm64 zipapp on a real Mac -- the same file
   # users download. `release` does NOT need this job, so a macOS runner
   # shortage no longer holds up a release; a failure here still shows on the
@@ -592,6 +655,21 @@ jobs:
           fi
           echo "  ldm-macos-arm64 --version -> $out"
           ./ldm-macos-arm64 init test-project-arm -y --no-up
+
+      - name: Download self-contained archives
+        uses: actions/download-artifact@v8
+        with:
+          name: ldm-standalone
+          path: standalone
+
+      - name: Smoke-test the arm64 self-contained archive
+        shell: bash
+        run: |
+          # LDM-#2714: the bundled interpreter on a real Mac. Cross-packaged on
+          # Linux, so this is the first place it actually runs on macOS.
+          expected="$(grep -m1 -oE '^VERSION = "[^"]+"' ldm_core/constants.py \
+                      | sed -E 's/VERSION = "([^"]+)"/\1/')"
+          scripts/smoke_standalone.sh standalone/ldm-macos-arm64.tar.gz "$expected"
 
   release:
     needs: build
@@ -662,7 +740,7 @@ jobs:
         shell: bash
         run: |
           cd bin-temp
-          sha256sum ldm-linux ldm-macos-arm64 ldm-macos-x86_64 ldm-windows.exe verification-bundle.zip install_verification.sh install_verification.ps1 > checksums.txt
+          sha256sum ldm-linux ldm-macos-arm64 ldm-macos-x86_64 ldm-windows.exe ldm-macos-arm64.tar.gz ldm-macos-x86_64.tar.gz ldm-linux-x86_64.tar.gz ldm-linux-aarch64.tar.gz ldm-windows.zip verification-bundle.zip install_verification.sh install_verification.ps1 > checksums.txt
           # LDM-#2611: compatibility.json is published from the repository
           # root, so hash it there under its published name -- as
           # `../compatibility.json` the line fails a user's `sha256sum -c`.
@@ -677,6 +755,11 @@ jobs:
             bin-temp/ldm-macos-arm64
             bin-temp/ldm-macos-x86_64
             bin-temp/ldm-windows.exe
+            bin-temp/ldm-macos-arm64.tar.gz
+            bin-temp/ldm-macos-x86_64.tar.gz
+            bin-temp/ldm-linux-x86_64.tar.gz
+            bin-temp/ldm-linux-aarch64.tar.gz
+            bin-temp/ldm-windows.zip
             bin-temp/checksums.txt
             bin-temp/LICENSE
             bin-temp/verification-bundle.zip

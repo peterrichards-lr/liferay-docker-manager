@@ -50,6 +50,22 @@ Bundles the Python interpreter inside the file. Works even on machines without P
 
 The resulting binary will be found in the `dist/` folder (for PyInstaller) or the root (for Shiv).
 
+#### **Option C: Self-contained archive (from v2.28.0)**
+
+The macOS and Linux builds that run entirely from `~/liferay/ldm/` (LDM-#2714). Each archive unpacks to one `ldm/` folder: a bundled CPython (python-build-standalone, pinned by release and SHA-256 in the script), LDM installed into its site-packages, and a `bin/ldm` launcher that runs `python/bin/python3 -I -m ldm_core`. Nothing is unpacked at run time, and the running process is the bundled interpreter.
+
+```bash
+# Needs Python 3.13, the bundled version: the bytecode it compiles must match.
+python3.13 scripts/package_standalone.py --target macos-arm64 --out dist
+
+# Unpack it as the installer will, and smoke-test it through a symlink
+scripts/smoke_standalone.sh dist/ldm-macos-arm64.tar.gz "$(python3 -c 'from ldm_core.constants import VERSION; print(VERSION)')"
+```
+
+Targets are `macos-arm64`, `macos-x86_64`, `linux-x86_64` and `linux-aarch64` (glibc only). CI builds them all on Linux, like the macOS zipapps. The `linux-*` targets can't be built on a Mac: the interpreter's terminfo names differ only in case, which a case-insensitive volume turns into symlink loops. Windows uses PyInstaller `--onedir` instead (`ldm-windows.zip`: `ldm.exe` plus `_internal\`).
+
+To move to a newer interpreter, update `PBS_RELEASE`, `PBS_PYTHON` and every target's SHA-256 together, from that release's `SHA256SUMS`, and prefer a release at least two weeks old.
+
 ### 3. Pre-commit & Pre-push Setup
 
 To keep local commits fast (< 2 seconds), code formatting, style checks, and secrets scanning run on `git commit`. Heavy quality gates (type checking, security audits, and testing) are deferred to `git push`.
@@ -117,4 +133,4 @@ When executing external binaries or shell commands (e.g. docker, git, mkcert, lc
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-23* | *Last Reviewed: 2026-11-23*
+*Last Updated: 2026-12-16* | *Last Reviewed: 2026-12-16*
