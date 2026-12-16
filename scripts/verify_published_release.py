@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import subprocess  # nosec B404 - shells out to `gh` to download the release
 import sys
 import tempfile
@@ -48,6 +49,32 @@ from pathlib import Path
 # -- importing `ldm_core` would pull in `requests` and fail there (LDM-#1774).
 REPO = "peterrichards-lr/liferay-docker-manager"
 
+# LDM-#2714: the self-contained builds, published from v2.28.0. Older
+# releases are checked as they were published, without them.
+SELF_CONTAINED_ARCHIVES = (
+    "ldm-macos-arm64.tar.gz",
+    "ldm-macos-x86_64.tar.gz",
+    "ldm-linux-x86_64.tar.gz",
+    "ldm-linux-aarch64.tar.gz",
+    "ldm-windows.zip",
+)
+SELF_CONTAINED_SINCE = (2, 28, 0)
+
+
+def publishes_archives(tag: str) -> bool:
+    """Whether a release of `tag` was built with the self-contained archives."""
+    if tag.startswith("preview-"):
+        return True
+    match = re.match(r"v(\d+)\.(\d+)\.(\d+)", tag)
+    return bool(match) and tuple(map(int, match.groups())) >= SELF_CONTAINED_SINCE
+
+
+def expected(assets: tuple[str, ...], tag: str) -> tuple[str, ...]:
+    if publishes_archives(tag):
+        return assets
+    return tuple(a for a in assets if a not in SELF_CONTAINED_ARCHIVES)
+
+
 # Everything `ci.yml` claims to publish. Keep in step with its `files:` block;
 # a name here that the release lacks is the pre.7 failure, and the whole point
 # is that nothing else notices.
@@ -56,6 +83,7 @@ REQUIRED_ASSETS = (
     "ldm-macos-arm64",
     "ldm-macos-x86_64",
     "ldm-windows.exe",
+    *SELF_CONTAINED_ARCHIVES,
     "checksums.txt",
     "LICENSE",
     "verification-bundle.zip",
@@ -80,6 +108,7 @@ MUST_BE_CHECKSUMMED = (
     "ldm-macos-arm64",
     "ldm-macos-x86_64",
     "ldm-windows.exe",
+    *SELF_CONTAINED_ARCHIVES,
     "verification-bundle.zip",
     "install_verification.sh",
     "install_verification.ps1",
@@ -135,17 +164,18 @@ def download_release(tag: str, dest: Path) -> Findings:
     return findings
 
 
-def check_assets_present(dest: Path, findings: Findings) -> None:
+def check_assets_present(dest: Path, findings: Findings, tag: str) -> None:
     present = {p.name for p in dest.iterdir() if p.is_file()}
-    for asset in REQUIRED_ASSETS:
+    required = expected(REQUIRED_ASSETS, tag)
+    for asset in required:
         if asset not in present:
             findings.fail(f"asset missing from the release: {asset}")
-    extra = present - set(REQUIRED_ASSETS)
+    extra = present - set(required)
     if extra:
         findings.note(f"additional assets present: {', '.join(sorted(extra))}")
 
 
-def check_checksums(dest: Path, findings: Findings) -> None:
+def check_checksums(dest: Path, findings: Findings, tag: str) -> None:
     sums_file = dest / "checksums.txt"
     if not sums_file.is_file():
         return  # already reported as a missing asset
@@ -156,7 +186,7 @@ def check_checksums(dest: Path, findings: Findings) -> None:
         if len(parts) >= 2:
             recorded[Path(parts[-1]).name] = parts[0].lower()
 
-    for asset in MUST_BE_CHECKSUMMED:
+    for asset in expected(MUST_BE_CHECKSUMMED, tag):
         if asset not in recorded:
             findings.fail(
                 f"{asset} is not in checksums.txt, so it cannot be verified before use"
@@ -254,8 +284,8 @@ def verify(tag: str) -> Findings:
         if not findings.ok:
             return findings
 
-        check_assets_present(dest, findings)
-        check_checksums(dest, findings)
+        check_assets_present(dest, findings, tag)
+        check_checksums(dest, findings, tag)
         check_bundle(dest, findings)
         check_bundle_self_checksums(dest, findings)
         return findings

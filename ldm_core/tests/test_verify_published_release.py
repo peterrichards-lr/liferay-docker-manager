@@ -30,6 +30,16 @@ CHECKER = ROOT / "scripts" / "verify_published_release.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "verify-published-release.yml"
 
 
+def _checker_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("verify_published_release", CHECKER)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class TheCheckerDeclaresWhatMatters(unittest.TestCase):
     def setUp(self):
         self.src = CHECKER.read_text(encoding="utf-8")
@@ -44,16 +54,25 @@ class TheCheckerDeclaresWhatMatters(unittest.TestCase):
         start = ci.index("files: |")
         files_block = ci[start : ci.index("make_latest", start)]
 
+        published = {
+            line.strip().rsplit("/", 1)[-1]
+            for line in files_block.splitlines()[1:]
+            if line.strip() and ":" not in line
+        }
+        required = set(_checker_module().REQUIRED_ASSETS)
+        # Both directions (LDM-#2714 added five archives): an asset published
+        # but not required can vanish from a release with nobody noticing.
+        self.assertEqual(published, required)
         for asset in (
             "ldm-linux",
             "ldm-windows.exe",
+            "ldm-macos-arm64.tar.gz",
+            "ldm-linux-x86_64.tar.gz",
+            "ldm-windows.zip",
             "verification-bundle.zip",
-            "install_verification.sh",
-            "install_verification.ps1",
         ):
             with self.subTest(asset=asset):
-                self.assertIn(asset, files_block, "ci.yml no longer publishes this")
-                self.assertIn(asset, self.src, "the checker does not require it")
+                self.assertIn(asset, published, "ci.yml no longer publishes this")
 
     def test_it_reports_every_problem_not_just_the_first(self):
         """Three faults should cost one loop, not three."""
@@ -292,3 +311,35 @@ class TheCheckerActuallyRuns(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheArchivesAreRequiredFromV228(unittest.TestCase):
+    """LDM-#2714: older releases are checked as they were published."""
+
+    def setUp(self):
+        self.checker = _checker_module()
+
+    def test_by_tag(self):
+        for tag, expected in (
+            ("v2.27.7", False),
+            ("v2.27.7-pre.1", False),
+            ("v2.28.0-pre.1", True),
+            ("v2.28.0", True),
+            ("v3.0.0", True),
+            ("preview-2714.1", True),
+        ):
+            with self.subTest(tag=tag):
+                self.assertIs(self.checker.publishes_archives(tag), expected)
+
+    def test_an_old_release_is_not_failed_for_lacking_them(self):
+        required = self.checker.expected(self.checker.REQUIRED_ASSETS, "v2.27.7")
+        self.assertIn("ldm-linux", required)
+        self.assertFalse(set(required) & set(self.checker.SELF_CONTAINED_ARCHIVES))
+
+    def test_a_new_release_must_publish_and_checksum_them(self):
+        for listing in (
+            self.checker.REQUIRED_ASSETS,
+            self.checker.MUST_BE_CHECKSUMMED,
+        ):
+            got = set(self.checker.expected(listing, "v2.28.0-pre.1"))
+            self.assertLessEqual(set(self.checker.SELF_CONTAINED_ARCHIVES), got)
