@@ -453,6 +453,8 @@ class ChecksumsVerifyAsPublished(unittest.TestCase):
                 "ldm-linux-x86_64.tar.gz",
                 "ldm-linux-aarch64.tar.gz",
                 "ldm-windows.zip",
+                "install.sh",
+                "install.ps1",
                 "verification-bundle.zip",
                 "install_verification.sh",
                 "install_verification.ps1",
