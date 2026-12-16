@@ -1,8 +1,62 @@
 # Install on macOS
 
-Download the latest `ldm` directly using your terminal. Copy and run the block specific to your environment:
+## LDM v2.28.0 and later (recommended)
 
-## macOS (Apple Silicon)
+Run the installer as your normal user -- **no `sudo`**:
+
+```bash
+curl -fsSL https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/install.sh | sh
+```
+
+It installs LDM into `~/liferay/ldm` (an existing `~/Liferay` folder is used
+as it is, never renamed), choosing the Apple Silicon or Intel build
+automatically. Everything LDM runs -- the launcher, its own
+bundled Python and its libraries -- stays in that folder, so the host needs no
+Python of its own. The download is checked against the release's
+`checksums.txt` before anything is installed.
+
+It then puts `ldm` on your `PATH`: through a link in `~/.local/bin` when that
+folder is already on your `PATH`, otherwise by adding a clearly marked block to
+your shell profile (`~/.zshrc`, `~/.bashrc`, or `~/.profile`). Open a new
+terminal, then check the install:
+
+```bash
+ldm --version
+ldm doctor
+```
+
+Running the installer again upgrades or repairs the install. The new version is
+unpacked next to the old one and swapped in, and the old one is put back if
+anything fails. If an older `ldm` (for example `/usr/local/bin/ldm`) would still
+run first, the installer warns and shows how to remove it.
+
+Options go after `sh -s --`:
+
+```bash
+# A specific release, or a pre-release
+curl -fsSL https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/install.sh | sh -s -- --version v2.28.0
+
+# See what it would do, change nothing
+curl -fsSL https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/install.sh | sh -s -- --dry-run
+```
+
+| Option | Effect |
+| --- | --- |
+| `--version vX.Y.Z` | Install this release (default: the latest). |
+| `--archive FILE` `--checksums FILE` | Install from an archive and `checksums.txt` you downloaded yourself (offline installs). |
+| `--base-url URL` | Download from a mirror that holds the release assets. |
+| `--prefix DIR` | Install somewhere other than `~/liferay/ldm`. |
+| `--no-path` | Leave `PATH`, shell profiles and `~/.local/bin` alone. |
+| `--dry-run` | Print the plan and exit. |
+
+The installer refuses to run as root or under `sudo`.
+
+## Earlier versions (before v2.28.0)
+
+Releases before v2.28.0 ship a single-file binary. Copy and run the block
+specific to your environment:
+
+### macOS (Apple Silicon)
 
 ```bash
 sudo curl -L https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/ldm-macos-arm64 -o /usr/local/bin/ldm
@@ -10,7 +64,7 @@ sudo chmod +x /usr/local/bin/ldm
 ldm --version
 ```
 
-## macOS (Apple Intel)
+### macOS (Apple Intel)
 
 ```bash
 sudo curl -L https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/ldm-macos-x86_64 -o /usr/local/bin/ldm
@@ -18,7 +72,7 @@ sudo chmod +x /usr/local/bin/ldm
 ldm --version
 ```
 
-## Linux / WSL2 (Native Linux)
+### Linux / WSL2 (Native Linux)
 
 ```bash
 sudo curl -L https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/ldm-linux -o /usr/local/bin/ldm
@@ -27,7 +81,7 @@ ldm --version
 ```
 
 > [!IMPORTANT]
-> **macOS/Linux Runtime Requirement:** The standalone binaries for macOS and Linux require **Python 3.10 or higher** installed on the host machine. If running `ldm --version` fails with a traceback (e.g. `TypeError: unsupported operand type(s) for |`), please install or update Python (on macOS, you can run `brew install python@3.12`).
+> **macOS/Linux Runtime Requirement (before v2.28.0):** These single-file binaries for macOS and Linux require **Python 3.10 or higher** installed on the host machine. If running `ldm --version` fails with a traceback (e.g. `TypeError: unsupported operand type(s) for |`), please install or update Python (on macOS, you can run `brew install python@3.12`).
 
 <!-- -->
 
@@ -65,7 +119,7 @@ With MacPorts: `sudo port install mkcert nss`, then `mkcert -install`.
 
 > [!TIP]
 >
-> **WSL2 Users:** Use the `ldm-linux` binary within your WSL terminal. For local HTTPS, install `mkcert` inside the Linux environment (`sudo apt update && sudo apt install mkcert libnss3-tools`).
+> **WSL2 Users:** Run the installer (or, before v2.28.0, use the `ldm-linux` binary) inside your WSL terminal. For local HTTPS, install `mkcert` inside the Linux environment (`sudo apt update && sudo apt install mkcert libnss3-tools`).
 >
 > **Seamless WSL SSL (Green Lock):** To make your Windows browser (Edge/Chrome) trust LDM certificates generated inside WSL, you must share the Root CA:
 >
@@ -76,4 +130,4 @@ With MacPorts: `sudo port install mkcert nss`, then `mkcert -install`.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-25* | *Last Reviewed: 2026-11-25*
+*Last Updated: 2026-12-16* | *Last Reviewed: 2026-12-16*

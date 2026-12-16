@@ -1,6 +1,20 @@
 # Quick Start
 
-See the specific installation guides for your OS.
+See the specific installation guides for your OS:
+[macOS](../how-to/install_macos.md), [Linux](../how-to/install_linux.md) and
+[Windows](../how-to/install_windows.md). From **LDM v2.28.0** one command
+installs LDM into `~/liferay/ldm` (`%USERPROFILE%\liferay\ldm` on Windows)
+without `sudo` or Administrator rights:
+
+```bash
+# macOS, Linux and WSL2
+curl -fsSL https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/install.sh | sh
+```
+
+```powershell
+# Windows (normal, non-elevated PowerShell)
+irm https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/install.ps1 | iex
+```
 
 - **Docker Engine**: Required for container orchestration.
   - [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows/Mac)
@@ -10,7 +24,7 @@ See the specific installation guides for your OS.
 - **Resources**: Recommended **4 CPUs and 8GB RAM** allocated to Docker.
   - _Note_: that is enough for one project. Running two Liferay projects side by side needs about **16GB** (LDM-#2320).
   - _Note_: `ldm doctor` expects these minimums. If you allocate exactly 8GB, Docker may report ~7.7GB due to system overhead; the tool accounts for this by allowing a 7.5GB threshold.
-- **Python**: 3.10+ (required for source installations and for macOS/Linux standalone binaries, as they are packaged as ZipApps. Not required for Windows standalone binaries).
+- **Python**: 3.10+ (required for source installations, and for the macOS/Linux standalone binaries of releases before v2.28.0, which are packaged as ZipApps. Not required for Windows standalone binaries, nor for v2.28.0 and later, which bring their own Python).
 
 - **mkcert**: _Not_ a prerequisite. Projects run over HTTP -- `http://localhost:8080`, or `http://<project>.localhost` for a named host that needs no hosts-file entry -- without it. It is needed only for local HTTPS; see _Advanced: Local HTTPS_ below.
 
@@ -291,7 +305,14 @@ ldm upgrade --repair
 
 ## 3. The "Manual Reset" (Last Resort)
 
-If the tool is too broken to self-repair, manually overwrite the binary with the latest version:
+If the tool is too broken to self-repair, reinstall it. From **v2.28.0**, run the
+installer again: it replaces the whole install folder and needs no `sudo`.
+
+```bash
+curl -fsSL https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/install.sh | sh
+```
+
+Before v2.28.0, manually overwrite the binary with the latest version:
 
 ```bash
 
@@ -310,6 +331,14 @@ If you have cloned the repository and also have the binary installed, `ldm docto
 
 If the automatic upgrade fails (due to network issues or permission constraints), you can always perform a manual replacement of the binary.
 
+From **v2.28.0**, run the installer with the release you want (`-Version` on Windows):
+
+```bash
+curl -fsSL https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/install.sh | sh -s -- --version <tag>
+```
+
+Before v2.28.0, replace the single-file binary:
+
 ### macOS / Linux / WSL2
 
 ```bash
@@ -326,7 +355,7 @@ Invoke-WebRequest -Uri "https://github.com/peterrichards-lr/liferay-docker-manag
 
 ## 4. Manual Beta Installation
 
-To install a specific beta or pre-release version manually, replace `<tag>` in the URLs above with the specific version string (e.g., `v2.4.26-beta.1`).
+To install a specific beta or pre-release version manually, replace `<tag>` in the URLs above with the specific version string (e.g., `v2.4.26-beta.1`). From v2.28.0, pass it to the installer instead: `--version v2.28.0-pre.1` (`-Version` on Windows).
 
 Stable releases are always available via the `/releases/latest/download/` path, while pre-releases must be accessed via their specific tag path: `/releases/download/<tag>/`.
 
@@ -745,4 +774,4 @@ LDM binaries use **"Magic Byte" detection** to accurately report their checksum 
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-07* | *Last Reviewed: 2026-12-07*
+*Last Updated: 2026-12-16* | *Last Reviewed: 2026-12-16*
