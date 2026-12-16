@@ -608,8 +608,9 @@ class DoctorRunner:
         # 0.2 Executable Path
 
         try:
-            exe_path = Path(sys.argv[0]).resolve()
-            self.results.append(("Executable Path", str(exe_path), True))
+            from ldm_core.install_layout import launcher_path
+
+            self.results.append(("Executable Path", str(launcher_path()), True))
         except Exception:
             pass
 
@@ -3002,12 +3003,10 @@ class DoctorRunner:
             UI.heading("Auto-Remediation")
             for cmd_str in fixable_commands:
                 UI.detail(f"Applying fix: {UI.CYAN}{cmd_str}{UI.COLOR_OFF}")
-                # Use the absolute path to the currently running LDM script
-                full_cmd = [
-                    sys.executable,
-                    str(Path(sys.argv[0]).resolve()),
-                    *cmd_str.split()[1:],
-                ]
+                # This same LDM, however it was installed (LDM-#2714).
+                from ldm_core.install_layout import ldm_self_cmd
+
+                full_cmd = [*ldm_self_cmd(), *cmd_str.split()[1:]]
                 # We use os.system or subprocess to run the LDM command
                 try:
                     subprocess.run(full_cmd, check=True)

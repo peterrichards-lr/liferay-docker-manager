@@ -73,7 +73,7 @@ class TestSudoRefusalShowsTheFix(unittest.TestCase):
 
     def test_the_reason_and_the_docs_link_reach_the_terminal(self):
         output = self._run_as_root_on_linux()
-        self.assertIn("cache ownership", output)
+        self.assertIn("owned by root", output)
         self.assertIn("troubleshooting-sudo--root-issues", output)
 
 

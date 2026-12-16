@@ -21,11 +21,16 @@ def test_ensure_mcp_installed_already_present(mock_run, mock_get_home, mock_find
 
     plugins_dir = home_path / ".ldm" / "plugins" / "ai"
 
+    path_before = list(sys.path)
     ensure_mcp_installed()
 
     # Should not run pip install
     mock_run.assert_not_called()
-    assert str(plugins_dir) in sys.path
+    # LDM-#2714: nor put the plugin folder in front of the copy already
+    # importable, which an older Python's build there would shadow.
+    assert str(plugins_dir) not in sys.path
+    assert sys.path == path_before
+    mock_get_home.assert_not_called()
 
 
 @patch("ldm_core.plugin_manager.importlib.util.find_spec")

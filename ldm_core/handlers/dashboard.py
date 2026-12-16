@@ -28,9 +28,10 @@ class DashboardService:
 
         if background:
             # Re-launch this command without --background, but detached
+            from ldm_core.install_layout import ldm_self_cmd
+
             cmd = [
-                sys.executable,
-                sys.argv[0],
+                *ldm_self_cmd(),
                 "dashboard",
                 "--port",
                 str(port),

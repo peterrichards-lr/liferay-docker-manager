@@ -3337,9 +3337,19 @@ def check_and_display_upgrade_banner():
 
             # LDM-#2296: the first run of a new version is when the previous
             # build's shiv extraction becomes dead weight. Best effort.
-            from ldm_core.shiv_cache import prune_stale_extractions
+            # LDM-#2714: a self-contained install unpacks nothing, so every
+            # extraction an earlier zipapp left is.
+            from ldm_core.install_layout import standalone_root
+            from ldm_core.shiv_cache import (
+                prune_all_extractions,
+                prune_stale_extractions,
+            )
 
-            removed, freed = prune_stale_extractions()
+            removed, freed = (
+                prune_all_extractions()
+                if standalone_root() is not None
+                else prune_stale_extractions()
+            )
             if removed:
                 UI.info(
                     f"Removed {removed} old LDM extraction(s) from the shiv cache, "
@@ -3404,7 +3414,7 @@ def _check_root_safety(args):
                     # it either, because the process is ending.
                     UI.error("Security Risk: Do not run LDM with 'sudo'.")
                     UI.info(
-                        "Running as root causes cache ownership issues in your home directory (~/.shiv).\n"
+                        "Running as root leaves files in your home directory owned by root, which then break LDM for your own account.\n"
                         "LDM will prompt for your password only when elevated privileges are needed (e.g. hosts file updates)."
                     )
                     UI.info(

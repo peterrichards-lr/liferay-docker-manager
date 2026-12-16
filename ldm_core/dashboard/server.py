@@ -76,7 +76,9 @@ def get_dir_size(path):
 
 
 def run_background_ldm_cmd(args_list):
-    cmd = [sys.executable, str(Path(sys.argv[0]).resolve()), *args_list]
+    from ldm_core.install_layout import ldm_self_cmd
+
+    cmd = [*ldm_self_cmd(), *args_list]
     # LDM-#2708: detached, and outlives the request; never reuse our _MEI dir.
     env = child_process_environment()
     if sys.platform == "win32":

@@ -1920,10 +1920,9 @@ class BaseHandler:
             if p_grandparent_common.exists():
                 return p_grandparent_common
 
-        exe_path = Path(sys.argv[0]).resolve()
-        is_source = exe_path.suffix.lower() == ".py"
+        from ldm_core.install_layout import is_source_checkout
 
-        if is_source:
+        if is_source_checkout():
             if (SCRIPT_DIR / "common").exists():
                 return SCRIPT_DIR / "common"
 

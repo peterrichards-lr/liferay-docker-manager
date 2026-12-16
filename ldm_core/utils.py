@@ -3514,8 +3514,30 @@ def shiv_zipapp_version(path):
     return match.group(1) if match else ""
 
 
+def _standalone_integrity(version):
+    """verify_executable_checksum's answer for a self-contained install.
+
+    LDM-#2714: the install is a folder, not one file, so there is no single
+    hash to compare against checksums.txt. Its own BUILD.json says which
+    version it is. None when this is not a self-contained install.
+    """
+    from ldm_core.install_layout import standalone_root
+
+    root = standalone_root()
+    if root is None:
+        return None
+    built = version
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        built = json.loads((root / "BUILD.json").read_text()).get("ldm") or version
+    return f"Self-contained build in {root} (files not hash-checked)", True, built
+
+
 def verify_executable_checksum(version):  # noqa: C901, PLR0911, PLR0912
     """Verifies the current binary against the official checksums.txt from GitHub."""
+    standalone = _standalone_integrity(version)
+    if standalone is not None:
+        return standalone
+
     exe_path = Path(sys.argv[0]).resolve()
 
     # Detection Logic:

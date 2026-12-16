@@ -177,8 +177,13 @@ def _exposed_binary(exe_path):
     """
     if exe_path is None:
         # A frozen (PyInstaller) binary started from PATH has a bare `ldm` in
-        # argv[0], which would resolve against the current directory.
-        exe_path = sys.executable if getattr(sys, "frozen", False) else sys.argv[0]
+        # argv[0], which would resolve against the current directory. A
+        # self-contained install's argv[0] is a .py file in its site-packages;
+        # what a user runs, and so what must not be writable by others, is its
+        # launcher (LDM-#2714).
+        from ldm_core.install_layout import launcher_path
+
+        exe_path = launcher_path()
     exe = Path(exe_path).resolve()
     if exe.suffix.lower() == ".py" or not exe.is_file():
         return None
@@ -579,11 +584,20 @@ def run_upgrade(handler):  # noqa: C901, PLR0911, PLR0912, PLR0915
             return
 
     # 2. Preparation
-    exe_path = Path(sys.argv[0]).resolve()
-    if exe_path.suffix.lower() == ".py":
+    from ldm_core.install_layout import is_source_checkout, standalone_root
+
+    if standalone_root() is not None:
+        # LDM-#2714: the folder-swap upgrade arrives with #2510. Until then a
+        # self-contained install is updated by re-running its installer.
+        UI.die(
+            "This is a self-contained install, which 'ldm upgrade' cannot update "
+            "yet. Re-run the LDM installer to update it."
+        )
+    if is_source_checkout():
         UI.die(
             "Self-upgrade is only supported for standalone binaries. Please use 'git pull' for source installations."
         )
+    exe_path = Path(sys.argv[0]).resolve()
 
     # Download to a system temporary directory that is always writable
     tmp_fd, tmp_path_str = tempfile.mkstemp(prefix="ldm-upgrade-")

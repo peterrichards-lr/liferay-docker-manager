@@ -16,6 +16,13 @@ def ensure_mcp_installed():
     Dynamically installs 'mcp' (and 'pydantic-core') into a predictable, S1-safe directory.
     This avoids compilation errors on ARM64 by building wheels locally and avoids S1 detection.
     """
+    # LDM-#2714: a build that already carries mcp uses its own copy. The
+    # plugin folder goes at the FRONT of sys.path, so packages an earlier,
+    # different Python built there would otherwise shadow the bundled ones --
+    # and their compiled modules (pydantic_core) fail to load under it.
+    if importlib.util.find_spec("mcp") is not None:
+        return
+
     plugins_dir = get_actual_home() / ".ldm" / "plugins" / "ai"
     plugins_dir.mkdir(parents=True, exist_ok=True)
 
@@ -70,6 +77,14 @@ def ensure_gui_installed():
     Dynamically installs GUI dependencies ('pystray', 'Pillow', 'pyobjc') into a predictable, S1-safe directory.
     This avoids compilation errors on ARM64 macOS across different python minor versions while avoiding S1 detection.
     """
+    # LDM-#2714: as for mcp above -- a build carrying pystray and Pillow uses
+    # its own, never ones an older Python compiled into the plugin folder.
+    if (
+        importlib.util.find_spec("pystray") is not None
+        and importlib.util.find_spec("PIL") is not None
+    ):
+        return
+
     plugins_dir = get_actual_home() / ".ldm" / "plugins" / "gui"
     plugins_dir.mkdir(parents=True, exist_ok=True)
 
