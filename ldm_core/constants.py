@@ -103,6 +103,18 @@ RELEASE_ANNOUNCEMENTS = {
     # LDM-#1663: a patch needs its OWN key, or the banner shows no
     # announcements for it (LDM-#2412); `release.py --promote` refuses a
     # stable X.Y.Z (Z > 0) without one.
+    "2.28": [
+        (
+            "LDM installs into ~/liferay/ldm, with no sudo",
+            "install.sh / install.ps1 put a self-contained build there. It runs "
+            "on its own bundled Python and unpacks nothing to ~/.shiv or %TEMP%.",
+        ),
+        (
+            "'ldm upgrade' moves older installs there",
+            "A /usr/local/bin/ldm becomes a link to the new install, asking for "
+            "your password at most once. Later upgrades need none.",
+        ),
+    ],
     "2.27.7": [
         (
             "Custom share domains on the Docker sidecar",

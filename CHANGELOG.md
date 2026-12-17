@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.28.0-pre.1] - 2026-12-17
+
+### Added
+
+- **Self-contained builds** (LDM-#2714, #2537). Each release now also publishes `ldm-macos-arm64.tar.gz`, `ldm-macos-x86_64.tar.gz`, `ldm-linux-x86_64.tar.gz`, `ldm-linux-aarch64.tar.gz` and `ldm-windows.zip`. On macOS and Linux the archive is one `ldm/` folder holding LDM, its own Python 3.13 (python-build-standalone) and a launcher; nothing is unpacked to `~/.shiv` at run time, and the system Python is not used. On Windows it is a PyInstaller folder build, so nothing is unpacked to `%TEMP%\_MEI*` on each run. Linux builds need glibc; Alpine (musl) is not supported. The single-file assets are still published under their old names.
+- **Installers that need no sudo** (LDM-#2511). `install.sh` and `install.ps1` are published with each release and listed in `checksums.txt`. They download the archive for the machine, verify it, and install it into `~/liferay/ldm` (an existing `~/Liferay` is reused, never renamed), replacing any previous install atomically and restoring it if anything fails. On macOS and Linux `ldm` is linked from `~/.local/bin` or added to the shell profile; on Windows the folder goes first on the user PATH.
+
+### Changed
+
+- **`ldm upgrade` installs v2.28.0 and later with that release's own installer** (LDM-#2510). The installer is checked against the release's `checksums.txt` before it runs. A self-contained install upgrades in place with no sudo. A single-file install moving to v2.28.0 is moved into `~/liferay/ldm`, and on macOS and Linux its old path (such as `/usr/local/bin/ldm`) becomes a symlink to the new install: one password prompt if that folder is owned by root, or, with `-y`, the exact `sudo ln` command and exit code 6. On Windows the installer runs in its own window after `ldm.exe` exits. Upgrades to releases before v2.28.0 work as before.
+- **The self-contained install removes the old `~/.shiv/ldm_*` folders** on its first run (LDM-#2714). Other applications' entries are left alone.
+
+### Fixed
+
+- **The dashboard, tray and MCP server start the right LDM on Windows** (LDM-#2714). They passed `ldm.exe` its own path as the first argument, which the command line rejected.
+- **The root-safety message says what running as root breaks**: files left in your home folder owned by root, which then break LDM for your own account.
+
 ## [v2.27.7] - 2026-12-16
 
 ### Added
