@@ -31,6 +31,11 @@ _SEARCH_READY_TIMEOUT_DEFAULT = 300
 _SEARCH_READY_TIMEOUT_ENV = "LDM_SEARCH_READY_TIMEOUT"
 
 
+def _is_dry_run() -> bool:
+    """`--dry-run` is in effect (cli.py sets LDM_DRY_RUN). Read per call."""
+    return os.environ.get("LDM_DRY_RUN", "").lower() == "true"
+
+
 def _search_ready_attempts() -> int:
     """How many readiness probes Global Search gets (LDM-#2109).
 
@@ -2002,6 +2007,15 @@ tls:
                 ],
                 timeout=_INFRA_CREATE_TIMEOUT,
             )
+            if _is_dry_run():
+                # LDM-#2736: under --dry-run every docker result is faked, so
+                # the probe below can never see the cluster answer. Reading
+                # that as "failed to become ready" sent a dry run into the
+                # auto-repair, whose rmtree is real Python and deleted the
+                # SHARED search data under a running Elasticsearch. A dry run
+                # stops here: there is nothing real to wait for or repair.
+                UI.detail("[DRY RUN] Would wait for Elasticsearch to become ready.")
+                return None
             UI.detail("Waiting for Elasticsearch to become ready...")
 
             # Robust health check loop
@@ -2177,6 +2191,27 @@ tls:
                     UI.die(
                         f"Could not remove the Global Search container '{search_name}', "
                         "so its data directory was left untouched.",
+                        details=f"Data directory: {es_data}",
+                        tip=(
+                            f"Remove it by hand with 'docker rm -f {search_name}' and "
+                            "re-run, or check that the Docker daemon is responding."
+                        ),
+                        exit_code=3,
+                    )
+                if _is_dry_run():
+                    # LDM-#2736: never reached since the return above, and
+                    # kept as the last line of defence: a dry run must not
+                    # delete anything, and this delete is not a docker
+                    # command the dry-run runner can intercept.
+                    UI.detail(f"[DRY RUN] Would delete {es_data}.")
+                    return None
+                # LDM-#2736: `rm -f` reporting success is not proof; a faked
+                # or wedged result can still leave the container running on
+                # the data this is about to delete.
+                if DockerService.exists(search_name, target_name=target_name):
+                    UI.die(
+                        f"Global Search container '{search_name}' is still present "
+                        "after removal, so its data directory was left untouched.",
                         details=f"Data directory: {es_data}",
                         tip=(
                             f"Remove it by hand with 'docker rm -f {search_name}' and "
