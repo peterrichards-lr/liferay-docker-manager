@@ -97,7 +97,14 @@ class TrayService(BaseHandler):
         from ldm_core.utils import get_actual_home
 
         sys_type = platform.system()
-        ldm_bin = shutil.which("ldm") or sys.executable
+        # LDM-#2714: a self-contained install's own launcher, never an older
+        # `ldm` that happens to come first on PATH.
+        from ldm_core.install_layout import standalone_root
+
+        root = standalone_root()
+        ldm_bin = (
+            str(root / "bin" / "ldm") if root else shutil.which("ldm") or sys.executable
+        )
 
         if sys_type == "Darwin":
             home = get_actual_home()

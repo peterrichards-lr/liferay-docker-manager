@@ -198,6 +198,8 @@ To check an install yourself, run `ls -lL "$(command -v ldm)"`. The capital L ma
 
 > [!NOTE]
 > **Old builds are cleaned up**: on macOS and Linux each LDM version unpacks itself into its own `~/.shiv/ldm_<build id>/` directory (about 80 MB). On that same first run after an upgrade, LDM now removes the previous versions' directories, leaving the running one and anything that is not LDM's untouched (LDM-#2296). Before this, nothing removed them. To reclaim the space on an older install, delete every `~/.shiv/ldm_*` directory except the newest while no `ldm` command is running.
+>
+> From v2.28.0 the self-contained install (`~/liferay/ldm`) unpacks nothing, so its first run removes every `~/.shiv/ldm_*` directory the earlier builds left. Other applications' entries are left alone (LDM-#2714).
 
 ## `system completion` (legacy: `completion`)
 
@@ -914,4 +916,4 @@ ldm target migrate win-wsl node-a
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*
+*Last Updated: 2026-12-16* | *Last Reviewed: 2026-12-16*

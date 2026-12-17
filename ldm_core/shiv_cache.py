@@ -52,15 +52,34 @@ def prune_stale_extractions(module_file: str | None = None) -> tuple[int, int]:
     current = current_extraction(module_file)
     if current is None:
         return 0, 0
+    return _prune(current.parent, keep=current)
+
+
+def shiv_root() -> Path:
+    """Where shiv unpacks: $SHIV_ROOT, else ~/.shiv (shiv's own default)."""
+    return Path(os.environ.get("SHIV_ROOT") or Path.home() / ".shiv")
+
+
+def prune_all_extractions(root: Path | None = None) -> tuple[int, int]:
+    """Remove every LDM extraction (LDM-#2714).
+
+    For a self-contained install, which never unpacks: everything the earlier
+    zipapp builds left in the shiv root is dead weight, about 80 MB each.
+    Other shiv applications' entries are left alone, as above.
+    """
+    return _prune(root or shiv_root(), keep=None)
+
+
+def _prune(directory: Path, keep: Path | None) -> tuple[int, int]:
     removed, freed = 0, 0
-    own_lock = f".{current.name}_lock"
+    own_lock = f".{keep.name}_lock" if keep else None
     try:
-        entries = list(current.parent.iterdir())
+        entries = list(directory.iterdir())
     except OSError:
         return 0, 0
     for entry in entries:
         name = entry.name
-        if entry == current or name == own_lock:
+        if entry == keep or name == own_lock:
             continue
         try:
             if _EXTRACTION.match(name) and entry.is_dir():

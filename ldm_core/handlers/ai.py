@@ -99,7 +99,10 @@ class AiService(BaseHandler):
             )
 
         # We spawn a subprocess connecting to our own `ldm mcp` command over stdio
-        server_params = {"command": sys.executable, "args": [sys.argv[0], "mcp"]}
+        from ldm_core.install_layout import ldm_self_cmd
+
+        self_cmd = ldm_self_cmd()
+        server_params = {"command": self_cmd[0], "args": [*self_cmd[1:], "mcp"]}
 
         async with stdio_client(server_params) as (read, write):  # type: ignore[arg-type]
             async with ClientSession(read, write) as session:
@@ -285,7 +288,6 @@ class AiService(BaseHandler):
         With no query this opens an interactive session (LDM-#1505).
         """
         import asyncio
-        import sys
 
         if not query:
             # A REPL that blocks on stdin inside a pipeline or a CI job is
