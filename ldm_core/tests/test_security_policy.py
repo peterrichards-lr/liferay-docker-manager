@@ -50,8 +50,9 @@ class TestSecurityPolicy(unittest.TestCase):
             # Verify exit was called with 1
             mock_exit.assert_called_with(1)
             # Verify UI error was called
-            mock_ui.error.assert_called_with(
-                "Security Risk: Do not run LDM with 'sudo'."
+            self.assertIn(
+                "Security Risk: Do not run LDM with 'sudo'.",
+                mock_ui.error.call_args[0][0],
             )
 
     @patch("ldm_core.cli.platform.system")

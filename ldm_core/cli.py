@@ -3388,12 +3388,16 @@ def _validate_database_flags(args):
 
 
 def _check_root_safety(args):
-    # Root Safety Guard: Prevent running as sudo for non-upgrade/non-fix-hosts commands
-    # This protects the ~/.shiv cache from ownership issues.
-    is_safe_command = args.command == "system" and getattr(
-        args, "subcommand", None
-    ) in ["upgrade", "fix-hosts"]
-    if platform.system().lower() != "windows" and not is_safe_command:
+    # Root Safety Guard: refuse to run as root, for EVERY command (LDM-#2520).
+    #
+    # `system upgrade` and `system fix-hosts` used to be exempt. Neither needs
+    # it: fix-hosts runs `sudo tee` for the one privileged write, and from
+    # v2.28.0 the install is a folder the user owns (~/liferay/ldm), so root
+    # running user-writable code is exactly what this guard exists to stop.
+    # Running as root also leaves root-owned files in the user's home folder.
+    # LDM_ALLOW_ROOT=true, GITHUB_ACTIONS and a `.ldm_allow_root` file beside
+    # the code still override it (docs/reference/security.md).
+    if platform.system().lower() != "windows":
         import os
 
         try:
@@ -3412,10 +3416,13 @@ def _check_root_safety(args):
                     # EVERY invocation, so it is the first thing a new Linux
                     # user hits. They cannot re-run with --verbose to recover
                     # it either, because the process is ending.
-                    UI.error("Security Risk: Do not run LDM with 'sudo'.")
+                    UI.error(
+                        "Security Risk: Do not run LDM with 'sudo'. It asks for "
+                        "your password itself when it needs to."
+                    )
                     UI.info(
                         "Running as root leaves files in your home directory owned by root, which then break LDM for your own account.\n"
-                        "LDM will prompt for your password only when elevated privileges are needed (e.g. hosts file updates)."
+                        "Run the same command again without 'sudo'. That includes 'ldm system upgrade' and 'ldm system fix-hosts', which ask for your password only for the step that needs it."
                     )
                     UI.info(
                         f"\nSee troubleshooting: {UI.CYAN}https://github.com/peterrichards-lr/liferay-docker-manager/blob/master/docs/tutorials/quick_start.md#-troubleshooting-sudo--root-issues{UI.COLOR_OFF}"
