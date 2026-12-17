@@ -49,6 +49,20 @@ def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
+def windows_onedir_root() -> Path | None:
+    """The folder of a PyInstaller --onedir build (`~/liferay/ldm`), or None.
+
+    From v2.28.0 Windows ships `ldm.exe` beside an `_internal` folder. The
+    older single-file `ldm-windows.exe` has no `_internal` (LDM-#2510).
+    """
+    if not is_frozen() or not sys.executable:
+        return None
+    exe_dir = Path(sys.executable).resolve().parent
+    if (exe_dir / "_internal").is_dir():
+        return exe_dir
+    return None
+
+
 def is_source_checkout() -> bool:
     """Running from source: not frozen, not self-contained, argv[0] a .py file.
 

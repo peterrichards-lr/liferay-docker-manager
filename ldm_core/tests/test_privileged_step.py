@@ -267,9 +267,13 @@ class TestCertificateFolderPermissions(_PrivilegedStateCase):
 
 
 class TestUpgradeSudoFallback(_PrivilegedStateCase):
-    """`ldm system upgrade -y` into a root-owned directory."""
+    """`ldm system upgrade -y` into a root-owned directory.
 
-    LATEST = "9.9.9"
+    Only a target before v2.28.0 takes this single-file path; v2.28.0 and later
+    go through the release's installer (LDM-#2510, test_install_upgrade.py).
+    """
+
+    LATEST = "2.27.9"
 
     def test_it_exits_six_with_the_install_command(self):
         import hashlib

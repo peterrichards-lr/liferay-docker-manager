@@ -184,6 +184,12 @@ ldm upgrade --beta
 
 `--check` always states its result: either that LDM is already up to date, or which newer version is available.
 
+**From v2.28.0 the upgrade is done by the release's own installer** (LDM-#2510). LDM downloads that release's `install.sh` (or `install.ps1` on Windows), checks it against the release's `checksums.txt`, and runs it. The installer verifies the archive in turn and swaps the whole `~/liferay/ldm` folder in at once, putting the previous one back if anything fails. A self-contained install upgrades in place and its PATH setup is left alone. It needs no `sudo`.
+
+**Upgrading an older single-file install to v2.28.0 or later moves it.** The new release is installed into `~/liferay/ldm` (an existing `~/Liferay` is reused), and on macOS and Linux the old binary, such as `/usr/local/bin/ldm`, is replaced with a symlink to `~/liferay/ldm/bin/ldm`. Every terminal, IDE and script that ran the old path then runs the new install. If the old binary's folder is owned by root, replacing it is the one step that needs your password, asked once. With `-y`, LDM asks for nothing: it prints the exact `sudo ln -sfn ...` command and exits with code 6, the privileged-step code. If you decline, the new install still works from `~/liferay/ldm/bin/ldm`; run the printed command later to point the old path at it. On Windows, the old `ldm.exe` is removed once the new install is in place, as the new folder comes first on your user PATH.
+
+A self-contained install can't be taken back below v2.28.0 with `ldm upgrade`. Download that release's single-file build by hand if you need it.
+
 **On Windows the upgrade finishes in its own window.** A running `ldm.exe` cannot replace itself, so `ldm system upgrade` stages the new binary, exits, and a separate window swaps it in. That window says `[OK] LDM upgraded`, runs `ldm doctor --skip-project` so you can see the new version is healthy, and then closes after 60 seconds or when you press a key. It used to close the moment the swap succeeded, with `doctor` in a second window that vanished as soon as it finished (LDM-#2327). The window is drawn by the version you upgrade *from*, so this applies from the upgrade after the one that installs the fix.
 
 If that window shows `[PYI-10120:ERROR] Failed to load Python DLL ... _MEI...\python313.dll`, the upgrade itself has still succeeded: check with `ldm version` in a new window. The old `ldm.exe` handed its own temporary folder to the new one, and the folder had already been deleted. Upgrades *from* the release containing LDM-#2411 clear that hand-over, so `doctor` runs.
@@ -916,4 +922,4 @@ ldm target migrate win-wsl node-a
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-16* | *Last Reviewed: 2026-12-16*
+*Last Updated: 2026-12-17* | *Last Reviewed: 2026-12-17*
