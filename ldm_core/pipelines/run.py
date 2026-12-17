@@ -912,7 +912,12 @@ class RuntimeValidationStage(PipelineStage):
             if last_es_major and last_es_major != current_es_major:
                 es_dir_name = f"elasticsearch{current_es_major}"
                 es_path = paths["data"] / es_dir_name
-                if es_path.exists():
+                if es_path.exists() and getattr(manager, "dry_run", False):
+                    # LDM-#2736: a dry run deletes nothing.
+                    UI.detail(
+                        f"[DRY RUN] Would clear the stale search indices at {es_path}."
+                    )
+                elif es_path.exists():
                     UI.warning(
                         f"Upgrade detected: Elasticsearch version changed from major '{last_es_major}' to '{current_es_major}'."
                     )
@@ -2112,7 +2117,14 @@ class EnvironmentSetupStage(PipelineStage):
                             "--vanilla: wiping persisted OSGi state so the "
                             "instance starts with no pre-resolved bundles."
                         )
-                    if is_vanilla or saved_tag != tag:
+                    if (is_vanilla or saved_tag != tag) and getattr(
+                        context.manager, "dry_run", False
+                    ):
+                        # LDM-#2736: a dry run deletes nothing.
+                        UI.detail(
+                            f"[DRY RUN] Would wipe the OSGi state in {osgi_state_dir}."
+                        )
+                    elif is_vanilla or saved_tag != tag:
                         UI.warning(
                             f"OSGi state invalidation: Liferay tag changed from '{saved_tag}' to '{tag}'. Wiping state to prevent bundle conflicts."
                         )
