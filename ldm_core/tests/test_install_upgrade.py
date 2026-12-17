@@ -9,6 +9,7 @@ the new one.
 
 import base64
 import hashlib
+import os
 import sys
 import tempfile
 import unittest
@@ -374,6 +375,89 @@ class RunUpgradeChoosesTheInstaller(unittest.TestCase):
         ):
             up.run_upgrade(self._handler())
         windows.assert_called_once_with("2.28.0", exe_dir.resolve(), None)
+
+
+class TheFirstRunOfferIsMadeOnce(unittest.TestCase):
+    """LDM-#2510: a single-file install is offered the move once, and only in
+    an interactive terminal."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.tmp)
+        self.legacy = self.tmp / "usr-local-bin" / "ldm"
+        self.legacy.parent.mkdir()
+        self.legacy.write_text("zipapp")  # never run
+
+    def _offer(self, answer=True, tty=True, command="run", sub=None, **kw):
+        args = SimpleNamespace(command=command, subcommand=sub, json=False)
+        with (
+            patch.dict(os.environ, {"LDM_HOME": str(self.tmp)}),
+            patch.object(iu, "legacy_install", return_value=self.legacy),
+            patch.object(iu.sys.stdin, "isatty", return_value=tty),
+            patch.object(iu.sys.stdout, "isatty", return_value=tty),
+            patch("ldm_core.constants.VERSION", "2.28.0"),
+            patch.object(iu.UI, "confirm", return_value=answer) as confirm,
+            patch.object(iu.UI, "info"),
+            patch.object(iu.UI, "success"),
+            patch.object(iu, "upgrade_posix", return_value=True) as posix,
+        ):
+            iu.offer_migration(args, kw.get("non_interactive", False))
+        return confirm, posix
+
+    def test_yes_migrates_this_version_into_liferay_ldm(self):
+        confirm, posix = self._offer(answer=True)
+        confirm.assert_called_once()
+        posix.assert_called_once_with(
+            "2.28.0", None, self.legacy, non_interactive=False
+        )
+
+    def test_it_is_asked_once_whatever_the_answer(self):
+        confirm, _ = self._offer(answer=False)
+        confirm.assert_called_once()
+        confirm, posix = self._offer(answer=True)
+        confirm.assert_not_called()
+        posix.assert_not_called()
+
+    def test_scripts_agents_and_the_upgrade_itself_are_never_asked(self):
+        for kwargs in (
+            {"tty": False},
+            {"non_interactive": True},
+            {"command": "system", "sub": "upgrade"},
+            {"command": "mcp"},
+        ):
+            with self.subTest(**kwargs):
+                confirm, posix = self._offer(**kwargs)
+                confirm.assert_not_called()
+                posix.assert_not_called()
+        # None of those used up the one offer.
+        confirm, _ = self._offer()
+        confirm.assert_called_once()
+
+    def test_only_a_single_file_install_is_offered(self):
+        root = make_standalone(self.tmp / "s")
+        main_py = root / "python/lib/python3.13/site-packages/ldm_core/__main__.py"
+        with (
+            patch.object(iu.sys, "platform", "darwin"),
+            patch.object(sys, "frozen", False, create=True),
+        ):
+            with patch.multiple(
+                sys,
+                executable=str(root / "python" / "bin" / "python3"),
+                argv=[str(main_py)],
+                create=True,
+            ):
+                self.assertIsNone(iu.legacy_install())
+            with patch.multiple(
+                sys, executable="/usr/bin/python3", argv=[str(self.legacy)], create=True
+            ):
+                self.assertEqual(iu.legacy_install(), self.legacy.resolve())
+            with patch.multiple(
+                sys,
+                executable="/usr/bin/python3",
+                argv=["liferay_docker.py"],
+                create=True,
+            ):
+                self.assertIsNone(iu.legacy_install())
 
 
 if __name__ == "__main__":
