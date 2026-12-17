@@ -27,6 +27,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import sys
@@ -44,9 +45,17 @@ def _sha256(path: Path) -> str:
 
 def make_handler(package: Path, repo: str, log: Path):
     name = package.name
-    # `ldm package` writes '<digest>  <filename>' (LDM-#2159); serve the same.
-    sha_body = f"{_sha256(package)}  {name}\n".encode()
     size = package.stat().st_size
+    # `ldm package` writes '<digest>  <filename>' (LDM-#2159); serve the same.
+    # Hashed on first request, not here: hashing a stateful package before the
+    # port file was written took longer than the suite's wait on a busy Mac,
+    # which then reported the server as not started. The length is fixed, so
+    # the release listing can give it without hashing.
+    sha_size = 64 + 2 + len(name.encode()) + 1
+
+    @functools.cache
+    def sha_body() -> bytes:
+        return f"{_sha256(package)}  {name}\n".encode()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -75,7 +84,7 @@ def make_handler(package: Path, repo: str, log: Path):
                         },
                         {
                             "name": f"{name}.sha256",
-                            "size": len(sha_body),
+                            "size": sha_size,
                             "url": f"http://{host}/assets/{name}.sha256",
                             "browser_download_url": f"http://{host}/assets/{name}.sha256",
                         },
@@ -91,7 +100,7 @@ def make_handler(package: Path, repo: str, log: Path):
                     for chunk in iter(lambda: handle.read(1 << 20), b""):
                         self.wfile.write(chunk)
             elif self.path == f"/assets/{name}.sha256":
-                self._send(sha_body, "text/plain")
+                self._send(sha_body(), "text/plain")
             else:
                 self.send_response(404)
                 self.end_headers()
