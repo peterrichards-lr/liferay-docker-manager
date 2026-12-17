@@ -97,13 +97,14 @@ class TestTheUpgradePathActuallyCallsIt(unittest.TestCase):
 
         return inspect.getsource(upgrade)
 
-    def test_both_success_paths_announce(self):
-        """TWO sites, because the binary replacement has a plain path and a
+    def test_every_success_path_announces(self):
+        """THREE sites: the single-file replacement has a plain path and a
         sudo fallback, and a user hitting the fallback needs telling just as
-        much as one who does not."""
+        much as one who does not; and the installer-driven upgrade to v2.28.0+
+        (LDM-#2510)."""
         src = self._upgrade_source()
         self.assertEqual(
-            2,
+            3,
             src.count("_announce_post_upgrade_actions(VERSION, latest)"),
             "the notice must fire from BOTH upgrade success paths -- the direct "
             "replacement and the sudo fallback (LDM-#1974)",
@@ -113,7 +114,7 @@ class TestTheUpgradePathActuallyCallsIt(unittest.TestCase):
         """Announcing before the replacement succeeded would tell a user to
         rotate credentials over an upgrade that then failed."""
         src = self._upgrade_source()
-        for match in range(2):
+        for match in range(3):
             idx = -1
             for _ in range(match + 1):
                 idx = src.index(

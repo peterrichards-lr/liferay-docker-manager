@@ -584,19 +584,44 @@ def run_upgrade(handler):  # noqa: C901, PLR0911, PLR0912, PLR0915
             return
 
     # 2. Preparation
-    from ldm_core.install_layout import is_source_checkout, standalone_root
+    from ldm_core.diagnostics import install_upgrade
+    from ldm_core.install_layout import (
+        is_source_checkout,
+        launcher_path,
+        standalone_root,
+        windows_onedir_root,
+    )
 
-    if standalone_root() is not None:
-        # LDM-#2714: the folder-swap upgrade arrives with #2510. Until then a
-        # self-contained install is updated by re-running its installer.
-        UI.die(
-            "This is a self-contained install, which 'ldm upgrade' cannot update "
-            "yet. Re-run the LDM installer to update it."
-        )
     if is_source_checkout():
         UI.die(
             "Self-upgrade is only supported for standalone binaries. Please use 'git pull' for source installations."
         )
+
+    # LDM-#2510: a self-contained install, or any install moving to v2.28.0+,
+    # is upgraded by the target release's own installer. A single-file install
+    # moving to it is migrated into ~/liferay/ldm on the way.
+    folder_root = standalone_root() or windows_onedir_root()
+    if folder_root is not None or install_upgrade.publishes_installer(latest):
+        if not install_upgrade.publishes_installer(latest):
+            UI.die(
+                f"v{latest} predates the self-contained builds (v2.28.0), so "
+                "'ldm upgrade' cannot install it over this one.",
+                tip=(
+                    f"Download that release's single-file build from "
+                    f"{GITHUB_REPO_URL}/releases if you need it."
+                ),
+            )
+        legacy = None if folder_root is not None else launcher_path()
+        if platform.system().lower() == "windows":
+            install_upgrade.upgrade_windows(latest, folder_root, legacy)
+        if not install_upgrade.upgrade_posix(
+            latest, folder_root, legacy, handler.manager.non_interactive
+        ):
+            sys.exit(1)
+        UI.success(f"Successfully upgraded to v{latest}!")
+        _announce_post_upgrade_actions(VERSION, latest)
+        return
+
     exe_path = Path(sys.argv[0]).resolve()
 
     # Download to a system temporary directory that is always writable

@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from ldm_core import install_layout as layout
 
@@ -142,38 +142,6 @@ class CallersUseTheLayout(Layouts):
             exposed = _exposed_binary(None)
         self.assertIsNotNone(exposed)
         self.assertEqual(exposed[0], launcher.resolve())
-
-    def test_upgrade_refuses_a_standalone_install_rather_than_calling_it_source(self):
-        from types import SimpleNamespace
-
-        from ldm_core.diagnostics import upgrade
-
-        handler = MagicMock()
-        handler.manager.non_interactive = True
-        handler.manager.args = SimpleNamespace(
-            repair=True, pre_release=False, version=None, force=False
-        )
-
-        def die(message, *_a, **_k):
-            raise SystemExit(message)
-
-        with (
-            self.as_standalone(),
-            patch.object(sys, "frozen", False, create=True),
-            patch.object(upgrade.UI, "die", side_effect=die),
-            # Past the layout check is the download: reaching it is a failure.
-            patch.object(
-                upgrade.tempfile,
-                "mkstemp",
-                side_effect=AssertionError(
-                    "went on to download over a self-contained install"
-                ),
-            ),
-            self.assertRaises(SystemExit) as ctx,
-        ):
-            upgrade.run_upgrade(handler)
-        self.assertIn("self-contained install", str(ctx.exception.code))
-        self.assertNotIn("git pull", str(ctx.exception.code))
 
     def test_the_dashboard_starts_this_ldm_in_each_layout(self):
         from ldm_core.dashboard import server
