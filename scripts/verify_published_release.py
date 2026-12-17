@@ -57,6 +57,9 @@ SELF_CONTAINED_ARCHIVES = (
     "ldm-linux-x86_64.tar.gz",
     "ldm-linux-aarch64.tar.gz",
     "ldm-windows.zip",
+    # LDM-#2511: the installers that put them in ~/liferay/ldm.
+    "install.sh",
+    "install.ps1",
 )
 SELF_CONTAINED_SINCE = (2, 28, 0)
 

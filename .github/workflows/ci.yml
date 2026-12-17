@@ -735,12 +735,15 @@ jobs:
           cp scripts/install_verification.sh bin-temp/
           cp scripts/install_verification.ps1 bin-temp/
           chmod +x bin-temp/install_verification.sh
+          # LDM-#2511: the user installers, served from the release so
+          # .../releases/latest/download/install.sh always matches its archives.
+          cp scripts/install.sh scripts/install.ps1 bin-temp/
 
       - name: Generate Checksums
         shell: bash
         run: |
           cd bin-temp
-          sha256sum ldm-linux ldm-macos-arm64 ldm-macos-x86_64 ldm-windows.exe ldm-macos-arm64.tar.gz ldm-macos-x86_64.tar.gz ldm-linux-x86_64.tar.gz ldm-linux-aarch64.tar.gz ldm-windows.zip verification-bundle.zip install_verification.sh install_verification.ps1 > checksums.txt
+          sha256sum ldm-linux ldm-macos-arm64 ldm-macos-x86_64 ldm-windows.exe ldm-macos-arm64.tar.gz ldm-macos-x86_64.tar.gz ldm-linux-x86_64.tar.gz ldm-linux-aarch64.tar.gz ldm-windows.zip install.sh install.ps1 verification-bundle.zip install_verification.sh install_verification.ps1 > checksums.txt
           # LDM-#2611: compatibility.json is published from the repository
           # root, so hash it there under its published name -- as
           # `../compatibility.json` the line fails a user's `sha256sum -c`.
@@ -760,6 +763,8 @@ jobs:
             bin-temp/ldm-linux-x86_64.tar.gz
             bin-temp/ldm-linux-aarch64.tar.gz
             bin-temp/ldm-windows.zip
+            bin-temp/install.sh
+            bin-temp/install.ps1
             bin-temp/checksums.txt
             bin-temp/LICENSE
             bin-temp/verification-bundle.zip

@@ -33,30 +33,56 @@ Check out our **[Video Showcase](docs/showcase/README.md)** to see short demonst
 
 ## 🚀 Quick Start
 
-The standalone binary is the recommended way to use LDM. Copy and run the block specific to your environment:
+The standalone build is the recommended way to use LDM.
 
-### macOS (Apple Silicon)
+### LDM v2.28.0 and later: one command, no `sudo`
+
+macOS, Linux and WSL2 (run as your normal user):
+
+```bash
+curl -fsSL https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/install.sh | sh
+```
+
+Windows (a normal, non-elevated PowerShell):
+
+```powershell
+irm https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/install.ps1 | iex
+```
+
+The installer puts LDM in `~/liferay/ldm` (`%USERPROFILE%\liferay\ldm` on
+Windows), checks it against the release's `checksums.txt`, and adds it to your
+`PATH`. Run it again to upgrade or repair. Options -- a specific `--version`,
+an offline `--archive`, `--no-path`, `--dry-run` -- are described in the
+install guides for [macOS](docs/how-to/install_macos.md),
+[Linux](docs/how-to/install_linux.md) and
+[Windows](docs/how-to/install_windows.md).
+
+### Earlier versions (before v2.28.0)
+
+Copy and run the block specific to your environment:
+
+#### macOS (Apple Silicon)
 
 ```bash
 sudo curl -L https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/ldm-macos-arm64 -o /usr/local/bin/ldm
 sudo chmod +x /usr/local/bin/ldm
 ```
 
-### macOS (Apple Intel)
+#### macOS (Apple Intel)
 
 ```bash
 sudo curl -L https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/ldm-macos-x86_64 -o /usr/local/bin/ldm
 sudo chmod +x /usr/local/bin/ldm
 ```
 
-### Linux / WSL2
+#### Linux / WSL2
 
 ```bash
 sudo curl -L https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/ldm-linux -o /usr/local/bin/ldm
 sudo chmod +x /usr/local/bin/ldm
 ```
 
-### Windows (PowerShell)
+#### Windows (PowerShell)
 
 ```powershell
 New-Item -ItemType Directory -Force -Path "$HOME\bin"
@@ -200,4 +226,4 @@ Liferay Docker Manager is a community project maintained by Peter Richards. It i
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*
+*Last Updated: 2026-12-16* | *Last Reviewed: 2026-12-16*

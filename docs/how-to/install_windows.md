@@ -1,6 +1,56 @@
 # Install on Windows
 
-Open PowerShell as an Administrator and run:
+## LDM v2.28.0 and later (recommended)
+
+Open a **normal (non-elevated) PowerShell** -- no Administrator rights are
+needed, and the installer refuses to run elevated -- and run:
+
+```powershell
+irm https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/install.ps1 | iex
+```
+
+It installs LDM into `%USERPROFILE%\liferay\ldm` (an existing
+`%USERPROFILE%\Liferay` folder is used as it is, never renamed), checks the
+download against the release's `checksums.txt`, and puts that folder first on
+your **user** `PATH`. `ldm` works in the same window straight away; other open
+terminals need restarting. Then check the install:
+
+```powershell
+ldm --version
+ldm doctor
+```
+
+LDM runs entirely from that folder: nothing is unpacked to `%TEMP%` when it
+starts. Running the installer again upgrades or repairs the install: the new
+version is unpacked next to the old one and swapped in, and the old one is put
+back if anything fails. Close any running `ldm` first. If an older `ldm.exe`
+would still run first -- one on the machine `PATH`, which Windows searches
+before the user `PATH` -- the installer warns and shows how to remove it. A copy
+from the earlier instructions below, in `%USERPROFILE%\bin`, is simply no
+longer first and can be deleted.
+
+To pass options, run the script as a script block:
+
+```powershell
+# A specific release, or a pre-release
+& ([scriptblock]::Create((irm https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/install.ps1))) -Version v2.28.0
+
+# See what it would do, change nothing
+& ([scriptblock]::Create((irm https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/install.ps1))) -DryRun
+```
+
+| Option | Effect |
+| --- | --- |
+| `-Version vX.Y.Z` | Install this release (default: the latest). |
+| `-Archive FILE -Checksums FILE` | Install from `ldm-windows.zip` and `checksums.txt` you downloaded yourself (offline installs). |
+| `-BaseUrl URL` | Download from a mirror that holds the release assets. |
+| `-Prefix DIR` | Install somewhere other than `%USERPROFILE%\liferay\ldm`. |
+| `-NoPath` | Leave the user `PATH` alone. |
+| `-DryRun` | Print the plan and exit. |
+
+## Earlier versions (before v2.28.0)
+
+Releases before v2.28.0 ship a single `ldm-windows.exe`. Open PowerShell as an Administrator and run:
 
 ```powershell
 # Create a bin folder if it doesn't exist
@@ -117,4 +167,4 @@ backend -- run `wsl --shutdown` afterwards to restore them.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-25* | *Last Reviewed: 2026-11-25*
+*Last Updated: 2026-12-16* | *Last Reviewed: 2026-12-16*
