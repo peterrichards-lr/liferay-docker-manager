@@ -4257,12 +4257,16 @@ elif [[ "$OSTYPE" == "linux"* ]] && command -v unshare &>/dev/null; then
     SUDO_BLOCK_OUT=$(unshare -r "$LDM_CMD" system version 2>&1 || true)
     if echo "$SUDO_BLOCK_OUT" | grep -q "Do not run LDM with 'sudo'"; then
         report_ok "✅ Sudo Guard verified (Blocked 'version')."
-        
-        # Verify that exempted commands are NOT blocked
-        if unshare -r "$LDM_CMD" system fix-hosts --help >/dev/null 2>&1; then
-            report_ok "✅ Sudo Guard verified (Allowed 'fix-hosts')."
+
+        # LDM-#2520: no command is exempt any more. fix-hosts elevates its
+        # own write, so it must be refused as root like everything else.
+        # Captured first: under pipefail, ldm's exit 1 for the refusal would
+        # fail a `| grep -q` pipeline even when the message matched.
+        FIXHOSTS_ROOT_OUT=$(unshare -r "$LDM_CMD" system fix-hosts 2>&1 || true)
+        if echo "$FIXHOSTS_ROOT_OUT" | grep -q "Do not run LDM with 'sudo'"; then
+            report_ok "✅ Sudo Guard verified (Blocked 'fix-hosts' too, LDM-#2520)."
         else
-            echo "❌ ERROR: Sudo Guard incorrectly blocked 'fix-hosts'!" && exit 1
+            echo "❌ ERROR: Sudo Guard let 'fix-hosts' run as root (LDM-#2520)." | tee -a "$RESULTS_FILE_TMP" && exit 1
         fi
     else
         # If unshare failed for other reasons (e.g. namespaces disabled), skip gracefully
@@ -4291,8 +4295,10 @@ else
         disown $TRAY_PID 2>/dev/null || true
         kill $TRAY_PID 2>/dev/null || true
     else
-        echo "❌ ERROR: System Tray application crashed or failed to start."
-        cat tray.log
+        # To the report, not only the console: v2.28.0-pre.2's macOS tray
+        # failure left the report with no reason at all.
+        echo "❌ ERROR: System Tray application crashed or failed to start." | tee -a "$RESULTS_FILE_TMP"
+        { echo "--- tray.log ---"; cat tray.log; echo "--- end ---"; } | tee -a "$RESULTS_FILE_TMP"
         exit 1
     fi
 fi

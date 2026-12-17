@@ -79,9 +79,13 @@ def ensure_gui_installed():
     """
     # LDM-#2714: as for mcp above -- a build carrying pystray and Pillow uses
     # its own, never ones an older Python compiled into the plugin folder.
+    # On macOS pystray's backend also needs PyObjC: a build carrying pystray
+    # without it (v2.28.0-pre.2's self-contained archive) is not complete, and
+    # returning here left the tray unable to start.
     if (
         importlib.util.find_spec("pystray") is not None
         and importlib.util.find_spec("PIL") is not None
+        and (sys.platform != "darwin" or importlib.util.find_spec("objc") is not None)
     ):
         return
 
@@ -96,6 +100,7 @@ def ensure_gui_installed():
     if (
         importlib.util.find_spec("pystray") is None
         or importlib.util.find_spec("PIL") is None
+        or (sys.platform == "darwin" and importlib.util.find_spec("objc") is None)
     ):
         print("🟢 Initializing GUI Plugin dependencies (one-time setup)...")
         # Install the dependencies dynamically

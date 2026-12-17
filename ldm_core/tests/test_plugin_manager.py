@@ -146,3 +146,48 @@ class TestMcpPinConsistency(unittest.TestCase):
             declared,
             "plugin_manager.MCP_PIN has drifted from pyproject.toml",
         )
+
+
+@patch("ldm_core.plugin_manager.get_actual_home")
+@patch("ldm_core.plugin_manager.subprocess.run")
+def test_a_macos_build_without_pyobjc_still_gets_it(mock_run, mock_get_home, tmp_path):
+    """v2.28.0-pre.2: the self-contained macOS build carried pystray and
+    Pillow but not PyObjC, and the early return took that as complete, so the
+    tray could not start. Without `objc` it must still install."""
+    from ldm_core.plugin_manager import ensure_gui_installed
+
+    present = {"pystray", "PIL"}
+    mock_get_home.return_value = tmp_path
+    with (
+        patch(
+            "ldm_core.plugin_manager.importlib.util.find_spec",
+            side_effect=lambda name: object() if name in present else None,
+        ),
+        patch("sys.platform", "darwin"),
+        patch.object(sys, "path", list(sys.path)),
+    ):
+        ensure_gui_installed()
+    mock_run.assert_called_once()
+    assert "pyobjc-framework-Quartz" in mock_run.call_args[0][0]
+
+
+@patch("ldm_core.plugin_manager.get_actual_home")
+@patch("ldm_core.plugin_manager.subprocess.run")
+def test_a_complete_build_installs_nothing(mock_run, mock_get_home, tmp_path):
+    from ldm_core.plugin_manager import ensure_gui_installed
+
+    mock_get_home.return_value = tmp_path
+    for platform_name, present in (
+        ("darwin", {"pystray", "PIL", "objc"}),
+        ("linux", {"pystray", "PIL"}),
+    ):
+        with (
+            patch(
+                "ldm_core.plugin_manager.importlib.util.find_spec",
+                side_effect=lambda name, p=present: object() if name in p else None,
+            ),
+            patch("sys.platform", platform_name),
+            patch.object(sys, "path", list(sys.path)),
+        ):
+            ensure_gui_installed()
+    mock_run.assert_not_called()
