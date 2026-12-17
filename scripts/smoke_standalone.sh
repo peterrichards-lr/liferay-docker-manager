@@ -60,6 +60,18 @@ case "$loaded" in
         ;;
 esac
 
+# The tray's macOS backend: pystray imports PyObjC's AppKit and Quartz. The
+# build installs them by name because pip skips `sys_platform == "darwin"`
+# markers when cross-installing from Linux -- v2.28.0-pre.2 shipped without
+# them and the tray could not start.
+if [ "$(uname -s)" = Darwin ]; then
+    if ! "$root/python/bin/python3" -I -c 'import objc, AppKit, Quartz, pystray' 2>&1; then
+        echo "::error::$archive: the bundled Python cannot import PyObjC and pystray, so 'ldm tray' cannot start."
+        exit 1
+    fi
+    echo "  tray backend -> PyObjC and pystray import"
+fi
+
 (cd "$work" && "$work/path/ldm" init test-project-standalone -y --no-up)
 
 shiv_after="$(shiv_count)"
