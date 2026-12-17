@@ -81,5 +81,57 @@ class FakeRelease(unittest.TestCase):
         self.assertIn("GET /repos/acme/other/releases/latest", lines)
 
 
+class ItListensBeforeHashing(unittest.TestCase):
+    """v2.28.0-pre.1 on macOS: the server hashed the whole package before it
+    wrote its port, longer than the suite waited, so the suite reported it as
+    not started. The hash is now taken on the first checksum request."""
+
+    def _module(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("fake_github_release", SCRIPT)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_making_the_handler_reads_no_package_bytes(self):
+        module = self._module()
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp) / "demo.ldmp"
+            pkg.write_bytes(b"x" * 10)
+            with patch.object(
+                module, "_sha256", side_effect=AssertionError("hashed at startup")
+            ):
+                module.make_handler(pkg, "acme/demo", Path(tmp) / "log")
+
+    def test_the_listed_size_is_the_served_length(self):
+        import json
+        import threading
+        import urllib.request
+
+        module = self._module()
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp) / "demo.ldmp"
+            pkg.write_bytes(b"x" * 10)
+            server = module.ThreadingHTTPServer(
+                ("127.0.0.1", 0),
+                module.make_handler(pkg, "acme/demo", Path(tmp) / "log"),
+            )
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            base = f"http://127.0.0.1:{server.server_port}"
+            with urllib.request.urlopen(f"{base}/repos/acme/demo/releases/latest") as r:  # nosec B310 - loopback
+                assets = json.load(r)["assets"]
+            sha = next(a for a in assets if a["name"].endswith(".sha256"))
+            with urllib.request.urlopen(sha["url"]) as r:  # nosec B310 - loopback
+                body = r.read()
+        self.assertEqual(sha["size"], len(body))
+        self.assertEqual(
+            body.split()[0].decode(), hashlib.sha256(b"x" * 10).hexdigest()
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
