@@ -3280,6 +3280,23 @@ def resolve_release_announcements(version, announcements):
     return []
 
 
+def _offer_install_migration(args):
+    """LDM-#2510: once, interactively, offer to move a single-file install
+    into ~/liferay/ldm.
+
+    It must never end the command the user typed: a failed download dies with
+    SystemExit, which is caught here as well as any other error.
+    """
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return
+    from contextlib import suppress
+
+    from ldm_core.diagnostics.install_upgrade import offer_migration
+
+    with suppress(Exception, SystemExit):
+        offer_migration(args, bool(getattr(args, "non_interactive", False)))
+
+
 def check_and_display_upgrade_banner():
     # Only run if not completing/testing
 
@@ -4255,6 +4272,7 @@ def main():
 
     manager = LiferayManager(args)
     check_and_display_upgrade_banner()
+    _offer_install_migration(args)
 
     _resolve_service_disambiguation(args)
     _resolve_undeploy_positionals(args)
