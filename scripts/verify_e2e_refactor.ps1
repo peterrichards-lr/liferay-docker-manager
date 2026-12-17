@@ -8555,7 +8555,8 @@ assert 'osgi/configs:/opt/liferay/osgi/configs' in compose, (
             "--log", ('"{0}"' -f $urlLog)
         )
         $urlServer = Start-Process -FilePath $VENV_PYTHON -ArgumentList $urlArgs -PassThru -NoNewWindow
-        for ($i = 0; $i -lt 50; $i++) {
+        # Up to 30s, as the .sh twin: a 10s wait failed once on macOS.
+        for ($i = 0; $i -lt 150; $i++) {
             if ((Test-Path $urlPortFile) -and ((Get-Item $urlPortFile).Length -gt 0)) { break }
             Start-Sleep -Milliseconds 200
         }

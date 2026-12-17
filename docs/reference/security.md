@@ -158,12 +158,14 @@ LDM uses `mkcert` to provide a "Green Lock" experience for projects that use SSL
 
 ## 7. Sudo & Internalized Elevation
 
-To protect the integrity of the application cache (`~/.shiv`) and ensure consistent file ownership, **LDM prohibits being run with the `sudo` prefix.**
+To keep everything in your home folder owned by you, **LDM refuses to run with the `sudo` prefix or as `root`, for every command.** Until v2.28.0, `ldm system upgrade` and `ldm system fix-hosts` were exempt. Neither needs to be: both ask for elevation themselves for the one step that needs it. From v2.28.0, LDM is installed in a folder you own (`~/liferay/ldm`), so running it as root would run code any process of yours can change with root's privileges (LDM-#2520).
+
+Three overrides allow root, for containers and CI images where root is the only user: the environment variable `LDM_ALLOW_ROOT=true`, running under GitHub Actions (`GITHUB_ACTIONS=true`), or a file named `.ldm_allow_root` beside LDM's code. Use them only where there is no other account.
 
 The tool utilizes a "Just-in-Time" elevation strategy. It runs as your standard user and only invokes `sudo` internally for specific system-level operations:
 
 - **`ldm fix-hosts`**: Requests elevation to append entries to `/etc/hosts`. On Windows the edit runs in an elevated PowerShell (UAC prompt) that LDM waits for; the script is passed as `-EncodedCommand`, so nothing in it is reinterpreted on the way, and its exit code decides success.
-- **`ldm upgrade`**: Requests elevation to replace the binary in system paths like `/usr/local/bin`. Uses a `cp` + `rm` pattern to handle cross-device links during replacement. On Windows, it seamlessly requests administrative privileges via UAC prompts when replacing the binary. Supports optional `--beta` flag for opting into pre-releases.
+- **`ldm upgrade`**: From v2.28.0 an upgrade needs no elevation: it installs into `~/liferay/ldm`. Moving an older install there asks once, to replace a root-owned `/usr/local/bin/ldm` with a symlink to the new install. Upgrading to a release before v2.28.0 still requests elevation to replace a binary in a system path such as `/usr/local/bin`.
 
 This ensures that all project data and temporary files remain owned by your local user, preventing permission-related lockouts.
 
@@ -233,4 +235,4 @@ f7e5b56e5e4e6e94fe5de5424e66fef84be863f385
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-08* | *Last Reviewed: 2026-12-08*
+*Last Updated: 2026-12-17* | *Last Reviewed: 2026-12-17*

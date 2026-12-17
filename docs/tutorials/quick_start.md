@@ -374,14 +374,12 @@ This occurs when the shared IP address hits the GitHub unauthenticated REST API 
 
 ## 🛠️ Troubleshooting: Sudo & Root Issues
 
-LDM strictly prohibits being run with `sudo` or as the `root` user (except for internal, just-in-time elevation).
+LDM refuses to run with `sudo` or as the `root` user, for every command, `ldm system upgrade` and `ldm system fix-hosts` included. It runs as your standard user and asks for your password itself, only for the step that needs it:
 
-LDM runs as your standard user and only invokes `sudo` internally for specific system-level operations:
+- **`ldm fix-hosts`**: requests elevation to append entries to `/etc/hosts`.
+- **`ldm upgrade`**: from v2.28.0 an upgrade needs none. Moving an older install into `~/liferay/ldm` asks once, to replace a root-owned `/usr/local/bin/ldm` with a symlink.
 
-- **`ldm fix-hosts`**: Requests elevation to append entries to `/etc/hosts`.
-- **`ldm upgrade`**: Requests elevation to replace the binary in system paths like `/usr/local/bin`. Uses a `cp` + `rm` pattern to handle cross-device links during replacement. On Windows, it seamlessly requests administrative privileges via UAC prompts when replacing the binary.
-
-Standalone LDM binaries use a cache directory in your home folder (`~/.shiv`). Running as root causes this cache to become owned by root, which prevents the tool from functioning correctly when run as a standard user later.
+Running as root leaves files in your home folder owned by root, such as `~/.ldm` and, for builds before v2.28.0, the `~/.shiv` cache. They then break LDM when you run it as yourself. For containers and CI images where root is the only user, see the overrides in [Security, section 7](../reference/security.md).
 
 **The Fix**:
 
@@ -774,4 +772,4 @@ LDM binaries use **"Magic Byte" detection** to accurately report their checksum 
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-16* | *Last Reviewed: 2026-12-16*
+*Last Updated: 2026-12-17* | *Last Reviewed: 2026-12-17*

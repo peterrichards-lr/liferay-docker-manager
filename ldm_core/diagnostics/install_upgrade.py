@@ -301,3 +301,102 @@ def upgrade_windows(version: str, standalone: Path | None, legacy: Path | None) 
     )
     UI.success("Upgrade staged. It completes in a separate window once this one exits.")
     sys.exit(0)
+
+
+# --- First-run offer (LDM-#2510) ---------------------------------------------
+#
+# A release before v2.28.0 upgrades with its OWN code, a `sudo install` into
+# /usr/local/bin, so whatever version someone jumps from, they arrive here
+# still in a single-file install. The first interactive run of a v2.28.0+
+# single-file build offers the move once; `ldm upgrade` makes it either way.
+
+# ~/.ldmrc key recording that the offer was made, so it is made once.
+OFFER_KEY = "install_migration_offered"
+
+# Commands that must not be interrupted by a question: the upgrade migrates
+# anyway, and the rest are machine-facing or about the install itself.
+_NO_OFFER = {("system", "upgrade"), ("upgrade", None), ("mcp", None), ("tray", None)}
+
+
+def legacy_install() -> Path | None:
+    """The single-file `ldm` this process runs from, on macOS/Linux, or None.
+
+    None for a self-contained or Windows install, and for a source checkout.
+    """
+    from ldm_core.install_layout import (
+        is_frozen,
+        is_source_checkout,
+        launcher_path,
+        standalone_root,
+    )
+
+    if sys.platform.startswith("win") or is_frozen():
+        return None
+    if standalone_root() is not None or is_source_checkout():
+        return None
+    exe = launcher_path()
+    if exe.suffix.lower() == ".py" or not exe.is_file():
+        return None
+    return exe
+
+
+def _offer_applies(args, non_interactive: bool) -> bool:
+    """Whether this run may be asked: an interactive human, not a machine."""
+    from ldm_core.constants import VERSION
+
+    command = (getattr(args, "command", None), getattr(args, "subcommand", None))
+    machine_facing = (
+        non_interactive
+        or getattr(args, "json", False) is True
+        or not (sys.stdin.isatty() and sys.stdout.isatty())
+    )
+    return not (
+        command in _NO_OFFER
+        or (command[0], None) in _NO_OFFER
+        or machine_facing
+        or not publishes_installer(VERSION)
+    )
+
+
+def offer_migration(args, non_interactive: bool) -> None:
+    """Offer once to move a single-file install into ~/liferay/ldm.
+
+    Interactive terminals only: a script or agent is never asked, and never
+    sees its output change. Best effort; it never stops the command.
+    """
+    from ldm_core.constants import VERSION
+
+    if not _offer_applies(args, non_interactive):
+        return
+    legacy = legacy_install()
+    if legacy is None:
+        return
+
+    from ldm_core.utils import (
+        get_actual_home,
+        load_global_config_safe,
+        save_global_config_safe,
+    )
+
+    rc = get_actual_home() / ".ldmrc"
+    data = load_global_config_safe(rc)
+    if data.get(OFFER_KEY):
+        return
+    data[OFFER_KEY] = VERSION
+    save_global_config_safe(rc, data)
+
+    target = default_prefix()
+    UI.info(
+        f"\nLDM now installs into {target}, a folder you own, so upgrades "
+        f"need no password. This copy runs from {legacy}."
+    )
+    if not UI.confirm(f"Move it to {target} now?", "Y"):
+        UI.info(
+            "Left as it is. 'ldm upgrade' will move it, or run "
+            "'ldm upgrade --repair' to move it now. You won't be asked again."
+        )
+        return
+    if upgrade_posix(VERSION, None, legacy, non_interactive=False):
+        UI.success(
+            f"LDM v{VERSION} is installed in {target}. Open a new terminal to use it."
+        )

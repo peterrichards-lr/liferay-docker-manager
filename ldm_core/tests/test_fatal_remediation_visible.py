@@ -39,23 +39,37 @@ class TestSudoRefusalShowsTheFix(unittest.TestCase):
     """The root guard runs on EVERY invocation, so it is the first thing a
     new Linux user meets when Docker needs group membership."""
 
-    def _run_as_root_on_linux(self):
+    def _run_as_root_on_linux(self, command="run", subcommand=None, env=None):
         import argparse
 
         from ldm_core.cli import _check_root_safety
 
-        args = argparse.Namespace(command="run", subcommand=None)
+        args = argparse.Namespace(command=command, subcommand=subcommand)
+        environ = {"LDM_ALLOW_ROOT": "false", "GITHUB_ACTIONS": "false"}
+        environ.update(env or {})
         with (
             patch("os.geteuid", return_value=0),
             patch.object(platform, "system", return_value="Linux"),
-            patch.dict(
-                "os.environ", {"LDM_ALLOW_ROOT": "false", "GITHUB_ACTIONS": "false"}
-            ),
+            patch.dict("os.environ", environ),
             patch("ldm_core.cli.SCRIPT_DIR") as script_dir,
         ):
             script_dir.__truediv__.return_value.exists.return_value = False
             with _default_verbosity():
                 return _capture(lambda: _check_root_safety(args))
+
+    def test_upgrade_and_fix_hosts_are_refused_too(self):
+        """LDM-#2520: no command is exempt. Both elevate for themselves."""
+        for sub in ("upgrade", "fix-hosts"):
+            with self.subTest(subcommand=sub):
+                output = self._run_as_root_on_linux("system", sub)
+                self.assertIn("Do not run LDM with 'sudo'", output)
+                self.assertIn("asks for your password", output)
+
+    def test_the_overrides_still_allow_root(self):
+        for env in ({"LDM_ALLOW_ROOT": "true"}, {"GITHUB_ACTIONS": "true"}):
+            with self.subTest(env=env):
+                output = self._run_as_root_on_linux("system", "upgrade", env)
+                self.assertNotIn("Do not run LDM with 'sudo'", output)
 
     def test_it_still_refuses(self):
         """The guard itself must not be weakened by making it talkative."""

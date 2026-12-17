@@ -8445,7 +8445,9 @@ if [ "$ROUNDTRIP_OK" = true ]; then
     "$VENV_PYTHON" "${E2E_SCRIPT_DIR}/fake_github_release.py" "$ROUNDTRIP_PKG" ldm-e2e/roundtrip \
         --port-file "${URL_DIR}/port" --log "${URL_DIR}/requests.log" &
     URL_SERVER_PID=$!
-    for _ in $(seq 1 50); do
+    # Up to 30s: an interpreter's first start on a busy machine can take a
+    # while (a 10s wait failed once on macOS for v2.28.0-pre.1).
+    for _ in $(seq 1 150); do
         [ -s "${URL_DIR}/port" ] && break
         sleep 0.2
     done
