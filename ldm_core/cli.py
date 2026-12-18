@@ -1515,6 +1515,16 @@ def get_parser():  # noqa: PLR0915
                 action="store_true",
                 help="Apply portal-patches/ JARs even when their recorded Liferay version does not match this project's release line, or the target JAR is absent from the image",
             )
+            p.add_argument(
+                "--apply",
+                action="store_true",
+                help=(
+                    "Re-apply the project's configuration first (as 'ldm run' "
+                    "does: sync ~/.ldm/common, write portal-ext.properties, "
+                    "regenerate docker-compose.yml), then recreate the "
+                    "containers. Existing projects only"
+                ),
+            )
         if cmd == "logs":
             p.add_argument("-f", "--follow", action="store_true")
             p.add_argument(
@@ -3688,6 +3698,7 @@ def _build_command_map(args, manager):
             getattr(args, "service", None),
             all_projects=args.all,
             force_recreate=getattr(args, "force_recreate", False),
+            apply=getattr(args, "apply", False),
         ),
         ("down", None): lambda: manager.runtime.cmd_down(
             getattr(args, "project", None),

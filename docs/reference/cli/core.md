@@ -856,12 +856,14 @@ The generated `docker-compose.yml` gives the `liferay` service a `stop_grace_per
 
 That hint previously named `ldm run`. `ldm run` remains the correct command when containers were *removed* rather than stopped (the `Not Created` state described above), but having just stopped them, `ldm stop` knows that is not the state the project is in.
 
-`restart` restarts the containers from the project's **existing** `docker-compose.yml`, and so does `restart --force-recreate`. Neither re-renders it from the project's `meta`, so a change to `meta` -- a `custom_env` key, a JVM flag -- is not applied by `restart`. Use `ldm stop` and then `ldm run`. `restart` now says so, along with what it did (LDM-#2317):
+`restart` restarts the containers from the project's **existing** `docker-compose.yml`, and so does `restart --force-recreate`. Neither re-renders it from the project's `meta`, so a change to `meta` -- a `custom_env` key, a JVM flag -- is not applied by `restart`. Use `ldm restart --apply` (below). `restart` says so, along with what it did (LDM-#2317):
 
 ```text
 ✅  Project 'my-project' restarted. Liferay is still starting -- run 'ldm wait my-project' before relying on it.
-💡  Next step: 'ldm restart' reuses the existing docker-compose.yml. To apply changes made to the project's meta, run 'ldm stop' and then 'ldm run'.
+💡  Next step: 'ldm restart' reuses the existing docker-compose.yml. To apply changes made to the project's meta, run 'ldm restart --apply'.
 ```
+
+`ldm restart --apply [project]` first runs the configuration steps `ldm run` runs on an existing project: it resolves the configuration, syncs `~/.ldm/common/`, writes `portal-ext.properties` (leaving its [user section](../../explanation/properties.md#5-the-user-section) alone) and regenerates `docker-compose.yml`. It then recreates the containers (`up -d --force-recreate --remove-orphans`), applying portal patches as `--force-recreate` does and honouring `--force-portal-patches` (LDM-#2731). It never offers to create a project: on a folder that is not one it exits non-zero, names `ldm run`, and creates nothing. It applies to one whole project, so it refuses `--all` and a service name. Like plain `restart`, it returns once the containers are recreated; follow it with `ldm wait <project>`.
 
 `restart` returns once the containers are back, not once Liferay serves, so a
 request sent straight afterwards can get `404`. Scripts should follow it with
@@ -880,6 +882,7 @@ single non-Liferay service prints only `restarted.`
 - **`--fix-permissions`** (Only for `start` and `run`): Forces root permission reclamation on bind-mounted host directories. Useful for resolving Liferay lock crashes when running macOS/Windows Docker Desktop against external drives or network shares. ![Added in v2.15.22](https://img.shields.io/badge/Added%20in-v2.15.22-blue)
 - **`--force-recreate`** (For `run`, `start`, and `restart`): Recreates containers even if their configuration and image haven't changed. **Note:** Since native Docker `start` doesn't support recreation, passing this to `ldm start` or `ldm restart` will smoothly intercept and route to `up -d --force-recreate` under the hood. ![Added in v2.15.23](https://img.shields.io/badge/Added%20in-v2.15.23-blue)
 - **`--force-portal-patches`** (For `run`, `start`, `restart` and `import`): Applies JARs from the project's `portal-patches/` directory even when their recorded `introduced_in` release does not match the release being booted, or when the target JAR is absent from the image. Without it, a release-line mismatch aborts the boot. See [Patching Core Portal JARs](../../how-to/portal_patches.md). ![Added in v2.16.0](https://img.shields.io/badge/Added%20in-v2.16.0-blue)
+- **`--apply`** (Only for `restart`): Re-applies the project's configuration -- `~/.ldm/common/`, `portal-ext.properties`, `docker-compose.yml`, as `ldm run` writes them for an existing project -- and then recreates the containers. Existing projects only; see above. ![Added in v2.28.1](https://img.shields.io/badge/Added%20in-v2.28.1-blue)
 - **`--verify-mac`** (Only for `start` and `restart`): Also checks the pinned MAC against the node's own interfaces, over SSH. The MAC *comparison* -- container against configured value -- always runs on these commands and is free, being a local `docker inspect`; this adds the extra round trip that answers a different question: "is the configured address one this node actually has?" It is off by default because that round trip was measured turning a 2.9s restart into 4.3s, and because a wrong pin is already caught once at `ldm target add`, where a typo is cheapest to fix. Use it when a node's interfaces may have changed since it was registered. ![Added in v2.23.0](https://img.shields.io/badge/Added%20in-v2.23.0-blue)
 - **`-V`, `--volumes`** (Only for `down`/`rm`): Also removes the project's Docker Compose volumes. Implied automatically by `--delete`.
 - **`--infra`** (Only for `down`/`rm`): Also tears down the shared global infrastructure (Proxy, Search, etc.), independently of whatever project is targeted -- can be combined with a project target or passed alone. With `-y`, it refuses (exit 3) while any **other** LDM project is running, naming each one with an `ldm stop` command, and also when it cannot tell what is running; pass `--force` to tear down anyway. The project named in the same `ldm rm <project> --infra` call does not count as another project. Interactively, the existing confirmation still applies (LDM-#2371).
@@ -903,6 +906,7 @@ single non-Liferay service prints only `restarted.`
 ```bash
 ldm stop --all            # Stop all running projects in the workspace
 ldm restart --all         # Restart all running projects
+ldm restart --apply       # Re-apply meta and common/ changes, then recreate the containers
 ldm restart               # Full stack restart (graceful stop + run)
 ldm down --volumes        # Tear down stack and clear all database/data state
 ldm down --infra          # Also tear down the global infrastructure (Proxy, Search)
@@ -1179,4 +1183,4 @@ The following flags can be passed to almost any command:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*
+*Last Updated: 2026-12-18* | *Last Reviewed: 2026-12-18*

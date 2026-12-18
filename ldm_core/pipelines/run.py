@@ -946,7 +946,7 @@ class ConfigResolutionStage(PipelineStage):
             tag = None
         else:
             tag = (
-                manager.args.tag
+                getattr(manager.args, "tag", None)
                 or project_meta.get("tag")
                 or manager.defaults.get("tag")
             )
@@ -1634,7 +1634,7 @@ class ConfigResolutionStage(PipelineStage):
         from ldm_core.hostnames import localhost_name_for, normalize_host_name_or_die
 
         host_name = (
-            normalize_host_name_or_die(manager.args.host_name)
+            normalize_host_name_or_die(getattr(manager.args, "host_name", None))
             or project_meta.get("host_name")
             or manager.defaults.get("host_name")
             or "localhost"

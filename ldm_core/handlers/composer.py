@@ -1953,7 +1953,29 @@ class ComposerService:
                 }
             )
 
-        self.manager.config.update_portal_ext(paths, forwarded_props)
+        kept_for_user = self.manager.config.update_portal_ext(paths, forwarded_props)
+        # LDM-#2730: a key the portal-ext user section sets is left to it, so
+        # with SSL or sharing on the project keeps its own value. Keeping it
+        # silently would serve the wrong host through the proxy or tunnel.
+        if (
+            isinstance(kept_for_user, dict)
+            and not tunnel_managed_cors
+            and (share_host or ssl_enabled)
+        ):
+            reason = "sharing" if share_host else "SSL"
+            for key in (
+                "web.server.host",
+                "web.server.protocol",
+                "web.server.https.port",
+            ):
+                if key in kept_for_user:
+                    wanted, kept = kept_for_user[key]
+                    UI.warning(
+                        f"portal-ext.properties: '{key}' is set to '{kept}' in the "
+                        f"user section, but {reason} needs '{wanted}'. Keeping "
+                        "the user section's value; change or remove it there "
+                        "if the portal should use the other."
+                    )
         return port_list
 
     def _build_ngrok_service(self, host_name, meta):

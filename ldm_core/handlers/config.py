@@ -10,7 +10,11 @@ from pathlib import Path
 
 from ldm_core import common_assets
 from ldm_core.common_assets import REQUIRED_CONFIG_KEYS
-from ldm_core.constants import PROJECT_META_FILE, SCRIPT_DIR
+from ldm_core.constants import (
+    PORTAL_EXT_USER_SECTION_MARKERS,
+    PROJECT_META_FILE,
+    SCRIPT_DIR,
+)
 from ldm_core.defaults import CONVENTION_DEFAULTS, STATE_BEARING_DEFAULTS
 from ldm_core.ui import UI
 from ldm_core.utils import (
@@ -23,6 +27,37 @@ from ldm_core.utils import (
     run_command,
     safe_write_text,
 )
+
+
+def split_portal_ext_user_section(content):
+    """Split portal-ext text at its user-section marker (LDM-#2730).
+
+    Returns `(head, user_section)`. `user_section` starts at the first line
+    that is one of `PORTAL_EXT_USER_SECTION_MARKERS` and is the original text,
+    character for character, so it can be written back unchanged. Without a
+    marker it is "" and `head` is the whole content.
+    """
+    offset = 0
+    for line in content.splitlines(keepends=True):
+        if line.strip() in PORTAL_EXT_USER_SECTION_MARKERS:
+            return content[:offset], content[offset:]
+        offset += len(line)
+    return content, ""
+
+
+def _join_head_and_user_section(head_lines, original_head, user_section):
+    """Reassemble a rewritten head with the untouched user section.
+
+    The head is normalised the way LDM always wrote the whole file. A blank
+    line the original left before the marker is kept, so a run is a fixed
+    point and the marker does not creep up against LDM's last key.
+    """
+    head = "\n".join(head_lines).strip()
+    if not head:
+        return user_section
+    original_lines = original_head.splitlines()
+    gap = "\n" if original_lines and not original_lines[-1].strip() else ""
+    return head + "\n" + gap + user_section
 
 
 def _match_meta_type(current, target):
@@ -370,10 +405,22 @@ class ConfigService:
                 "Config Integrity check failed: properties validation errors detected."
             )
 
-    def update_portal_ext(self, paths, updates, important_keys=None):  # noqa: C901, PLR0912
-        """Updates or adds properties in portal-ext.properties, handling multi-line values."""
+    def update_portal_ext(self, paths, updates, important_keys=None):  # noqa: C901, PLR0912, PLR0915
+        """Updates or adds properties in portal-ext.properties, handling multi-line values.
+
+        LDM-#2730: when the file has a user-section marker
+        (`PORTAL_EXT_USER_SECTION_MARKERS`), everything from the marker down
+        is written back unchanged, a key that section sets is never written
+        anywhere (any copy LDM left above the marker is removed, so each key
+        appears once), and new keys go above the marker.
+
+        Returns `{key: (ldm_value, user_value)}` for the keys LDM wanted to
+        set to a different value but left to the user section, so a caller
+        that knows the value matters (SSL, sharing) can say so.
+        """
+        kept_for_user: dict[str, tuple[str, str]] = {}
         if not updates:
-            return
+            return kept_for_user
 
         if isinstance(paths, dict):
             pe_path = paths["files"] / "portal-ext.properties"
@@ -385,11 +432,27 @@ class ConfigService:
         # LDM-#2287: utf-8-sig -- a BOM would otherwise fuse onto the first
         # property's name and silently lose it.
         content = pe_path.read_text(encoding="utf-8-sig") if pe_path.exists() else ""
+        head, user_section = split_portal_ext_user_section(content)
+        drop_from_head: set[str] = set()
+        if user_section:
+            user_props = self._get_properties(user_section)
+            for k, v in updates.items():
+                if k in user_props:
+                    drop_from_head.add(k)
+                    if str(v) != user_props[k]:
+                        kept_for_user[k] = (str(v), user_props[k])
+            updates = {k: v for k, v in updates.items() if k not in user_props}
+            head_props = self._get_properties(head)
+            if not updates and not (drop_from_head & set(head_props)):
+                return kept_for_user
+            content = head
         props = self._get_properties(content)
 
         # Update the properties dictionary
         for k, v in updates.items():
             props[k] = v
+        for k in drop_from_head:
+            props.pop(k, None)
 
         # Re-generate the entire file content to ensure clean structure
         # We try to preserve the order of the original file if possible
@@ -417,7 +480,7 @@ class ConfigService:
                             next_i += 1
                         if next_i < len(lines) and "=" in lines[next_i]:
                             next_key = lines[next_i].split("=", 1)[0].strip()
-                            if next_key in updates:
+                            if next_key in updates or next_key in drop_from_head:
                                 # Skip this comment line, it will be regenerated or discarded
                                 i += 1
                                 continue
@@ -427,7 +490,14 @@ class ConfigService:
 
                 if "=" in line:
                     key = line.split("=", 1)[0].strip()
-                    if key in props:
+                    if key in drop_from_head:
+                        # LDM-#2730: the user section sets this key. A copy
+                        # here too would make Liferay read the two as a list.
+                        temp_val = line.split("=", 1)[1]
+                        while is_continuation_line(temp_val) and i + 1 < len(lines):
+                            i += 1
+                            temp_val = lines[i]
+                    elif key in props:
                         # Write preceding !important if key is important
                         if important_keys and key in important_keys:
                             new_lines.append("# !important")
@@ -457,7 +527,14 @@ class ConfigService:
                     new_lines.append("# !important")
                 new_lines.append(f"{k}={v}")
 
+        if user_section:
+            safe_write_text(
+                pe_path, _join_head_and_user_section(new_lines, head, user_section)
+            )
+            return kept_for_user
+
         safe_write_text(pe_path, "\n".join(new_lines).strip() + "\n")
+        return kept_for_user
 
     def remove_portal_ext(self, paths, keys_to_remove):
         """Surgically removes specific properties from portal-ext.properties."""
@@ -467,7 +544,12 @@ class ConfigService:
 
         from ldm_core.utils import safe_write_text
 
-        lines = pe_path.read_text(encoding="utf-8-sig").splitlines()
+        # LDM-#2730: only above the user-section marker. The section below it
+        # is the user's, and is written back unchanged.
+        head, user_section = split_portal_ext_user_section(
+            pe_path.read_text(encoding="utf-8-sig")
+        )
+        lines = head.splitlines()
         new_lines: list[str] = []
         i = 0
 
@@ -493,6 +575,12 @@ class ConfigService:
 
             new_lines.append(line)
             i += 1
+
+        if user_section:
+            safe_write_text(
+                pe_path, _join_head_and_user_section(new_lines, head, user_section)
+            )
+            return
 
         safe_write_text(pe_path, "\n".join(new_lines).strip() + "\n")
 
