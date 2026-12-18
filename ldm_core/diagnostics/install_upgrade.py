@@ -36,7 +36,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from ldm_core.constants import GITHUB_REPO_URL
 from ldm_core.ui import UI
@@ -231,13 +231,19 @@ def upgrade_posix(
 
 def windows_script(
     pid: int,
-    installer: Path,
-    checksums: Path,
+    installer: PurePath,
+    checksums: PurePath,
     version: str,
-    prefix: Path | None,
-    legacy: Path | None,
+    prefix: PurePath | None,
+    legacy: PurePath | None,
+    migrate_to: PurePath | None = None,
 ) -> str:
-    """The PowerShell the updater window runs once this ldm.exe has exited."""
+    """The PowerShell the updater window runs once this ldm.exe has exited.
+
+    `prefix`: upgrade that install in place, PATH untouched. `migrate_to`:
+    install a single-file `legacy` ldm.exe's replacement there, PATH managed
+    by the installer.
+    """
 
     def q(value: object) -> str:
         return "'" + str(value).replace("'", "''") + "'"
@@ -245,6 +251,8 @@ def windows_script(
     args = f"-Version {q('v' + version.lstrip('v'))} -Checksums {q(checksums)}"
     if prefix is not None:
         args += f" -Prefix {q(prefix)} -NoPath"
+    elif migrate_to is not None:
+        args += f" -Prefix {q(migrate_to)}"
     lines = [
         "$Host.UI.RawUI.WindowTitle = 'LDM upgrade'",
         "$env:PYINSTALLER_RESET_ENVIRONMENT = '1'",
@@ -252,20 +260,39 @@ def windows_script(
         "$ok = $false",
         f"try {{ & {q(installer)} {args}; $ok = $true }} catch {{ Write-Host $_ -ForegroundColor Red }}",
     ]
-    if legacy is not None:
-        # The new folder now comes first on the user PATH; the old single-file
-        # ldm.exe would only be a stale second copy.
-        lines.append(
-            f"if ($ok) {{ Remove-Item -LiteralPath {q(legacy)} -Force -ErrorAction SilentlyContinue }}"
-        )
+    if legacy is not None and migrate_to is not None:
+        # The new folder now comes first on the user PATH, but only for
+        # terminals opened from now on: one already open keeps the PATH it
+        # started with. Deleting the old ldm.exe left 'ldm' unknown there
+        # (v2.28.0-pre.2 on Windows). So the old one becomes an ldm.cmd beside
+        # it that runs the new install -- the Windows counterpart of the
+        # symlink macOS and Linux get.
+        shim = legacy.with_suffix(".cmd")
+        target = migrate_to / "ldm.exe"
+        lines += [
+            "if ($ok) {",
+            f"    Set-Content -LiteralPath {q(shim)} -Encoding ASCII -Value @("
+            f"'@echo off', '{_cmd_quote(target)} %*', 'exit /b %ERRORLEVEL%')",
+            f"    Remove-Item -LiteralPath {q(legacy)} -Force -ErrorAction SilentlyContinue",
+            "}",
+        ]
     lines += [
-        "if ($ok) { Write-Host 'LDM upgrade complete. Open a new terminal to use it.' -ForegroundColor Green }",
+        "if ($ok) { Write-Host 'LDM upgrade complete. Terminals that are already open keep working; new ones use the new install directly.' -ForegroundColor Green }",
         "else { Write-Host 'The upgrade did not complete; LDM is unchanged.' -ForegroundColor Yellow }",
         "Write-Host 'This window closes in 60 seconds.'",
         "Start-Sleep -Seconds 60",
         f"Remove-Item -LiteralPath {q(installer.parent)} -Recurse -Force -ErrorAction SilentlyContinue",
     ]
     return "\r\n".join(lines) + "\r\n"
+
+
+def _cmd_quote(path: PurePath) -> str:
+    """`path` double-quoted for a .cmd line, inside a single-quoted PS string.
+
+    `%` would expand in cmd and `'` would end the PowerShell string, so both
+    are escaped; `"` cannot occur in a Windows path.
+    """
+    return '"' + str(path).replace("%", "%%").replace("'", "''") + '"'
 
 
 def encoded_command(script: str) -> str:
@@ -282,7 +309,13 @@ def upgrade_windows(version: str, standalone: Path | None, legacy: Path | None) 
     workdir = Path(tempfile.mkdtemp(prefix="ldm-upgrade-"))
     installer, checksums = fetch_verified_installer(version, workdir, windows=True)
     script = windows_script(
-        os.getpid(), installer, checksums, version, standalone, legacy
+        os.getpid(),
+        installer,
+        checksums,
+        version,
+        standalone,
+        legacy,
+        migrate_to=default_prefix() if standalone is None else None,
     )
     flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
     # Detached: the window outlives this process, so there is nothing here to
