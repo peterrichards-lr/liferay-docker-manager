@@ -466,18 +466,28 @@ _ifs=$IFS
 IFS=:
 for _dir in $EFFECTIVE_PATH; do
   [ -n "$_dir" ] || continue
-  if [ -x "$_dir/ldm" ] && [ ! -d "$_dir/ldm" ]; then
+  # A link to this install's launcher counts whatever its mode: it is this
+  # install, and the launcher it points at may not be in place yet.
+  if { [ -x "$_dir/ldm" ] && [ ! -d "$_dir/ldm" ]; } ||
+    { [ -L "$_dir/ldm" ] && [ "$(readlink "$_dir/ldm")" = "$BIN_DIR/ldm" ]; }; then
     FIRST="$_dir/ldm"
     break
   fi
 done
 IFS=$_ifs
-if [ -n "$FIRST" ] && [ "$FIRST" != "$BIN_DIR/ldm" ]; then
-  if ! { [ -L "$FIRST" ] && [ "$(readlink "$FIRST")" = "$BIN_DIR/ldm" ]; }; then
-    warn "$FIRST comes first on your PATH, so 'ldm' will still run that copy, not this install."
-    say "  Remove it to use this install (it may need your password if it is root-owned):"
-    say "    rm $FIRST"
+# Whether the first `ldm` on PATH already runs this install: the launcher
+# itself, or a link to it such as the one `ldm upgrade` leaves at an older
+# install's path. Then there is nothing for the user to add to PATH.
+REACHES=0
+if [ -n "$FIRST" ]; then
+  if [ "$FIRST" = "$BIN_DIR/ldm" ] || { [ -L "$FIRST" ] && [ "$(readlink "$FIRST")" = "$BIN_DIR/ldm" ]; }; then
+    REACHES=1
   fi
+fi
+if [ -n "$FIRST" ] && [ "$REACHES" = 0 ]; then
+  warn "$FIRST comes first on your PATH, so 'ldm' will still run that copy, not this install."
+  say "  Remove it to use this install (it may need your password if it is root-owned):"
+  say "    rm $FIRST"
 fi
 
 # --- Next step ---------------------------------------------------------------
@@ -489,8 +499,12 @@ case "$PATH_MODE:$PATH_NOTE" in
     say "    export PATH=\"$BIN_DIR:\$PATH\""
     ;;
   rc:manual|none:*)
-    say "To use ldm, put $BIN_DIR on your PATH, for example:"
-    say "    export PATH=\"$BIN_DIR:\$PATH\""
+    if [ "$REACHES" = 1 ]; then
+      say "'ldm' on your PATH ($FIRST) already runs this install."
+    else
+      say "To use ldm, put $BIN_DIR on your PATH, for example:"
+      say "    export PATH=\"$BIN_DIR:\$PATH\""
+    fi
     ;;
 esac
 say "Then check the install with:  ldm doctor"
