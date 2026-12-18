@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.28.0-pre.3] - 2026-12-18
+
+### Fixed
+
+- **`ldm tray` starts on macOS in the self-contained build** (LDM-#2537). The macOS archives are built on Linux, and pip judged `sys_platform == "darwin"` dependencies against the build machine, so PyObjC was left out and the tray could not start. The macOS archives now bundle PyObjC, the build smoke test imports it, and `ldm tray` installs it if it is missing.
+- **On Windows, terminals that are already open keep finding `ldm` after the move to `~/liferay/ldm`** (LDM-#2510). The move removed the old `ldm.exe`, and a terminal opened before it kept its old PATH, so `ldm` was no longer recognised there until a new terminal was opened. The old location now holds an `ldm.cmd` that runs the new install.
+- **Verification: a tray failure is written to the report**, with the tray's log, instead of only to the console. The Linux sudo check now expects `ldm system fix-hosts` to be refused under `sudo`, as every command has been since pre.2.
+
 ## [v2.28.0-pre.2] - 2026-12-17
 
 ### Added
