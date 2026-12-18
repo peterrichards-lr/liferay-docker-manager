@@ -257,6 +257,40 @@ authentication failure** instead of caching them for the process lifetime.
 [Client Extensions](../how-to/client_extensions.md) explains why, including the
 later rewrite of the tree when an extension is redeployed.
 
+## When Liferay re-publishes a tree, LDM restarts that extension (LDM-#2743)
+
+Re-resolving on a 401 is not something every extension can do. Liferay's own
+Spring Boot library (`com.liferay.client.extension.util.spring.boot3` 1.0.9)
+builds its OAuth2 client registration once at startup and never re-reads it, so
+a service built on it keeps the old secret until its process restarts. So when
+an extension's `default/<projectName>` changes, LDM restarts **that
+extension's container**:
+
+- **Only that one.** Never another extension, Liferay, the database or search.
+  An extension with no container is not affected.
+- **Only once the tree is fully written.** Liferay writes the files one at a
+  time, so LDM waits until the tree has not changed for 3 seconds.
+- **It says so**, naming the container and the reason.
+
+What triggers it:
+
+| Trigger | Action |
+|---|---|
+| `ldm deploy <zip>` | Waits up to 30 seconds for the tree to change, then rebuilds the image and recreates the container (`compose up -d --no-deps --build --force-recreate <project>-<LCP id>`). A placed zip never rebuilt the image before. |
+| `ldm run` | Compares each tree with what it was before the zips were placed, once the portal is ready, and restarts (`compose restart`) the extensions whose tree changed. The image rebuild was already there: extension services carry `pull_policy: build`. |
+| The `ldm dev` watcher (`ldm monitor`) | Rebuilds and recreates an extension whose zip it deploys, as `ldm deploy` does, and restarts any extension whose tree changes while it runs. |
+
+The extensions, and the tree each one reads, come from the generated
+`docker-compose.yml`: the `com.liferay.ldm.extension.source` label and the
+`LIFERAY_ROUTES_CLIENT_EXTENSION` value. That is the same `projectName` rule as
+the mount, so the tree LDM watches is the one the extension reads.
+
+**Not covered:** a zip copied into `osgi/client-extensions/` by hand while no
+LDM command or watcher is running. LDM runs no background process, so nothing
+sees that change. It is also local only: on a remote node Liferay writes the
+tree on the node, so `ldm deploy` rebuilds without waiting for it, and the
+watcher does not watch it.
+
 **Docker must actually share the host path.** If the project lives outside the
 paths Docker Desktop shares, Docker quietly creates a directory inside its VM
 instead of binding the host one. The mount looks correct, the container sees an
@@ -285,4 +319,4 @@ watching.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-19* | *Last Reviewed: 2026-12-14*
+*Last Updated: 2026-12-18* | *Last Reviewed: 2026-12-18*
