@@ -5,6 +5,56 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.28.0] - 2026-12-18
+
+LDM is now a self-contained install in a folder you own, and it no longer needs sudo to install or upgrade. Verified on six platforms: macOS with OrbStack and with Colima, Fedora, and Windows with WSL2, PowerShell 7 and PowerShell 5.1. The pre-release entries below give the detail.
+
+### Added
+
+- **Self-contained builds** (LDM-#2714, #2537). Each release publishes an archive for each platform: macOS arm64 and x86_64, Linux x86_64 and aarch64, and Windows.
+  - On macOS and Linux the archive is one `ldm/` folder holding LDM and its own bundled Python 3.13. Nothing is unpacked to `~/.shiv`, and the system Python is not used.
+  - On Windows it is a folder build, so nothing is unpacked to `%TEMP%` on each run.
+  - Linux builds need glibc; Alpine (musl) is not supported.
+  - The single-file assets are still published.
+- **Installers that need no sudo** (LDM-#2511). `install.sh` and `install.ps1` verify the archive against `checksums.txt` and install it into `~/liferay/ldm`, reusing an existing `~/Liferay`. They replace any previous install atomically.
+- **A single-file install is offered the move to `~/liferay/ldm` once** (LDM-#2510).
+
+### Changed
+
+- **`ldm upgrade` installs v2.28.0 and later with that release's own installer** (LDM-#2510). A single-file install is moved into `~/liferay/ldm`.
+  - On macOS and Linux, the old path becomes a link to the new install. That costs at most one password prompt, and later upgrades need none.
+  - On Windows, an `ldm.cmd` is left where the old `ldm.exe` was, so terminals that are already open keep working.
+- **LDM refuses to run as root for every command** (LDM-#2520), including `ldm system upgrade` and `ldm system fix-hosts`. `LDM_ALLOW_ROOT=true` still allows it.
+
+### Fixed
+
+- **`ldm run --dry-run` no longer deletes the shared search data** (LDM-#2736). If a project's search results are empty after an earlier dry run, reindex it: Control Panel > Search > Index Actions > Reindex all.
+- **`ldm tray` starts on macOS in the self-contained build.** The build now bundles PyObjC.
+- **The dashboard, tray and MCP server start the right LDM on Windows** (LDM-#2714).
+
+## [v2.28.0-pre.3] - 2026-12-18
+
+### Fixed
+
+- **`ldm tray` starts on macOS in the self-contained build** (LDM-#2537). The macOS archives are built on Linux, and pip judged `sys_platform == "darwin"` dependencies against the build machine, so PyObjC was left out and the tray could not start. The macOS archives now bundle PyObjC, the build smoke test imports it, and `ldm tray` installs it if it is missing.
+- **On Windows, terminals that are already open keep finding `ldm` after the move to `~/liferay/ldm`** (LDM-#2510). The move removed the old `ldm.exe`, and a terminal opened before it kept its old PATH, so `ldm` was no longer recognised there until a new terminal was opened. The old location now holds an `ldm.cmd` that runs the new install.
+- **Verification: a tray failure is written to the report**, with the tray's log, instead of only to the console. The Linux sudo check now expects `ldm system fix-hosts` to be refused under `sudo`, as every command has been since pre.2.
+
+## [v2.28.0-pre.2] - 2026-12-17
+
+### Added
+
+- **A single-file install is offered the move to `~/liferay/ldm` once** (LDM-#2510). A release before v2.28.0 upgrades with its own code, so it installs v2.28.0 as a single file in the old place. The first time that build runs in an interactive terminal, it offers to move into `~/liferay/ldm` now. Whatever the answer, it does not ask again: `ldm upgrade` makes the move later, and `ldm upgrade --repair` makes it at once. Scripts, `-y`, `--json`, the MCP server and the tray are never asked.
+
+### Changed
+
+- **LDM refuses to run as root for every command** (LDM-#2520). `ldm system upgrade` and `ldm system fix-hosts` were exempt. Neither needs to be: both ask for your password for the one step that needs it. From v2.28.0 LDM is installed in a folder you own, so running it as root would run code your own account can change with root's privileges. `LDM_ALLOW_ROOT=true`, GitHub Actions and a `.ldm_allow_root` file still allow it, for images where root is the only user.
+
+### Fixed
+
+- **`ldm run --dry-run` no longer deletes the shared search data** (LDM-#2736). Under `--dry-run` every Docker result is simulated, so LDM never saw Elasticsearch answer and went on to its automatic search repair. That repair deleted `~/.ldm/infra/search/data` for real, under the running Elasticsearch, and every project using shared search lost its index. A dry run now stops before the repair. The repair also checks that the search container is really gone before deleting anything. Two other deletes in `ldm run` (the OSGi state on a Liferay tag change, and a project's own search data on an Elasticsearch major-version change) now report instead of deleting under `--dry-run`. Present since April 2026. If a project's search results are empty after a dry run, reindex it: Control Panel > Search > Index Actions > Reindex all.
+- **Verification: the import-by-URL check no longer fails on a busy machine.** The scripts' local stand-in for a GitHub release hashed the whole package before it started listening, which could take longer than the 10 seconds the scripts waited. It now listens first, and the scripts wait up to 30 seconds.
+
 ## [v2.28.0-pre.1] - 2026-12-17
 
 ### Added

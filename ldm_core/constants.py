@@ -2,8 +2,8 @@ import os
 from pathlib import Path
 
 # --- Constants & Configuration ---
-# LDM_MAGIC_VERSION: 2.27.7
-VERSION = "2.27.7"
+# LDM_MAGIC_VERSION: 2.28.0
+VERSION = "2.28.0"
 
 # Release commit v2.11.30
 
