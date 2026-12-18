@@ -1123,3 +1123,14 @@ LFR_TUNNEL_IMAGE_LATEST = f"{LFR_TUNNEL_IMAGE}:latest"
 # project's `-state` volume. Used as the liferay service's `stop_grace_period`
 # (every compose stop/down/restart) and as the snapshot's own `stop -t`.
 LIFERAY_STOP_GRACE_SECONDS = 180
+
+# LDM-#2730: a line in a project's `files/portal-ext.properties` that starts a
+# user section. LDM never rewrites, reorders or adds anything at or below it,
+# and never writes a key the section sets anywhere in the file: Liferay reads a
+# repeated key as a list. The first marker is the Liferay Workspace
+# accelerators' own (`setup/sync-configs.sh`), accepted as-is so those
+# repositories need not change; the second is LDM's.
+PORTAL_EXT_USER_SECTION_MARKERS = (
+    "# >>> synced from Liferay Workspace configs/ (do not edit below this line) <<<",
+    "# >>> ldm: user section (LDM does not edit below this line) <<<",
+)

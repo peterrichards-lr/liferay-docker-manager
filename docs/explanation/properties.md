@@ -141,6 +141,30 @@ The Visual Diagnostics Web Dashboard (`ldm dashboard`) includes a **Properties I
 - **Project Customization**: Emerald
 - **System/Runtime Injection**: Indigo (e.g., fast-login, feature flags, captcha config)
 
+---
+
+## 5. The User Section
+
+![Added in v2.28.1](https://img.shields.io/badge/Added%20in-v2.28.1-blue)
+
+The bottom of a project's `files/portal-ext.properties` can be kept for the developer. LDM never edits it. The section starts at a marker line and runs to the end of the file. Either of these lines starts it:
+
+```properties
+# >>> ldm: user section (LDM does not edit below this line) <<<
+# >>> synced from Liferay Workspace configs/ (do not edit below this line) <<<
+```
+
+The second is the Liferay Workspace accelerators' own marker. Their `setup/sync-configs.sh` keeps everything above it and replaces everything below it with the developer's `configs/local/portal-ext.properties`, so those projects need no change. Each line must match exactly, apart from leading and trailing spaces.
+
+When a file has one of these markers, every write LDM makes -- `ldm run`, `ldm restart --apply`, the cascade above, the dashboard -- follows four rules (LDM-#2730):
+
+1. **Below the marker, nothing changes.** No line is rewritten, reordered or reformatted, and no key is added or removed.
+2. **A key the user section sets is never written anywhere.** Not below the marker, and not above it: Liferay reads a repeated key as a list, so a second copy would change the value. If LDM wrote the key above the marker earlier, that copy is removed, so each key appears once. The user section's value stands.
+3. **New keys go above the marker**, never below it.
+4. **A clash with SSL or sharing is reported.** If the user section sets `web.server.host`, `web.server.protocol` or `web.server.https.port` to something other than what `--ssl`, `ldm share` or a custom domain needs, LDM prints a warning naming the key and both values. It still keeps the user section's value, so the portal may serve the wrong host through the proxy or tunnel until you change or remove the key there.
+
+A file with neither marker behaves as before: LDM rewrites the keys it sets wherever they are, and appends new ones at the end.
+
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-19* | *Last Reviewed: 2026-11-19*
+*Last Updated: 2026-12-18* | *Last Reviewed: 2026-12-18*

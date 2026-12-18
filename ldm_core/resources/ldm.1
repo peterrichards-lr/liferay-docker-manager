@@ -38,7 +38,7 @@ Start project containers gracefully. Use \fB--clean-state\fR to wipe the OSGi st
 Stop project containers gracefully. Use \fB--all\fR to stop all projects. The containers are stopped, not removed, so the closing hint names \fBldm start\fR -- the cheapest command that boots them again.
 .TP
 \fBrestart\fR [\fIPROJECT\fR] [\fISERVICE\fR]
-Restart containers. Supports \fB--all\fR.
+Restart containers from the existing compose file. Supports \fB--all\fR. Use \fB--apply\fR to first re-apply the project's configuration as \fBldm run\fR does (sync common, write portal-ext.properties, regenerate docker-compose.yml) and then recreate the containers; it refuses a folder that is not a project.
 .TP
 \fBdown\fR [\fIPROJECT\fR] (alias: \fBrm\fR)
 Remove project containers. Use \fB--volumes\fR to also remove data. Use \fB--delete\fR to wipe the project folder; interactively this lists the size and whether a snapshot exists, then asks before removing anything (defaults to no). With \fB-y\fR there is no prompt.
@@ -447,4 +447,4 @@ Start with The First 5 Minutes:
 .nf
 https://peterrichards-lr.github.io/liferay-docker-manager/tutorials/first_5_minutes/
 .fi
-.\" Last Updated: 2026-12-14 | Last Reviewed: 2026-12-14
+.\" Last Updated: 2026-12-18 | Last Reviewed: 2026-12-18
