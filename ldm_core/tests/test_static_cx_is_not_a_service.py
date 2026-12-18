@@ -354,9 +354,14 @@ class TheDevMonitor(unittest.TestCase):
         calls = self._deploy_calls_for(THEME, THEME_FILES)
         self.assertEqual([c.kwargs for c in calls], [{}])
 
-    def test_a_rebuilt_service_targets_its_own(self):
+    def test_a_rebuilt_service_with_no_compose_service_yet_gets_a_run(self):
+        """LDM-#2743: the watcher used to name the zip's folder, which is not
+        the compose service (`<project>-<LCP id>`). An extension that is in
+        the compose file is now rebuilt by itself
+        (`test_extension_restart_on_redeploy.py`); one that is not there yet --
+        as here, with no compose file at all -- needs the run that adds it."""
         calls = self._deploy_calls_for(SERVICE, SERVICE_FILES)
-        self.assertEqual([c.kwargs for c in calls], [{"service": SERVICE}])
+        self.assertEqual([c.kwargs for c in calls], [{}])
 
 
 class TheMissingIdRefusal(unittest.TestCase):

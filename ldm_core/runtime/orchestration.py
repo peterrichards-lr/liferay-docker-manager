@@ -1439,6 +1439,7 @@ class OrchestrationService(BaseHandler):
 
         services_to_up = set()
         placed: list[tuple[Path, str]] = []
+        redeployed: list = []
         for t in targets:
             t_path = Path(t)
             if t_path.exists() and t_path.is_file():
@@ -1451,10 +1452,17 @@ class OrchestrationService(BaseHandler):
                 elif ext == ".zip":
                     # Potentially a CX or Fragment
                     from ldm_core.handlers.workspace import WorkspaceService
+                    from ldm_core.runtime.extension_restart import (
+                        prepare_zip_redeploy,
+                    )
 
+                    # LDM-#2743: the routes Liferay is about to replace, read
+                    # before the zip lands where it watches.
+                    pending = prepare_zip_redeploy(paths, t_path)
                     handler = WorkspaceService(self.manager)
                     handler._sync_cx_artifact(t_path, paths)
                     placed.append((paths["cx"] / t_path.name, "osgi/client-extensions"))
+                    redeployed.append(pending)  # None: it runs no container
                 else:
                     UI.warning(f"Unsupported file type for deployment: {t}")
             else:
@@ -1478,6 +1486,24 @@ class OrchestrationService(BaseHandler):
         # creates for image builds.
         if is_remote_target:
             self._ship_to_node(placed, active_target, node_target, root, meta)
+
+        # LDM-#2743: placing a zip never rebuilt its extension's image, so the
+        # container kept running the old code with the credentials it read at
+        # startup. Rebuild and recreate that one container -- no other -- once
+        # Liferay has re-published its routes.
+        redeployed = [p for p in redeployed if p]
+        if redeployed:
+            from ldm_core.runtime.extension_restart import finish_zip_redeploys
+
+            finish_zip_redeploys(
+                self.manager,
+                paths,
+                redeployed,
+                DockerService.get_compose_cmd_prefix(node_target),
+                watch_routes=not is_remote_target,
+                target_name=node_target,
+                meta=meta,
+            )
 
         if services_to_up:
             compose_base = DockerService.get_compose_cmd_prefix(node_target)

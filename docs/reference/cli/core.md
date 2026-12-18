@@ -93,6 +93,10 @@ well.
 a name with exit code `1` before any Docker command runs. Choose another name,
 e.g. `my-resources`.
 
+### Client extension containers
+
+`ldm run` rebuilds every client extension's image (`<project>-<LCP id>:latest`) and recreates a container whose image changed, so new extension code runs. Once the portal is ready, it also restarts (`docker compose restart`) **only** the extension containers whose `routes/default/<projectName>` Liferay re-published during the run, so each reads its new OAuth2 credentials. Liferay, the database and search are never restarted for this, and the run names each container it restarts. Skipped with `--no-wait`, and on a remote node. See [Client Extensions](../../how-to/client_extensions.md#your-extensions-config-tree-can-be-rewritten-after-it-starts) ([LDM-#2743](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2743)).
+
 ### `--open` Switch
 
 Use `--open` to automatically launch the Liferay URL in your system browser once the instance is ready. This is equivalent to running `ldm browser` immediately after startup, but in a single command.
@@ -717,6 +721,8 @@ Restarts the background watch process for a project linked to a Liferay workspac
 ldm monitor [project_name] --delay 2.0
 ```
 
+When it deploys a client extension's zip, it rebuilds that extension's image and recreates **its container only** (`<project>-<LCP id>`), once Liferay has re-published the extension's routes or 30 seconds have passed. While it runs it also watches each extension's `routes/default/<projectName>`, and restarts that extension's container when the routes change, so the extension reads its new OAuth2 credentials. Liferay, the database and search are never restarted. See [Client Extensions](../../how-to/client_extensions.md#your-extensions-config-tree-can-be-rewritten-after-it-starts) ([LDM-#2743](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2743)).
+
 ## `wait`
 
 Blocks the terminal until the Liferay project has fully started, initialized, and is ready to accept HTTP traffic. A project whose container is not running fails at once with exit code `1`; start it first with `ldm start` or `ldm run`.
@@ -941,6 +947,8 @@ ldm deploy [project] [service] --rebuild
 ldm deploy                # Sync all artifacts and refresh stack
 ldm deploy demo my-ext --rebuild  # Rebuild and restart one extension
 ```
+
+Deploying a client extension's zip rebuilds that extension's image and recreates **its container only** (`<project>-<LCP id>`), so its new code runs and it reads the OAuth2 credentials Liferay re-publishes for it. It waits up to 30 seconds for those routes first, when the project runs on this machine. An extension with no container, or whose container is not running, is left alone. Liferay, the database and search are never restarted ([LDM-#2743](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2743)).
 
 ## `undeploy`
 
@@ -1179,4 +1187,4 @@ The following flags can be passed to almost any command:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*
+*Last Updated: 2026-12-18* | *Last Reviewed: 2026-12-18*
