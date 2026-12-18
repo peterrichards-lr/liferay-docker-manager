@@ -4276,11 +4276,12 @@ try {
         # console, and 'exit' hung after every run. /T stops the whole tree.
         & taskkill.exe /T /F /PID $trayProcess.Id 2>$null | Out-Null
     } else {
-        Write-Host "[ERROR] ERROR: System Tray application crashed or failed to start!" -ForegroundColor Red
-        Write-Host "--- STDOUT ---"
-        Get-Content "tray.log" -ErrorAction SilentlyContinue
-        Write-Host "--- STDERR ---"
-        Get-Content "tray_err.log" -ErrorAction SilentlyContinue
+        # To the report, not only the console, as the .sh twin.
+        Write-Verdict "[ERROR] ERROR: System Tray application crashed or failed to start!"
+        Write-Verdict "--- STDOUT ---"
+        foreach ($line in @(Get-Content "tray.log" -ErrorAction SilentlyContinue)) { Write-Verdict $line }
+        Write-Verdict "--- STDERR ---"
+        foreach ($line in @(Get-Content "tray_err.log" -ErrorAction SilentlyContinue)) { Write-Verdict $line }
         exit 1
     }
 

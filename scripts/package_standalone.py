@@ -204,6 +204,19 @@ def build_ldm_wheel(out: Path) -> Path:
     return wheel
 
 
+# Packages LDM needs only on macOS, named explicitly. LDM and pystray declare
+# them behind `sys_platform == "darwin"`, and pip evaluates such markers
+# against the interpreter RUNNING pip -- the Linux build host -- not against
+# `--platform`. So they were silently skipped, and v2.28.0-pre.2's tray failed
+# on macOS: pystray's backend needs PyObjC (Quartz, Cocoa). FSEvents is LDM's
+# own darwin dependency (pyproject.toml), dropped the same way.
+DARWIN_ONLY = (
+    "pyobjc-framework-Quartz",
+    "pyobjc-framework-Cocoa",
+    "pyobjc-framework-FSEvents",
+)
+
+
 def pip_install_argv(target: Target, dest: Path, wheel: Path) -> list[str]:
     argv = [
         sys.executable, "-m", "pip", "install",
@@ -215,7 +228,8 @@ def pip_install_argv(target: Target, dest: Path, wheel: Path) -> list[str]:
     ]  # fmt: skip
     for platform in target.pip_platforms:
         argv += ["--platform", platform]
-    return [*argv, "-r", str(REPO / "requirements.txt"), str(wheel)]
+    extra = DARWIN_ONLY if target.name.startswith("macos") else ()
+    return [*argv, "-r", str(REPO / "requirements.txt"), *extra, str(wheel)]
 
 
 def write_launcher(root: Path) -> Path:

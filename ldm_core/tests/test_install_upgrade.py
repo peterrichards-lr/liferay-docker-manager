@@ -254,19 +254,69 @@ class TheWindowsUpdaterRunsAfterExit(unittest.TestCase):
         self.assertNotIn("Remove-Item -LiteralPath 'C:\\Users", script)
         self.assertTrue(script.isascii())
 
-    def test_migration_script_removes_the_old_exe_only_on_success(self):
+    def test_migration_leaves_a_shim_where_the_old_exe_was(self):
+        """v2.28.0-pre.2: deleting the old ldm.exe left 'ldm' unknown in every
+        terminal already open, whose PATH predates the new folder. The old
+        name now becomes an ldm.cmd that runs the new install."""
+        from pathlib import PureWindowsPath as W
+
         script = iu.windows_script(
             1,
-            Path(r"C:\T\install.ps1"),
-            Path(r"C:\T\checksums.txt"),
+            W(r"C:\T\install.ps1"),
+            W(r"C:\T\checksums.txt"),
             "2.28.0",
             None,
-            Path(r"C:\Users\me\bin\ldm.exe"),
+            W(r"C:\Users\me\bin\ldm.exe"),
+            migrate_to=W(r"C:\Users\o'neil 100%\liferay\ldm"),
         )
-        self.assertNotIn("-Prefix", script)
-        self.assertIn(
-            r"if ($ok) { Remove-Item -LiteralPath 'C:\Users\me\bin\ldm.exe'", script
-        )
+        self.assertIn(r"-Prefix 'C:\Users\o''neil 100%\liferay\ldm'", script)
+        self.assertNotIn("-NoPath", script)
+        shim = script.index(r"Set-Content -LiteralPath 'C:\Users\me\bin\ldm.cmd'")
+        removal = script.index(r"Remove-Item -LiteralPath 'C:\Users\me\bin\ldm.exe'")
+        self.assertLess(shim, removal, "the shim must exist before the exe goes")
+        self.assertIn(r"""'"C:\Users\o''neil 100%%\liferay\ldm\ldm.exe" %*'""", script)
+        self.assertIn("exit /b %ERRORLEVEL%", script)
+        # Both only once the install has succeeded.
+        self.assertLess(script.index("if ($ok) {"), shim)
+        self.assertTrue(script.isascii())
+
+    def test_a_single_file_upgrade_migrates_to_liferay_ldm(self):
+        seen = {}
+
+        def script(*_args, **kwargs):
+            seen.update(kwargs)
+            return "Write-Host x"
+
+        with (
+            patch.object(
+                iu,
+                "fetch_verified_installer",
+                return_value=(Path("/t/install.ps1"), Path("/t/c.txt")),
+            ),
+            patch.object(iu, "windows_script", side_effect=script),
+            patch.object(iu, "default_prefix", return_value=Path("/h/liferay/ldm")),
+            patch.object(iu.subprocess, "Popen"),
+            patch.object(iu.tempfile, "mkdtemp", return_value=str(self._tmp())),
+            patch.object(iu.UI, "success"),
+            self.assertRaises(SystemExit),
+        ):
+            iu.upgrade_windows("2.28.0", None, Path("/old/ldm.exe"))
+        self.assertEqual(seen["migrate_to"], Path("/h/liferay/ldm"))
+
+    def _tmp(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, tmp)
+        return tmp
+
+    def test_an_in_place_upgrade_writes_no_shim(self):
+        from pathlib import PureWindowsPath as W
+
+        script = iu.windows_script(
+            1, W(r"C:\T\install.ps1"), W(r"C:\T\c.txt"), "2.28.1",
+            W(r"C:\Users\me\liferay\ldm"), None,
+        )  # fmt: skip
+        self.assertNotIn("Set-Content", script)
+        self.assertIn("-NoPath", script)
 
     def test_encoded_command_round_trips(self):
         script = "Write-Host 'a \"b\"'\r\n"

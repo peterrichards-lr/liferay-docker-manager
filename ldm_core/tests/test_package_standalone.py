@@ -64,6 +64,19 @@ class TheTargetsArePinned(unittest.TestCase):
         self.assertEqual(platforms, list(target.pip_platforms))
         self.assertEqual(argv[-1], "/w.whl")
 
+    def test_macos_targets_name_the_darwin_only_packages(self):
+        """pip evaluates `sys_platform == "darwin"` on the Linux build host,
+        so PyObjC was skipped and the macOS tray failed (v2.28.0-pre.2)."""
+        for name, target in ps.TARGETS.items():
+            argv = ps.pip_install_argv(target, Path("/d"), Path("/w.whl"))
+            with self.subTest(target=name):
+                for package in ("pyobjc-framework-Quartz", "pyobjc-framework-Cocoa"):
+                    if name.startswith("macos"):
+                        self.assertIn(package, argv)
+                    else:
+                        self.assertNotIn(package, argv)
+                self.assertEqual(argv[-1], "/w.whl")
+
 
 class AnUnpinnedInterpreterIsRefused(unittest.TestCase):
     def test_a_tarball_whose_hash_differs_is_deleted_and_refused(self):
