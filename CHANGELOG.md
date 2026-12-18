@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.28.0] - 2026-12-18
+
+LDM is now a self-contained install in a folder you own, and it no longer needs sudo to install or upgrade. Verified on six platforms: macOS with OrbStack and with Colima, Fedora, and Windows with WSL2, PowerShell 7 and PowerShell 5.1. The pre-release entries below give the detail.
+
+### Added
+
+- **Self-contained builds** (LDM-#2714, #2537). Each release publishes an archive for each platform: macOS arm64 and x86_64, Linux x86_64 and aarch64, and Windows.
+  - On macOS and Linux the archive is one `ldm/` folder holding LDM and its own bundled Python 3.13. Nothing is unpacked to `~/.shiv`, and the system Python is not used.
+  - On Windows it is a folder build, so nothing is unpacked to `%TEMP%` on each run.
+  - Linux builds need glibc; Alpine (musl) is not supported.
+  - The single-file assets are still published.
+- **Installers that need no sudo** (LDM-#2511). `install.sh` and `install.ps1` verify the archive against `checksums.txt` and install it into `~/liferay/ldm`, reusing an existing `~/Liferay`. They replace any previous install atomically.
+- **A single-file install is offered the move to `~/liferay/ldm` once** (LDM-#2510).
+
+### Changed
+
+- **`ldm upgrade` installs v2.28.0 and later with that release's own installer** (LDM-#2510). A single-file install is moved into `~/liferay/ldm`.
+  - On macOS and Linux, the old path becomes a link to the new install. That costs at most one password prompt, and later upgrades need none.
+  - On Windows, an `ldm.cmd` is left where the old `ldm.exe` was, so terminals that are already open keep working.
+- **LDM refuses to run as root for every command** (LDM-#2520), including `ldm system upgrade` and `ldm system fix-hosts`. `LDM_ALLOW_ROOT=true` still allows it.
+
+### Fixed
+
+- **`ldm run --dry-run` no longer deletes the shared search data** (LDM-#2736). If a project's search results are empty after an earlier dry run, reindex it: Control Panel > Search > Index Actions > Reindex all.
+- **`ldm tray` starts on macOS in the self-contained build.** The build now bundles PyObjC.
+- **The dashboard, tray and MCP server start the right LDM on Windows** (LDM-#2714).
+
 ## [v2.28.0-pre.3] - 2026-12-18
 
 ### Fixed
