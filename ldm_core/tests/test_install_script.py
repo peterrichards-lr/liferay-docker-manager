@@ -478,6 +478,34 @@ class TestInstallSh(_InstallerTestBase):
             sorted(p for p in os.listdir(self.home) if p.startswith(".")), [".local"]
         )
 
+    def test_no_path_with_a_link_to_the_install_gives_no_path_advice(self):
+        # `ldm upgrade` runs the installer with --no-path, and an upgraded
+        # single-file install already has a link to the launcher at its old
+        # path. Telling the user to add the folder to PATH was wrong advice.
+        legacy_bin = self.home / "legacy-bin"
+        legacy_bin.mkdir()
+        launcher = self.home / "liferay" / "ldm" / "bin" / "ldm"
+        (legacy_bin / "ldm").symlink_to(launcher)
+        archive = self.asset()
+        self.checksums_for(archive)
+        result = self.install(archive, "--no-path", path=f"{legacy_bin}:{BASE_PATH}")
+        self.assert_ok(result)
+        out = result.stdout + result.stderr
+        self.assertIn(
+            f"'ldm' on your PATH ({legacy_bin / 'ldm'}) already runs this install.", out
+        )
+        self.assertNotIn("To use ldm, put", out)
+        self.assertNotIn("comes first on your PATH", out)
+
+    def test_no_path_without_ldm_on_path_still_gives_path_advice(self):
+        archive = self.asset()
+        self.checksums_for(archive)
+        result = self.install(archive, "--no-path")
+        self.assert_ok(result)
+        out = result.stdout + result.stderr
+        self.assertIn("To use ldm, put", out)
+        self.assertNotIn("already runs this install", out)
+
     # --- refusals ----------------------------------------------------------
 
     def test_root_is_refused_before_anything_is_written(self):
@@ -656,6 +684,30 @@ class TestInstallPs1(_InstallerTestBase):
         self.assertEqual(entries.count(str(prefix)), 1)
         self.assertEqual(entries[1:], [r"C:\Tools", r"C:\Users\me\bin"])
         self.assertEqual(self.leftovers(prefix.parent), [])
+
+    def test_no_path_upgrade_with_the_install_on_path_gives_no_path_advice(self):
+        # `ldm upgrade` re-runs the installer with -NoPath over an install that
+        # is already on PATH; telling the user to add it was wrong advice.
+        archive = self.asset()
+        self.assert_ok(self.install(archive))
+        prefix = self.home / "liferay" / "ldm"
+        # The script reads $env:Path. Windows matches names case-insensitively;
+        # pwsh elsewhere does not, so set the spelling it reads there.
+        path_var = "PATH" if os.name == "nt" else "Path"
+        result = self.install(archive, "-NoPath", env={path_var: str(prefix)})
+        self.assert_ok(result)
+        out = result.stdout + result.stderr
+        self.assertIn(
+            f"'ldm' on your PATH ({prefix / 'ldm.exe'}) already runs this install.", out
+        )
+        self.assertNotIn("To use ldm, put", out)
+
+    def test_no_path_without_the_install_on_path_still_gives_path_advice(self):
+        result = self.install(self.asset(), "-NoPath")
+        self.assert_ok(result)
+        out = result.stdout + result.stderr
+        self.assertIn("To use ldm, put", out)
+        self.assertNotIn("already runs this install", out)
 
     def test_existing_uppercase_liferay_is_reused_never_renamed(self):
         upper = self.home / "Liferay"
