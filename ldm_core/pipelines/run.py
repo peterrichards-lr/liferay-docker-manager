@@ -3205,13 +3205,27 @@ def _restart_extensions_whose_routes_changed(manager, context, paths, compose_ba
     target_context = context.get("target_context")
     if target_context is not None and target_context.is_remote:
         return
+    from ldm_core.docker_service import DockerService
     from ldm_core.runtime.extension_restart import (
+        refresh_extensions_after_boot,
         restart_extensions_with_changed_routes,
     )
 
     try:
         restart_extensions_with_changed_routes(
             manager, paths, context.get("routes_before"), compose_base
+        )
+        # And one that started before Liferay published its routes at all:
+        # readiness can come before the OAuth2 applications exist.
+        target = getattr(target_context, "target", None)
+        target_name = getattr(target, "name", None)
+        refresh_extensions_after_boot(
+            manager,
+            paths,
+            compose_base,
+            DockerService.get_docker_cmd_prefix(target_name),
+            context.get("project_meta") or {},
+            target_name=target_name,
         )
     except Exception as e:
         UI.warning(f"Could not check client extensions' routes for changes: {e}")

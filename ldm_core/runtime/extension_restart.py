@@ -39,6 +39,7 @@ the routes directory come from the same file compose runs.
 from __future__ import annotations
 
 import hashlib
+import re
 import threading
 import time
 from collections.abc import Callable, Iterable
@@ -558,3 +559,115 @@ class RoutesWatcher:
             ):
                 restarted.append(c.service)
         return restarted
+
+
+def _started_at(manager: Any, container: str, docker_prefix: list[str]) -> float | None:
+    """When Docker last started this container, as a POSIX time, or None."""
+    from datetime import datetime
+
+    out = manager.run_command(
+        [*docker_prefix, "inspect", "-f", "{{.State.StartedAt}}", container],
+        capture_output=True,
+        check=False,
+    )
+    value = str(out or "").strip()
+    # 2026-12-21T08:46:24.017410478Z -- nanoseconds, which Python does not parse.
+    match = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z$", value)
+    if not match or match.group(1).startswith("0001"):
+        return None
+    fraction = (match.group(2) or ".0")[:7]
+    try:
+        parsed = datetime.fromisoformat(f"{match.group(1)}{fraction}+00:00")
+    except ValueError:
+        return None
+    return parsed.timestamp()
+
+
+def _written_at(paths: dict, routes_name: str) -> float | None:
+    """When Liferay last wrote any file of this routes tree, or None."""
+    base = routes_dir(paths, routes_name)
+    try:
+        times = [p.stat().st_mtime for p in base.rglob("*") if p.is_file()]
+    except OSError:
+        return None
+    return max(times) if times else None
+
+
+def refresh_extensions_after_boot(
+    manager: Any,
+    paths: dict,
+    compose_base: list[str],
+    docker_prefix: list[str],
+    meta: dict,
+    target_name: str | None = None,
+    timeout: float | None = None,
+) -> list[str]:
+    """Restart each extension that started before Liferay wrote its routes.
+
+    LDM-#2743. Liferay writes every extension's routes on each boot, and
+    creates its OAuth2 applications only after it reports healthy (measured:
+    14 s later), so an extension gated on ``service_healthy`` can start first,
+    find no client ID, and never ask again. Comparing the container's start
+    with the tree's last write needs no record of what came before, so it
+    serves ``ldm wait`` after any start or restart as well as ``ldm run``.
+
+    Restarts only an extension whose tree was written during this boot and
+    after the extension started. Local only: on a remote target Liferay
+    writes the routes on the node.
+    """
+    from ldm_core.utils import liferay_container_of
+
+    compose = paths.get("compose") or Path(paths["root"]) / "docker-compose.yml"
+    containers = [c for c in extension_containers(compose) if c.routes_name]
+    if not containers:
+        return []
+    booted = _started_at(manager, liferay_container_of(meta), docker_prefix)
+    if booted is None:
+        return []
+
+    def published(c: ExtensionContainer) -> bool:
+        written = _written_at(paths, str(c.routes_name))
+        return written is not None and written >= booted
+
+    timeout = ROUTES_WAIT_SECONDS if timeout is None else timeout
+    clock, sleep = time.monotonic, time.sleep
+    pending = [c for c in containers if not published(c)]
+    if pending:
+        UI.info(
+            f"Waiting up to {int(timeout)}s for Liferay to publish the routes of "
+            f"{', '.join(sorted(c.service for c in pending))}..."
+        )
+        deadline = clock() + timeout
+        while pending and clock() < deadline:
+            sleep(POLL_SECONDS)
+            pending = [c for c in pending if not published(c)]
+    wait_for_routes_to_settle(paths, [str(c.routes_name) for c in containers])
+
+    restarted = []
+    for c in containers:
+        written = _written_at(paths, str(c.routes_name))
+        if written is None or written < booted:
+            continue
+        if not _rebuildable(manager, c.service, target_name, True):
+            continue
+        started = _started_at(manager, c.service, docker_prefix)
+        if started is not None and started >= written:
+            continue
+        UI.info(
+            f"Restarting '{c.service}': it started before Liferay published its "
+            "routes, so it has no current OAuth2 credentials."
+        )
+        result = manager.run_command(
+            [*compose_base, "restart", c.service],
+            check=False,
+            cwd=str(paths["root"]),
+            timeout=_RESTART_TIMEOUT,
+        )
+        if result is None:
+            UI.warning(
+                f"Could not restart '{c.service}'. "
+                f"Run 'docker restart {c.service}' to pick up its routes."
+            )
+            continue
+        restarted.append(c.service)
+    return restarted

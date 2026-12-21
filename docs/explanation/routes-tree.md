@@ -283,6 +283,17 @@ What triggers it:
 | `ldm deploy <zip>` | Waits up to 30 seconds for the tree to change, then rebuilds the image and recreates the container (`compose up -d --no-deps --build --force-recreate <project>-<LCP id>`). A placed zip never rebuilt the image before. |
 | `ldm run` | Compares each tree with what it was before the zips were placed, once the portal is ready, and restarts (`compose restart`) the extensions whose tree changed. The image rebuild was already there: extension services carry `pull_policy: build`. |
 | The `ldm dev` watcher (`ldm monitor`) | Rebuilds and recreates an extension whose zip it deploys, as `ldm deploy` does, and restarts any extension whose tree changes while it runs. |
+| `ldm wait`, and `ldm run` once the portal is ready | Restarts (`compose restart`) any extension whose container started before its tree was last written during this boot. |
+
+**Why `ldm wait` checks too.** Liferay rewrites every extension's tree on each
+boot, and creates the extension's OAuth2 applications only after it reports
+healthy: 14 seconds later, measured. An extension waits for `service_healthy`,
+so it can start first, find no client ID, and never ask again. That happens
+after `ldm restart`, `ldm restart --apply` and `ldm start`, which return
+without waiting and tell you to run `ldm wait`. So `ldm wait` waits up to 30
+seconds for each tree to be written this boot, then compares the container's
+start time with the tree's last write. It needs no record of what came before,
+so it works after any start.
 
 The extensions, and the tree each one reads, come from the generated
 `docker-compose.yml`: the `com.liferay.ldm.extension.source` label and the
