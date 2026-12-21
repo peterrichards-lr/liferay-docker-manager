@@ -86,10 +86,11 @@ class RestartSaysWhatItDid(unittest.TestCase):
             UI.QUIET_MODE = False
         self.assertIn("ldm wait shop", output)
 
-    def test_it_says_meta_changes_need_stop_then_run(self):
+    def test_it_says_meta_changes_need_restart_apply(self):
+        """LDM-#2731: `--apply` is now the way to apply them without `ldm run`."""
         output = self._restart_stdout()
         self.assertIn("reuses the existing docker-compose.yml", output)
-        self.assertIn("'ldm stop' and then 'ldm run'", output)
+        self.assertIn("'ldm restart --apply'", output)
 
 
 if __name__ == "__main__":

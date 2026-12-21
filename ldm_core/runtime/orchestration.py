@@ -635,9 +635,23 @@ class OrchestrationService(BaseHandler):
             )
 
     def cmd_restart(
-        self, project_id=None, service=None, all_projects=False, force_recreate=False
+        self,
+        project_id=None,
+        service=None,
+        all_projects=False,
+        force_recreate=False,
+        apply=False,
     ):
-        """Restarts project containers."""
+        """Restarts project containers.
+
+        `apply` (LDM-#2731) first re-runs the configuration steps `ldm run`
+        runs on an existing project, then recreates the containers.
+        """
+        if apply:
+            self._restart_applying_configuration(
+                project_id, service=service, all_projects=all_projects
+            )
+            return
         targets = []
         if all_projects:
             targets = [r["path"] for r in self.manager.find_dxp_roots()]
@@ -715,7 +729,68 @@ class OrchestrationService(BaseHandler):
         self._report_batch_failures(failures, "restart")
         UI.hint(
             "'ldm restart' reuses the existing docker-compose.yml. To apply "
-            "changes made to the project's meta, run 'ldm stop' and then 'ldm run'."
+            "changes made to the project's meta, run 'ldm restart --apply'."
+        )
+
+    def _restart_applying_configuration(
+        self, project_id=None, service=None, all_projects=False
+    ):
+        """`ldm restart --apply` (LDM-#2731).
+
+        Runs the same configuration steps `ldm run` runs on an existing
+        project -- resolve the config, sync `~/.ldm/common/`, write
+        portal-ext.properties (honouring the LDM-#2730 user section) and
+        regenerate docker-compose.yml -- through the run pipeline itself, so
+        the two cannot drift apart. The pipeline then recreates the containers
+        (`up -d --force-recreate --remove-orphans`, or create/patch/start when
+        portal patches apply, honouring `--force-portal-patches`).
+
+        It never offers to create a project: `paths` and `project_meta` are
+        handed to the pipeline, which skips its project-selection stage.
+        """
+        if all_projects:
+            UI.die(
+                "--apply cannot be combined with --all.",
+                tip="Name the project: ldm restart --apply <project>",
+            )
+        if service:
+            UI.die(
+                "--apply regenerates and recreates the whole project, not one service.",
+                tip="Run 'ldm restart --apply' without a service name.",
+            )
+
+        root = self.manager.detect_project_path(project_id, fatal=False)
+        is_project = bool(root) and any(
+            (Path(root) / f).exists()
+            for f in ["meta", ".liferay-docker.meta", ".ldm.meta"]
+        )
+        if not is_project:
+            where = f"'{project_id}'" if project_id else "this folder"
+            UI.die(
+                f"{where} is not an LDM project, so there is nothing to apply.",
+                tip="Run 'ldm run' to create a project.",
+            )
+        root = Path(root)
+
+        # `no_wait`: as plain `ldm restart`, this returns once the containers
+        # are recreated; the line below names `ldm wait`.
+        ok = self.cmd_run(
+            root.name,
+            is_restart=True,
+            paths=self.manager.setup_paths(root),
+            project_meta=self.manager.read_meta(root),
+            force_recreate=True,
+            no_wait=True,
+        )
+        if ok is False:
+            UI.die(
+                f"Could not apply the configuration of '{root.name}'.",
+                tip=f"Check 'ldm logs {root.name}' and 'ldm status {root.name}'.",
+                exit_code=4,
+            )
+        UI.success(
+            f"Project '{root.name}' reconfigured and restarted. Liferay is still "
+            f"starting -- run 'ldm wait {root.name}' before relying on it."
         )
 
     def _verify_pinned_mac_after_lifecycle(self, root, meta, target_name):
