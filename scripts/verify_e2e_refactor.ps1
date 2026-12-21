@@ -6048,10 +6048,20 @@ ${cxSvcName}-oauth:
         "projectId": "${cxSvcId}",
         "projectName": "${cxSvcName}",
         ".serviceAddress": "localhost:${cxSvcPort}",
-        ".serviceScheme": "http"
+        ".serviceScheme": "http",
+        ":configurator:policy": "force",
+        "dxp.lxc.liferay.com.virtualInstanceId": "default",
+        "homePageURL": "http://localhost:${cxSvcPort}",
+        "name": "Synthetic CX OAuth",
+        "scopes": ["Liferay.Headless.Admin.User.everything.read"],
+        "type": "oAuthApplicationHeadlessServer",
+        "webContextPath": "/${cxSvcName}"
     }
 }
 "@ | Out-File -FilePath "cxsvc-build/$cxSvcName/$cxSvcName.client-extension-config.json" -Encoding ascii
+    # LDM-#2743: the fields past .serviceScheme are what a real extension's
+    # config carries. Without them Liferay never created the OAuth2
+    # application and the routes tree stayed empty. Parity with the bash half.
     # LDM-#1962: every real client extension carries an LCP.json. LDM now
     # refuses to deploy a service extension without one, so a fixture lacking
     # it is rejected and quarantined -- which is exactly what happened to this

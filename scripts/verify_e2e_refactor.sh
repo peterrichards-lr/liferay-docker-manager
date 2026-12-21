@@ -6077,10 +6077,22 @@ cat > "cxsvc-build/${CXSVC_NAME}/${CXSVC_NAME}.client-extension-config.json" <<C
         "projectId": "${CXSVC_ID}",
         "projectName": "${CXSVC_NAME}",
         ".serviceAddress": "localhost:${CXSVC_PORT}",
-        ".serviceScheme": "http"
+        ".serviceScheme": "http",
+        ":configurator:policy": "force",
+        "dxp.lxc.liferay.com.virtualInstanceId": "default",
+        "homePageURL": "http://localhost:${CXSVC_PORT}",
+        "name": "Synthetic CX OAuth",
+        "scopes": ["Liferay.Headless.Admin.User.everything.read"],
+        "type": "oAuthApplicationHeadlessServer",
+        "webContextPath": "/${CXSVC_NAME}"
     }
 }
 CXSVCCFG
+# LDM-#2743: the fields above past `.serviceScheme` are what a real
+# extension's config carries (Liferay Workspace writes them). Without them
+# Liferay created routes/default/<projectName> but never the OAuth2
+# application, so the tree stayed EMPTY -- observed in CI on 2026-12-21 -- and
+# nothing that depends on Liferay re-publishing credentials could be checked.
 # The Dockerfile is what makes it a service rather than a static extension.
 #
 # LDM-#1911: it also carries application code at /opt/liferay/routes, the way a
@@ -6479,6 +6491,12 @@ fi
 
 if [ "$CXSVC_OK" = true ]; then
     report_ok "✅ Client-extension service: routes anchored at /etc/liferay/lxc/routes with both trees addressed inside it (not over the app), domain supplied, host resolvable, and the extension's own /opt/liferay/routes code still visible inside the running container (LDM-#1911/#1918/#1944)."
+else
+    # The .ps1 half throws here; this half only skipped the line above, so a
+    # failing check in this block never failed the run (observed in CI on
+    # 2026-12-21: "❌ ERROR" in the log, "Verification Complete (pass)").
+    echo "❌ ERROR: the client-extension service checks above failed." | tee -a "$RESULTS_FILE_TMP"
+    exit 1
 fi
 rm -rf "cxsvc-build" "${CXSVC_NAME}.zip"
 
