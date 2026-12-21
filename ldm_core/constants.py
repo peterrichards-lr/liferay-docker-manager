@@ -2,8 +2,8 @@ import os
 from pathlib import Path
 
 # --- Constants & Configuration ---
-# LDM_MAGIC_VERSION: 2.28.0
-VERSION = "2.28.0"
+# LDM_MAGIC_VERSION: 2.28.1-pre.1
+VERSION = "2.28.1-pre.1"
 
 # Release commit v2.11.30
 
@@ -103,6 +103,23 @@ RELEASE_ANNOUNCEMENTS = {
     # LDM-#1663: a patch needs its OWN key, or the banner shows no
     # announcements for it (LDM-#2412); `release.py --promote` refuses a
     # stable X.Y.Z (Z > 0) without one.
+    "2.28.1": [
+        (
+            "Client extensions follow their zip and routes",
+            "'ldm deploy', 'ldm run' and 'ldm wait' restart only the extension "
+            "whose zip or routes changed, so it has current OAuth2 credentials.",
+        ),
+        (
+            "'ldm restart --apply' and a kept portal-ext user section",
+            "Regenerate configuration on restart; LDM never edits below the "
+            "user-section marker in portal-ext.properties.",
+        ),
+        (
+            "Seeds start faster on Docker's classic image store",
+            "A seed's OSGi state is no longer discarded there, saving about "
+            "4 minutes on a new project.",
+        ),
+    ],
     "2.28": [
         (
             "LDM installs into ~/liferay/ldm, with no sudo",

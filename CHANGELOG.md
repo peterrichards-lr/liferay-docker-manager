@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.28.1-pre.1] - 2026-12-21
+
+### Added
+
+- **`ldm restart --apply [project]`** (LDM-#2731). Regenerates the configuration (`common/` sync, `portal-ext.properties`, the compose file) and recreates the containers, without waiting for readiness. It refuses `--all`, a service name, and a folder that isn't an existing project.
+- **A client extension's container follows its zip and routes** (LDM-#2743). `ldm deploy <zip>`, `ldm run` and `ldm monitor` restart or recreate only the extension whose zip or routes changed; Liferay, the database, search and other extensions are left alone.
+  - A redeployed extension is recreated only once Liferay has re-published its routes, and an extension that crashed is rebuilt while Liferay is up.
+  - `ldm wait` restarts an extension that started before Liferay published its routes, so it picks up its OAuth2 credentials.
+
+### Changed
+
+- **LDM leaves the user section of `portal-ext.properties` alone** (LDM-#2730). Everything from the accelerators' `# >>> synced from Liferay Workspace configs/ ... <<<` line, or LDM's own `# >>> ldm: user section ... <<<` line, is kept byte for byte, and a key set there is never written by LDM. LDM warns when it set a different `web.server.*` value for sharing or SSL.
+
+### Fixed
+
+- **Client extensions reach Liferay on an HTTP project** (LDM-#2747). Extensions are pointed at Liferay's container (`<container>:8080`) instead of `localhost:8080`, which resolved to the Docker host, and the container name is accepted as a valid host.
+- **A seed's OSGi state is used on Docker's classic image store** (LDM-#2764). On the classic (overlay2) store the image ID is a different hash from the registry digest a seed records, so every seed's OSGi state was discarded and Liferay rebuilt it, about 4 minutes on each new project.
+- **The installers give no PATH advice when `ldm` on PATH already runs the new install**, for example through the link `ldm upgrade` leaves at an older install's path.
+
 ## [v2.28.0] - 2026-12-18
 
 LDM is now a self-contained install in a folder you own, and it no longer needs sudo to install or upgrade. Verified on six platforms: macOS with OrbStack and with Colima, Fedora, and Windows with WSL2, PowerShell 7 and PowerShell 5.1. The pre-release entries below give the detail.
