@@ -6278,6 +6278,108 @@ sys.exit(1 if fails else 0)
             }
         }
     }
+    # LDM-#2747 / LDM-#2743: three checks against the running extension,
+    # recorded here and thrown after the cleanup below, as $cxSvcShadowed is.
+    # Parity with the bash half.
+    $cxSvcExtraFail = ""
+    if ($cxSvcHealth -ceq "healthy") {
+        # LDM-#2747: on an HTTP project the extension reaches Liferay by the
+        # Liferay container's name; the JWKS answers only when both the address
+        # and Liferay's valid-hosts entry hold.
+        $cxSvcDxp = ((& docker exec $cxSvcContainer printenv COM_LIFERAY_LXC_DXP_MAINDOMAIN 2>$null) | ConvertTo-LdmText).Trim()
+        if ($cxSvcDxp -cne "${PROJECT_NAME}:8080") {
+            $cxSvcExtraFail = "the extension's COM_LIFERAY_LXC_DXP_MAINDOMAIN is '$cxSvcDxp', not '${PROJECT_NAME}:8080', so it cannot reach Liferay on an HTTP project (LDM-#2747)."
+        }
+        else {
+            $jwks = ((& docker exec $cxSvcContainer wget -qO- "http://$cxSvcDxp/o/oauth2/jwks" 2>$null) | ConvertTo-LdmText)
+            if (-not $jwks.Contains('"keys"')) {
+                $cxSvcExtraFail = "the extension could not fetch Liferay's JWKS from http://$cxSvcDxp/o/oauth2/jwks (LDM-#2747)."
+            }
+            else {
+                Write-Verdict "[SUCCESS] The extension reaches Liferay at $cxSvcDxp and fetches its JWKS: the address and the valid host both hold (LDM-#2747)."
+            }
+        }
+
+        # LDM-#2743: re-deploying the zip rebuilds and recreates THIS container
+        # only, once Liferay has re-published its routes, and never Liferay.
+        if (-not $cxSvcExtraFail) {
+            $cxSvcOldImage = (& docker compose images -q $cxSvcService 2>$null | Select-Object -First 1)
+            $lrBefore = ((& docker inspect -f '{{.State.StartedAt}}' $PROJECT_NAME 2>$null) | ConvertTo-LdmText).Trim()
+            $cxBefore = ((& docker inspect -f '{{.State.StartedAt}}' $cxSvcContainer 2>$null) | ConvertTo-LdmText).Trim()
+            Get-Date | Out-File -FilePath "cxsvc-build/$cxSvcName/redeploy-marker.txt" -Encoding ascii
+            Remove-Item -Force "$cxSvcName.zip" -ErrorAction SilentlyContinue
+            & $VENV_PYTHON -c "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', sys.argv[2])" $cxSvcName "cxsvc-build/$cxSvcName"
+            $redeployOut = ((& $LDM_CMD -y deploy . "$cxSvcName.zip" 2>&1) | ConvertTo-LdmText)
+            $cxSvcContainer = (& docker compose ps -q $cxSvcService 2>$null | Select-Object -First 1)
+            $lrAfter = ((& docker inspect -f '{{.State.StartedAt}}' $PROJECT_NAME 2>$null) | ConvertTo-LdmText).Trim()
+            $cxAfter = ((& docker inspect -f '{{.State.StartedAt}}' $cxSvcContainer 2>$null) | ConvertTo-LdmText).Trim()
+            if (-not $redeployOut.Contains("Rebuilding and recreating '$cxSvcService'")) {
+                $cxSvcExtraFail = "re-deploying the zip: 'ldm deploy' did not say it was recreating '$cxSvcService' (LDM-#2743)."
+            }
+            elseif ((-not $cxAfter) -or ($cxAfter -ceq $cxBefore)) {
+                $cxSvcExtraFail = "re-deploying the zip did not recreate the extension's container (LDM-#2743)."
+            }
+            elseif ($lrAfter -cne $lrBefore) {
+                $cxSvcExtraFail = "re-deploying the zip restarted Liferay too ($lrBefore -> $lrAfter) (LDM-#2743)."
+            }
+            else {
+                $orderCheck = @'
+import datetime, pathlib, re, sys
+
+stamp, tree = sys.argv[1], pathlib.Path(sys.argv[2])
+m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z$", stamp)
+started = datetime.datetime.fromisoformat(
+    m.group(1) + (m.group(2) or ".0")[:7] + "+00:00"
+).timestamp()
+files = [p for p in tree.rglob("*") if p.is_file()]
+if not files:
+    print("the routes tree is empty after the re-deploy")
+    sys.exit(1)
+written = max(p.stat().st_mtime for p in files)
+# One second for file-time granularity; the gap this guards is ~10 s.
+if started < written - 1.0:
+    print(f"the container started {written - started:.1f}s before Liferay finished writing its routes")
+    sys.exit(1)
+'@
+                $orderCheck | Out-File -FilePath "cxsvc-order.py" -Encoding ascii
+                $orderOut = ((& $VENV_PYTHON "cxsvc-order.py" $cxAfter "routes/default/$cxSvcName" 2>&1) | ConvertTo-LdmText)
+                if ($LASTEXITCODE -ne 0) {
+                    $cxSvcExtraFail = "re-deploying the zip: $orderOut (LDM-#2743)."
+                }
+                else {
+                    Write-Verdict "[SUCCESS] Re-deploying the zip recreated only '$cxSvcService', after Liferay re-published its routes; Liferay was not restarted (LDM-#2743)."
+                }
+                Remove-Item -Force "cxsvc-order.py" -ErrorAction SilentlyContinue
+            }
+            if ($cxSvcExtraFail) {
+                Write-Verdict "--- what 'ldm deploy' said ---`n$redeployOut`n--- end ---"
+            }
+            $cxSvcNewImage = (& docker compose images -q $cxSvcService 2>$null | Select-Object -First 1)
+            if ($cxSvcOldImage -and ($cxSvcOldImage -cne $cxSvcNewImage)) {
+                & docker rmi -f $cxSvcOldImage 2>&1 | Out-Null
+            }
+        }
+
+        # LDM-#2743: 'ldm wait' restarts an extension that started before
+        # Liferay last wrote its routes. Staged by touching the tree inside
+        # Liferay, as its owner, which is what a re-publish does to it.
+        if (-not $cxSvcExtraFail) {
+            & docker exec $PROJECT_NAME sh -c "find /opt/liferay/routes/default/$cxSvcName -type f -exec touch {} +" 2>&1 | Out-Null
+            $waitOut = ((& $LDM_CMD wait . --timeout 600 2>&1) | ConvertTo-LdmText)
+            $waitAgain = ((& $LDM_CMD wait . --timeout 600 2>&1) | ConvertTo-LdmText)
+            if (-not $waitOut.Contains("Restarting '$cxSvcService'")) {
+                $cxSvcExtraFail = "'ldm wait' did not restart '$cxSvcService', which started before its routes were last written (LDM-#2743)."
+                Write-Verdict "--- what 'ldm wait' said ---`n$waitOut`n--- end ---"
+            }
+            elseif ($waitAgain.Contains("Restarting '")) {
+                $cxSvcExtraFail = "a second 'ldm wait' restarted an extension again, so the check does not settle (LDM-#2743)."
+                Write-Verdict $waitAgain
+            }
+            else {
+                Write-Verdict "[SUCCESS] 'ldm wait' restarted the extension that started before its routes, and a second wait left it alone (LDM-#2743)."
+            }
+        }
+    }
     # LDM-#2084: ask compose for the image ID BEFORE removing the container.
     #
     # This used to be `docker rmi -f "${cxSvcService}:latest"`, which targets a
@@ -6299,6 +6401,9 @@ sys.exit(1 if fails else 0)
     if ($cxSvcHealth -cne "healthy") {
         if ($cxSvcHealthDetail) { Write-Verdict $cxSvcHealthDetail }
         throw "The client-extension service's health is '$cxSvcHealth', not healthy, within 120s (LDM-#2610/#2591)."
+    }
+    if ($cxSvcExtraFail) {
+        throw $cxSvcExtraFail
     }
     Write-Verdict "[SUCCESS] The client-extension service started beside the portal and passed the healthcheck LDM mapped from its readinessProbe, on an image without curl (LDM-#2610/#2591)."
     Write-Verdict "[SUCCESS] Client-extension service: routes anchored at /etc/liferay/lxc/routes with both trees addressed inside it (not over the app), domain supplied, host resolvable, and the extension's own /opt/liferay/routes code still visible inside the running container (LDM-#1911/#1918/#1944)."
@@ -6955,6 +7060,45 @@ echo "SEEN $seen BAD$bad"
     # database and shared search. Each of these boots or rebuilds another stack,
     # which is where most of the suite's wall-clock time goes.
     if (Test-SectionEnabled "extras") {
+    # LDM-#2730/#2731: 'ldm restart --apply' regenerates the configuration the
+    # way 'ldm run' does and recreates the containers, keeping what the user
+    # wrote below the portal-ext.properties user-section marker. First in this
+    # section because the patch checks below recreate the containers anyway,
+    # and before the patch overlay exists. Parity with the bash half.
+    Write-Host ">> Verifying 'ldm restart --apply' keeps the portal-ext user section (LDM-#2730/#2731)..."
+    $applyLine = "ldm.e2e.user.section.kept=port-$TEST_PORT"
+    Add-Content -Path "files/portal-ext.properties" -Encoding ascii -Value @("", "# >>> ldm: user section (LDM does not edit below this line) <<<", $applyLine)
+    $applyLrBefore = ((& docker inspect -f '{{.State.StartedAt}}' $PROJECT_NAME 2>$null) | ConvertTo-LdmText).Trim()
+    $applyOut = ((& $LDM_CMD -y restart . --apply 2>&1) | ConvertTo-LdmText)
+    $applyRc = $LASTEXITCODE
+    $applyFail = ""
+    if ($applyRc -ne 0) {
+        $applyFail = "'ldm restart --apply' exited $applyRc"
+    }
+    elseif (-not ((Get-Content "files/portal-ext.properties") -ccontains $applyLine)) {
+        $applyFail = "the user-section line was removed from files/portal-ext.properties"
+    }
+    elseif (((& docker inspect -f '{{.State.StartedAt}}' $PROJECT_NAME 2>$null) | ConvertTo-LdmText).Trim() -ceq $applyLrBefore) {
+        $applyFail = "Liferay's container was not recreated"
+    }
+    else {
+        # The image copies /mnt/liferay/files into /opt/liferay as it starts.
+        $applySeen = $false
+        for ($i = 0; $i -lt 30; $i++) {
+            $inside = ((& docker exec $PROJECT_NAME cat /opt/liferay/portal-ext.properties 2>$null) | ConvertTo-LdmText) -split "`r?`n"
+            if ($inside -ccontains $applyLine) { $applySeen = $true; break }
+            Start-Sleep -Seconds 2
+        }
+        if (-not $applySeen) {
+            $applyFail = "the recreated Liferay does not have the user-section line in /opt/liferay/portal-ext.properties"
+        }
+    }
+    if ($applyFail) {
+        Write-Verdict "--- what 'ldm restart --apply' said ---`n$applyOut`n--- end ---"
+        throw "$applyFail (LDM-#2730/#2731)."
+    }
+    Write-Verdict "[SUCCESS] 'ldm restart --apply' regenerated the configuration, recreated Liferay, and kept the portal-ext user section (LDM-#2730/#2731)."
+
     Set-ProgressPhase 61 "Portal patch overlay"
     Write-Host ">> Verifying Portal Patch Overlay (#1264)..."
     # The patch JAR is SYNTHETIC and deliberately inert: a valid OSGi bundle

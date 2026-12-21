@@ -6353,6 +6353,110 @@ CXSVC_SVCNAME_PY
         fi
     fi
 
+    # LDM-#2747: on an HTTP project the extension reaches Liferay by the
+    # Liferay container's name. Exercised from inside the running extension:
+    # the JWKS is what Liferay's Spring Boot library fetches at startup, and it
+    # answers only when both halves of the fix hold -- the address, and
+    # Liferay accepting that name as a valid host. Before the fix the routes'
+    # `localhost:8080` reached the Docker host, where nothing answered.
+    if [ "$CXSVC_OK" = true ]; then
+        CXSVC_DXP=$(docker exec "$CXSVC_CONTAINER" printenv COM_LIFERAY_LXC_DXP_MAINDOMAIN 2>/dev/null || true)
+        if [ "$CXSVC_DXP" != "${PROJECT_NAME}:8080" ]; then
+            echo "❌ ERROR: the extension's COM_LIFERAY_LXC_DXP_MAINDOMAIN is '${CXSVC_DXP}', not '${PROJECT_NAME}:8080', so it cannot reach Liferay on an HTTP project (LDM-#2747)." | tee -a "$RESULTS_FILE_TMP"
+            CXSVC_OK=false
+        elif ! docker exec "$CXSVC_CONTAINER" wget -qO- "http://${CXSVC_DXP}/o/oauth2/jwks" 2>/dev/null | grep -q '"keys"'; then
+            echo "❌ ERROR: the extension could not fetch Liferay's JWKS from http://${CXSVC_DXP}/o/oauth2/jwks (LDM-#2747)." | tee -a "$RESULTS_FILE_TMP"
+            docker exec "$CXSVC_CONTAINER" wget -S -O /dev/null "http://${CXSVC_DXP}/o/oauth2/jwks" 2>&1 | tail -5 | tee -a "$RESULTS_FILE_TMP"
+            CXSVC_OK=false
+        else
+            report_ok "✅ The extension reaches Liferay at ${CXSVC_DXP} and fetches its JWKS: the address and the valid host both hold (LDM-#2747)."
+        fi
+    fi
+
+    # LDM-#2743: re-deploying the zip rebuilds and recreates THIS container
+    # only, and only once Liferay has re-published its routes. Liferay deletes
+    # the tree on a re-deploy and rewrites it seconds later, so an extension
+    # recreated in that gap starts with no credentials. Liferay must not be
+    # touched at all.
+    if [ "$CXSVC_OK" = true ]; then
+        CXSVC_OLD_IMAGE=$(docker compose images -q "$CXSVC_SERVICE" 2>/dev/null | head -1)
+        CXSVC_LR_BEFORE=$(docker inspect -f '{{.State.StartedAt}}' "$PROJECT_NAME" 2>/dev/null || true)
+        CXSVC_BEFORE=$(docker inspect -f '{{.State.StartedAt}}' "$CXSVC_CONTAINER" 2>/dev/null || true)
+        date > "cxsvc-build/${CXSVC_NAME}/redeploy-marker.txt"
+        rm -f "${CXSVC_NAME}.zip"
+        "$VENV_PYTHON" -c "
+import shutil, sys
+shutil.make_archive(sys.argv[1], 'zip', sys.argv[2])
+" "${CXSVC_NAME}" "cxsvc-build/${CXSVC_NAME}"
+        CXSVC_REDEPLOY_OUT=$("$LDM_CMD" -y deploy . "${CXSVC_NAME}.zip" 2>&1) || true
+        CXSVC_CONTAINER=$(docker compose ps -q "$CXSVC_SERVICE" 2>/dev/null | head -1)
+        CXSVC_LR_AFTER=$(docker inspect -f '{{.State.StartedAt}}' "$PROJECT_NAME" 2>/dev/null || true)
+        CXSVC_AFTER=$(docker inspect -f '{{.State.StartedAt}}' "$CXSVC_CONTAINER" 2>/dev/null || true)
+        CXSVC_REDEPLOY_FAIL=""
+        if ! printf '%s\n' "$CXSVC_REDEPLOY_OUT" | grep -qF "Rebuilding and recreating '${CXSVC_SERVICE}'"; then
+            CXSVC_REDEPLOY_FAIL="'ldm deploy' did not say it was recreating '${CXSVC_SERVICE}'"
+        elif [ -z "$CXSVC_AFTER" ] || [ "$CXSVC_AFTER" = "$CXSVC_BEFORE" ]; then
+            CXSVC_REDEPLOY_FAIL="the extension's container was not recreated"
+        elif [ "$CXSVC_LR_AFTER" != "$CXSVC_LR_BEFORE" ]; then
+            CXSVC_REDEPLOY_FAIL="Liferay was restarted too (${CXSVC_LR_BEFORE} -> ${CXSVC_LR_AFTER})"
+        elif ! CXSVC_ORDER=$("$VENV_PYTHON" - "$CXSVC_AFTER" "routes/default/${CXSVC_NAME}" <<'CXSVC_ORDER_PY'
+import datetime, pathlib, re, sys
+
+stamp, tree = sys.argv[1], pathlib.Path(sys.argv[2])
+m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z$", stamp)
+started = datetime.datetime.fromisoformat(
+    m.group(1) + (m.group(2) or ".0")[:7] + "+00:00"
+).timestamp()
+files = [p for p in tree.rglob("*") if p.is_file()]
+if not files:
+    print("the routes tree is empty after the re-deploy")
+    sys.exit(1)
+written = max(p.stat().st_mtime for p in files)
+# One second for file-time granularity; the gap this guards is ~10 s.
+if started < written - 1.0:
+    print(f"the container started {written - started:.1f}s before Liferay finished writing its routes")
+    sys.exit(1)
+CXSVC_ORDER_PY
+        ); then
+            CXSVC_REDEPLOY_FAIL="$CXSVC_ORDER"
+        fi
+        if [ -n "$CXSVC_REDEPLOY_FAIL" ]; then
+            echo "❌ ERROR: re-deploying the extension's zip: ${CXSVC_REDEPLOY_FAIL} (LDM-#2743)." | tee -a "$RESULTS_FILE_TMP"
+            printf '%s\n' "--- what 'ldm deploy' said ---" "$CXSVC_REDEPLOY_OUT" "--- end ---" | tee -a "$RESULTS_FILE_TMP"
+            CXSVC_OK=false
+        else
+            report_ok "✅ Re-deploying the zip recreated only '${CXSVC_SERVICE}', after Liferay re-published its routes; Liferay was not restarted (LDM-#2743)."
+        fi
+        # The rebuild left the previous image untagged; remove it as below.
+        CXSVC_NEW_IMAGE=$(docker compose images -q "$CXSVC_SERVICE" 2>/dev/null | head -1)
+        if [ -n "$CXSVC_OLD_IMAGE" ] && [ "$CXSVC_OLD_IMAGE" != "$CXSVC_NEW_IMAGE" ]; then
+            docker rmi -f "$CXSVC_OLD_IMAGE" >/dev/null 2>&1 || true
+        fi
+    fi
+
+    # LDM-#2743: `ldm wait` restarts an extension that started before Liferay
+    # last wrote its routes. Liferay creates an extension's OAuth2 apps after
+    # it reports healthy, so after `ldm restart` the extension can start
+    # first and run without credentials. Staged by touching the tree inside
+    # Liferay, as its owner, which is what a re-publish does to it.
+    if [ "$CXSVC_OK" = true ]; then
+        docker exec "$PROJECT_NAME" sh -c "find /opt/liferay/routes/default/${CXSVC_NAME} -type f -exec touch {} +" >/dev/null 2>&1 || true
+        CXSVC_WAIT_OUT=$("$LDM_CMD" wait . --timeout 600 2>&1) || true
+        CXSVC_WAIT_AGAIN=$("$LDM_CMD" wait . --timeout 600 2>&1) || true
+        if ! printf '%s\n' "$CXSVC_WAIT_OUT" | grep -qF "Restarting '${CXSVC_SERVICE}'"; then
+            echo "❌ ERROR: 'ldm wait' did not restart '${CXSVC_SERVICE}', which started before its routes were last written (LDM-#2743)." | tee -a "$RESULTS_FILE_TMP"
+            printf '%s\n' "--- what 'ldm wait' said ---" "$CXSVC_WAIT_OUT" "--- end ---" | tee -a "$RESULTS_FILE_TMP"
+            CXSVC_OK=false
+        elif printf '%s\n' "$CXSVC_WAIT_AGAIN" | grep -qF "Restarting '"; then
+            echo "❌ ERROR: a second 'ldm wait' restarted an extension again, so the check does not settle (LDM-#2743)." | tee -a "$RESULTS_FILE_TMP"
+            printf '%s\n' "$CXSVC_WAIT_AGAIN" | tee -a "$RESULTS_FILE_TMP"
+            CXSVC_OK=false
+        else
+            report_ok "✅ 'ldm wait' restarted the extension that started before its routes, and a second wait left it alone (LDM-#2743)."
+        fi
+        CXSVC_CONTAINER=$(docker compose ps -q "$CXSVC_SERVICE" 2>/dev/null | head -1)
+    fi
+
     # LDM-#2084: ask compose for the image ID BEFORE removing the container.
     #
     # This used to be `docker rmi -f "${CXSVC_SERVICE}:latest"`, which targets
@@ -7034,6 +7138,47 @@ fi # LDM-#1975 end section: boundary (2 of 2)
 # database and shared search. Each of these boots or rebuilds another stack,
 # which is where most of the suite's wall-clock time goes.
 if section_enabled extras; then
+# LDM-#2730/#2731: `ldm restart --apply` regenerates the configuration the way
+# `ldm run` does and recreates the containers, keeping what the user wrote
+# below the portal-ext.properties user-section marker. Placed first in this
+# section because the patch checks below recreate the containers anyway, so it
+# costs no extra boot; and before the patch overlay exists, which an
+# unforced recreate would refuse.
+echo ">> Verifying 'ldm restart --apply' keeps the portal-ext user section (LDM-#2730/#2731)..."
+APPLY_KEY="ldm.e2e.user.section.kept"
+APPLY_LINE="${APPLY_KEY}=port-${TEST_PORT}"
+printf '\n%s\n%s\n' "# >>> ldm: user section (LDM does not edit below this line) <<<" "$APPLY_LINE" >> files/portal-ext.properties
+APPLY_LR_BEFORE=$(docker inspect -f '{{.State.StartedAt}}' "$PROJECT_NAME" 2>/dev/null || true)
+APPLY_RC=0
+APPLY_OUT=$("$LDM_CMD" -y restart . --apply 2>&1) || APPLY_RC=$?
+APPLY_FAIL=""
+if [ "$APPLY_RC" -ne 0 ]; then
+    APPLY_FAIL="'ldm restart --apply' exited ${APPLY_RC}"
+elif ! grep -qxF "$APPLY_LINE" files/portal-ext.properties; then
+    APPLY_FAIL="the user-section line was removed from files/portal-ext.properties"
+elif [ "$(docker inspect -f '{{.State.StartedAt}}' "$PROJECT_NAME" 2>/dev/null || true)" = "$APPLY_LR_BEFORE" ]; then
+    APPLY_FAIL="Liferay's container was not recreated"
+else
+    # The image copies /mnt/liferay/files into /opt/liferay as it starts.
+    APPLY_SEEN=false
+    for _ in $(seq 1 30); do
+        if docker exec "$PROJECT_NAME" grep -qxF "$APPLY_LINE" /opt/liferay/portal-ext.properties 2>/dev/null; then
+            APPLY_SEEN=true
+            break
+        fi
+        sleep 2
+    done
+    if [ "$APPLY_SEEN" != true ]; then
+        APPLY_FAIL="the recreated Liferay does not have the user-section line in /opt/liferay/portal-ext.properties"
+    fi
+fi
+if [ -n "$APPLY_FAIL" ]; then
+    echo "❌ ERROR: ${APPLY_FAIL} (LDM-#2730/#2731)." | tee -a "$RESULTS_FILE_TMP"
+    printf '%s\n' "--- what 'ldm restart --apply' said ---" "$APPLY_OUT" "--- end ---" | tee -a "$RESULTS_FILE_TMP"
+    exit 1
+fi
+report_ok "✅ 'ldm restart --apply' regenerated the configuration, recreated Liferay, and kept the portal-ext user section (LDM-#2730/#2731)."
+
 progress_phase 61 "Portal patch overlay"
 echo ">> Verifying Portal Patch Overlay (#1264)..."
 # The patch JAR is SYNTHETIC and deliberately inert. It is a valid OSGi bundle
