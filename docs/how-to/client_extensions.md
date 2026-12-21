@@ -98,15 +98,42 @@ The failure is unpleasant to diagnose: authentication works for several
 minutes, then stops permanently, with nothing in the logs at the moment
 anything changed.
 
-**Re-resolve on an authentication failure rather than caching for the process
-lifetime.** Re-reading the tree on a 401 is correct whether or not the
-rewrite happened, and costs nothing when it did not.
+**LDM restarts your extension's container when that happens**
+([LDM-#2743](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2743)).
+Only that extension's container, of any extension type that has one, and never
+another extension, Liferay, the database or search. LDM waits until the new
+routes have stopped changing, then says which container it restarted and why:
+
+| When | What LDM does |
+|---|---|
+| `ldm deploy <zip>` | Waits up to 30 seconds for Liferay to re-publish the extension's routes, then rebuilds its image and recreates its container. Before this, placing a zip never rebuilt the image, so the new code did not run either. |
+| `ldm run` | Already rebuilds every extension image and recreates a container whose image changed. Once the portal is ready, it also restarts any extension whose routes changed during the run. Skipped with `--no-wait`, because nothing waits for the portal. |
+| The `ldm dev` file watcher (`ldm monitor`, started by `ldm link`) | Rebuilds and recreates an extension when it deploys that extension's zip, as `ldm deploy` does. While it runs, it also watches each extension's `routes/default/<projectName>` and restarts the extension when its routes change, whatever caused it. |
+
+There is no setting for this. An extension that has no container (a
+`kind: Job`, or a static extension served from its zip) is not affected.
 
 > [!NOTE]
-> There is no event or signal for this today. LDM tells your container the two
-> paths and nothing else, so failure-driven re-resolution is the mechanism
-> available — and it is the right one regardless, because it also covers a
-> redeploy later in your service's life.
+> **Not covered: a zip copied into `osgi/client-extensions/` by hand while
+> nothing of LDM's is running.** No LDM process runs in the background, so
+> nothing sees the routes change. Run the watcher, use `ldm deploy`, or
+> restart the container yourself with `docker restart <project>-<LCP id>`.
+> The routes watch and the wait in `ldm deploy` also run only for a project on
+> this machine. On a remote node Liferay writes the routes there, so
+> `ldm deploy` rebuilds the extension without waiting for them. A container
+> that is not running is never started: the next `ldm run` builds it.
+
+**Re-reading the tree on a 401 is still good practice.** It is correct
+whether or not the rewrite happened, costs nothing when it did not, and covers
+the cases above that LDM does not. But you cannot rely on it with Liferay's
+own Spring Boot library: `com.liferay.client.extension.util.spring.boot3`
+1.0.9 builds its OAuth2 client registration once at startup and never re-reads
+it, and its token refresh keeps sending the old secret. A restart is the only
+way such a service picks up re-published routes, which is why LDM restarts.
+
+> [!NOTE]
+> LDM sends your container no event or signal when the tree changes. It tells
+> the container the two paths, and restarts it in the cases above.
 
 The directory is named from the extension's **`projectName`**, not the `id` in
 its `LCP.json`. The two differ for most extensions, and reading the id-named
@@ -568,4 +595,4 @@ optimistic.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*
+*Last Updated: 2026-12-18* | *Last Reviewed: 2026-12-18*

@@ -2252,6 +2252,11 @@ class ComposerStage(PipelineStage):
         use_shared_search = context.get("use_shared_search")
         tag = context.get("tag")
 
+        # LDM-#2743: each extension's routes BEFORE this stage places the zips,
+        # because a running Liferay starts re-publishing them as soon as a zip
+        # lands. ExecutionStage compares after readiness.
+        context.set("routes_before", _snapshot_extension_routes(paths))
+
         last_lr_ver = project_meta.get("last_run_liferay_version")
         is_upgrade = False
         if last_lr_ver and tag:
@@ -3173,6 +3178,45 @@ def _refuse_foreign_volumes(manager, paths, project_meta, docker_prefix):
     )
 
 
+def _snapshot_extension_routes(paths):
+    """LDM-#2743: each extension's routes fingerprint, or None if unreadable.
+
+    Best effort: a project with no compose file yet (its first run) has no
+    extension container to restart, and this must never fail a run.
+    """
+    from ldm_core.runtime.extension_restart import snapshot_routes
+
+    try:
+        return snapshot_routes(paths)
+    except Exception as e:
+        UI.trace(f"Routes snapshot skipped: {e}")
+        return None
+
+
+def _restart_extensions_whose_routes_changed(manager, context, paths, compose_base):
+    """LDM-#2743: restart an extension whose routes Liferay rewrote in this run.
+
+    `ldm run` already rebuilds every extension image (`pull_policy: build`)
+    and recreates a container whose image changed, so new code is covered. A
+    container whose image did not change keeps running with the credentials it
+    read at startup, and Liferay can re-publish them after that. Local only:
+    on a remote target Liferay writes the routes on the node.
+    """
+    target_context = context.get("target_context")
+    if target_context is not None and target_context.is_remote:
+        return
+    from ldm_core.runtime.extension_restart import (
+        restart_extensions_with_changed_routes,
+    )
+
+    try:
+        restart_extensions_with_changed_routes(
+            manager, paths, context.get("routes_before"), compose_base
+        )
+    except Exception as e:
+        UI.warning(f"Could not check client extensions' routes for changes: {e}")
+
+
 class ExecutionStage(PipelineStage):
     """Boots dependencies, checks readiness, and starts Liferay."""
 
@@ -3669,6 +3713,9 @@ class ExecutionStage(PipelineStage):
                 # only on a run that actually succeeded -- a tip about saving
                 # memory is not what someone whose boot just timed out needs.
                 if ready:
+                    _restart_extensions_whose_routes_changed(
+                        manager, context, paths, compose_base
+                    )
                     # LDM-#2163: paired with the tip below, because the two
                     # are complementary -- the tip speaks only when the mode
                     # is isolated, this speaks when a project is created.

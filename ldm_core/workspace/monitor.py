@@ -7,11 +7,27 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     pass
+from ldm_core.runtime.extension_restart import (
+    RoutesWatcher,
+    finish_zip_redeploys,
+    prepare_zip_redeploy,
+)
 from ldm_core.ui import UI
 from ldm_core.utils import (
     atomic_copy,
 )
 from ldm_core.workspace.metadata import folder_cx_is_service
+
+
+def _is_remote_target(node_target):
+    """Whether the project runs on another machine (same test as `ldm deploy`)."""
+    try:
+        from ldm_core.config import get_active_target
+
+        target = get_active_target(node_target)
+    except Exception:
+        return False
+    return target.name != "local" and target.host not in ("localhost", "127.0.0.1", "")
 
 
 def cmd_monitor(self, source_path=None, project_id=None):  # noqa: C901, PLR0912, PLR0915
@@ -51,6 +67,16 @@ def cmd_monitor(self, source_path=None, project_id=None):  # noqa: C901, PLR0912
         else source
     )
     UI.heading(f"Monitoring: {workspace_root.name}")
+
+    # LDM-#2743: the real manager, for the compose calls that restart or
+    # rebuild one extension. `self` is the workspace handler.
+    ldm = self.manager
+    node_target = getattr(ldm, "target", None) or (project_meta or {}).get("target")
+    is_remote = _is_remote_target(node_target)
+    from ldm_core.docker_service import DockerService
+
+    compose_base = DockerService.get_compose_cmd_prefix(node_target)
+    routes_watcher = RoutesWatcher(ldm, paths, compose_base, target_name=node_target)
 
     class WorkspaceEventHandler(FileSystemEventHandler):
         def __init__(self, manager, workspace_root, paths, project_meta, delay):
@@ -120,33 +146,57 @@ def cmd_monitor(self, source_path=None, project_id=None):  # noqa: C901, PLR0912
             if not files:
                 return
 
-            updated_services = set()
+            redeployed = []
+            unbuilt_service = False
             for f in files:
                 # 1. Determine action based on type
                 if f.suffix.lower() == ".zip":
-                    # Client Extension
+                    # Client Extension. LDM-#2743: the routes Liferay is about
+                    # to replace, read before the zip lands where it watches.
+                    pending = (
+                        prepare_zip_redeploy(self.paths, f)
+                        if "client-extensions" in f.parts
+                        else None
+                    )
+                    if pending:
+                        routes_watcher.pause(pending.container.service)
                     self.manager._sync_cx_artifact(f, self.paths)
-                    if "client-extensions" in f.parts:
-                        # Only trigger targeted deploy if it's a Docker-based service (SSCE)
-                        svc_id = f.stem.lower().replace("_", "-")
+                    if pending:
+                        redeployed.append(pending)
+                    elif "client-extensions" in f.parts:
                         target_folder = self.paths["ce_dir"] / f.stem
                         # LDM-#2534: the same rule that decides whether the
-                        # composer generated a service for it at all.
+                        # composer generates a service for it at all. One with
+                        # no service in the compose file yet needs a run.
                         if target_folder.is_dir() and folder_cx_is_service(
                             target_folder
                         ):
-                            updated_services.add(svc_id)
+                            unbuilt_service = True
                 else:
                     # JARs for Liferay modules (sync to deploy)
                     dest_path = self.paths["deploy"] / f.name
                     UI.detail(f"Syncing Module: {f.name}")
                     atomic_copy(f, dest_path)
 
-            # 3. Trigger deployment from the project's internal state
-            if updated_services:
-                for svc in updated_services:
-                    self.manager.runtime.cmd_deploy(service=svc)
-            else:
+            # 3. Trigger deployment from the project's internal state.
+            # LDM-#2743: an extension with a container is rebuilt and recreated
+            # by itself -- this used to run `compose up -d <zip folder name>`,
+            # which is not the service's name (`<project>-<LCP id>`).
+            if redeployed:
+                try:
+                    finish_zip_redeploys(
+                        ldm,
+                        self.paths,
+                        redeployed,
+                        compose_base,
+                        watch_routes=not is_remote,
+                        target_name=node_target,
+                        meta=self.project_meta,
+                    )
+                finally:
+                    for p in redeployed:
+                        routes_watcher.resume(p.container)
+            if unbuilt_service or not redeployed:
                 self.manager.runtime.cmd_deploy()
 
             UI.success("Deployment complete.")
@@ -261,8 +311,14 @@ def cmd_monitor(self, source_path=None, project_id=None):  # noqa: C901, PLR0912
 
     try:
         UI.detail("Watching for changes (Press Ctrl+C to stop)...")
+        if not is_remote:
+            # LDM-#2743: Liferay writes the routes on this machine only when
+            # the project runs here.
+            routes_watcher.poll()
         while True:
             time.sleep(1)
+            if not is_remote:
+                routes_watcher.poll()
     except KeyboardInterrupt:
         observer.stop()
         UI.detail("Monitor stopped.")
