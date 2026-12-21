@@ -514,7 +514,47 @@ class ReadinessService(BaseHandler):
             host_override=target_host,
         )
 
-    def cmd_wait(  # noqa: C901, PLR0912, PLR0913, PLR0915
+    def cmd_wait(self, project_id=None, *args, **kwargs):
+        """Block until the project is ready, then refresh stale extensions.
+
+        LDM-#2743: an extension can start before Liferay has published its
+        OAuth2 credentials, which happens after Liferay reports healthy. This
+        is the command 'ldm start' and 'ldm restart' tell the user to run.
+        """
+        ready = self._wait_until_ready(project_id, *args, **kwargs)
+        if ready:
+            self._refresh_extensions_after_boot(project_id)
+        return ready
+
+    def _refresh_extensions_after_boot(self, project_id):
+        """Never fails the wait: the portal is ready either way."""
+        try:
+            root = self.manager.detect_project_path(project_id)
+            if not root:
+                return
+            meta = self.manager.read_meta(root)
+            target_name = getattr(self.manager, "target", None) or meta.get("target")
+            target_ctx = resolve_target_context(
+                explicit_target=target_name, meta=meta, project_root=root, pin=False
+            )
+            if target_ctx and target_ctx.is_remote:
+                return
+            from ldm_core.runtime.extension_restart import (
+                refresh_extensions_after_boot,
+            )
+
+            refresh_extensions_after_boot(
+                self.manager,
+                self.manager.setup_paths(root),
+                DockerService.get_compose_cmd_prefix(target_name),
+                DockerService.get_docker_cmd_prefix(target_name),
+                meta,
+                target_name=target_name,
+            )
+        except Exception as e:
+            UI.warning(f"Could not check client extensions' routes: {e}")
+
+    def _wait_until_ready(  # noqa: C901, PLR0912, PLR0913, PLR0915
         self,
         project_id=None,
         timeout=None,

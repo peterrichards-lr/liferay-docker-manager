@@ -727,6 +727,8 @@ When it deploys a client extension's zip, it rebuilds that extension's image and
 
 Blocks the terminal until the Liferay project has fully started, initialized, and is ready to accept HTTP traffic. A project whose container is not running fails at once with exit code `1`; start it first with `ldm start` or `ldm run`.
 
+Once the portal is ready, it also restarts any client extension that started before Liferay published its routes during this boot, so the extension reads its OAuth2 credentials. Liferay creates those only after it reports healthy, so an extension can start first after `ldm start` or `ldm restart` ([LDM-#2743](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2743)).
+
 ```bash
 ldm wait [project]
 
