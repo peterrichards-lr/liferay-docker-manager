@@ -426,7 +426,10 @@ if ($First -and ($First -ine $ExePath)) {
 # --- Next step ---------------------------------------------------------------
 
 Write-Host ''
-if ($NoPath) {
+if ($NoPath -and $First -and ($First -ieq $ExePath)) {
+    # An upgrade runs with -NoPath, and the install is usually on PATH already.
+    Write-Host "'ldm' on your PATH ($First) already runs this install."
+} elseif ($NoPath) {
     Write-Host "To use ldm, put $Prefix on your PATH."
 } elseif ($PathChanged) {
     Write-Host 'Other open terminals need restarting to see the new PATH.'
