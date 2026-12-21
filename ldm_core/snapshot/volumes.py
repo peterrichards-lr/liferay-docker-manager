@@ -204,7 +204,7 @@ class VolumesSnapshotService:
             # Liferay on bundles that never activated, and came back on every
             # run because this copy re-filled the volume from the folder.
             if target == "state" and has_files:
-                image_id = osgi_state.local_image_id(
+                image_id = osgi_state.local_image_ids(
                     self.manager.composer._resolve_liferay_image(meta), docker_prefix
                 )
                 usable, why = osgi_state.state_matches_image(host_path, image_id)

@@ -13,6 +13,13 @@ same image. Docker image IDs are content hashes: the same build gives the same
 ID on every machine, a rebuilt tag a different one. State with no record --
 every seed and snapshot made before this -- is skipped once, and Liferay
 builds its own. The database is never touched here.
+
+Which hash `.Id` is depends on Docker's image store (LDM-#2764). On the
+containerd store it is the registry digest; on the classic (overlay2) store it
+is the image's config digest. Seeds are built on the containerd store, so a
+classic-store engine never matched one and discarded every seed's state. The
+registry digest is in `RepoDigests` on both stores, so it is what is recorded,
+and a record matches any of the image's IDs.
 """
 
 import subprocess
@@ -35,28 +42,40 @@ def state_volume_name(meta, root):
     return f"{sanitize_id(meta.get('container_name') or Path(root).name)}-state"
 
 
-def local_image_id(image, docker_prefix, pull=True):
-    """The local ID (sha256:...) of `image`, pulling it if absent; else None.
+def _inspect_ids(image, docker_prefix):
+    """The image's registry digests, then its `.Id`; [] when not present."""
+    try:
+        out = subprocess.check_output(
+            [
+                *docker_prefix,
+                "image",
+                "inspect",
+                "--format",
+                "{{.Id}}{{range .RepoDigests}} {{.}}{{end}}",
+                image,
+            ],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=_INSPECT_TIMEOUT,
+        ).split()
+    except (subprocess.SubprocessError, OSError):
+        return []
+    if not out:
+        return []
+    ids = [ref.rpartition("@")[2] for ref in out[1:] if "@" in ref]
+    ids.append(out[0])
+    return list(dict.fromkeys(i for i in ids if i))
 
-    Pulling here costs nothing extra: `compose up` pulls the same image a few
-    seconds later, and the comparison needs it now.
+
+def local_image_ids(image, docker_prefix, pull=True):
+    """Every ID the local `image` is known by, registry digests first.
+
+    Pulls the image if absent. Pulling here costs nothing extra: `compose up`
+    pulls the same image a few seconds later, and the comparison needs it now.
     """
     if not isinstance(image, str) or not image:
-        return None
-
-    def inspect():
-        try:
-            out = subprocess.check_output(
-                [*docker_prefix, "image", "inspect", "--format", "{{.Id}}", image],
-                text=True,
-                stderr=subprocess.DEVNULL,
-                timeout=_INSPECT_TIMEOUT,
-            ).strip()
-        except (subprocess.SubprocessError, OSError):
-            return None
-        return out or None
-
-    found = inspect()
+        return []
+    found = _inspect_ids(image, docker_prefix)
     if found or not pull:
         return found
     UI.detail(f"Pulling '{image}' to check the project's OSGi state against it...")
@@ -68,8 +87,15 @@ def local_image_id(image, docker_prefix, pull=True):
             timeout=IMAGE_PULL_TIMEOUT,
         )
     except (subprocess.SubprocessError, OSError):
-        return None
-    return inspect()
+        return []
+    return _inspect_ids(image, docker_prefix)
+
+
+def local_image_id(image, docker_prefix, pull=True):
+    """The ID to record for `image`: its registry digest, the same on every
+    image store; `.Id` for a locally built image, which has none. Else None."""
+    ids = local_image_ids(image, docker_prefix, pull=pull)
+    return ids[0] if ids else None
 
 
 def recorded_image_id(state_dir):
@@ -142,13 +168,19 @@ def record_in_volume(run_command, volume_name, image_id, docker_prefix):
 
 
 def state_matches_image(state_dir, image_id):
-    """(usable, reason). Usable only when the recorded ID is this image's."""
+    """(usable, reason). Usable only when the recorded ID is this image's.
+
+    `image_id` is one ID or all of them (`local_image_ids`): a record made on
+    the other image store holds a different one of the same image's IDs.
+    """
     recorded = recorded_image_id(state_dir)
     if not recorded:
         return False, "it records no Liferay image (made before LDM v2.27.0)"
-    if not image_id:
+    ids = {image_id} if isinstance(image_id, str) else set(image_id or ())
+    ids.discard("")
+    if not ids:
         return False, "the Liferay image could not be inspected to compare"
-    if recorded != image_id:
+    if recorded not in ids:
         return False, "it was built by a different Liferay image build"
     return True, ""
 

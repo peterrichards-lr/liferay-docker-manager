@@ -10,7 +10,7 @@ This guide explains how to start a completely fresh, vanilla Liferay instance us
 
 By default, when you start a new project with LDM, it attempts to download and extract a **pre-warmed database seed** from GitHub Releases. Pre-warmed seeds contain pre-initialized database schemas and cached OSGi configurations, reducing the first boot time of Liferay to under a minute.
 
-A seed's OSGi state is used only on the exact Liferay image build that produced it (LDM-#2564). Seeds record the image ID; on any other build of the tag -- or a seed made before LDM v2.27.0, which records none -- LDM skips the OSGi state with a message and keeps the seeded database, and Liferay rebuilds its bundle state on that first start. Stale state from another build could otherwise hang startup waiting on bundles that never activate.
+A seed's OSGi state is used only on the exact Liferay image build that produced it (LDM-#2564). Seeds record the image's registry digest, which is the same whichever image store Docker uses -- before v2.28.1 an engine on the classic (overlay2) store reported a different ID and discarded every seed's OSGi state (LDM-#2764); on any other build of the tag -- or a seed made before LDM v2.27.0, which records none -- LDM skips the OSGi state with a message and keeps the seeded database, and Liferay rebuilds its bundle state on that first start. Stale state from another build could otherwise hang startup waiting on bundles that never activate.
 
 A **Vanilla Start** bypasses the pre-warmed seeds entirely:
 
@@ -148,4 +148,4 @@ To guarantee successful headless execution:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*
+*Last Updated: 2026-12-21* | *Last Reviewed: 2026-12-21*

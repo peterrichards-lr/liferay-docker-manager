@@ -54,6 +54,65 @@ class TheImageRecord(unittest.TestCase):
         self.assertFalse(osgi_state.state_matches_image(self.state, None)[0])
 
 
+# LDM-#2764: `docker image inspect` for liferay/dxp:2026.q3.11, as each image
+# store reports it. The seed records the registry digest (`18502c54...`).
+_INDEX = "sha256:18502c54c89b93b5eb012e7efc08d59cfb601fcc801216461285f7bc84d3611e"
+_CONFIG = "sha256:5288285a623116253221d7b58a96f176e7026c827033fe39490cdbaa1cc4d753"
+_CLASSIC = f"{_CONFIG} liferay/dxp@{_INDEX}\n"
+_CONTAINERD = f"{_INDEX} liferay/dxp@{_INDEX}\n"
+
+
+class EitherImageStore(unittest.TestCase):
+    """The same image is recognised whichever image store Docker uses."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state = Path(tmp.name)
+        (self.state / "org.eclipse.osgi").mkdir()
+
+    def _ids(self, inspect_output, pull=True):
+        with patch.object(
+            osgi_state.subprocess, "check_output", return_value=inspect_output
+        ):
+            return osgi_state.local_image_ids("liferay/dxp:2026.q3.11", [], pull)
+
+    def test_a_seed_matches_on_the_classic_store(self):
+        osgi_state.record_image_id(self.state, _INDEX)
+        self.assertEqual(
+            osgi_state.state_matches_image(self.state, self._ids(_CLASSIC)),
+            (True, ""),
+        )
+
+    def test_a_seed_matches_on_the_containerd_store(self):
+        osgi_state.record_image_id(self.state, _INDEX)
+        self.assertEqual(
+            osgi_state.state_matches_image(self.state, self._ids(_CONTAINERD)),
+            (True, ""),
+        )
+
+    def test_a_record_of_the_config_digest_still_matches(self):
+        """Snapshots taken on a classic store before this fix recorded `.Id`."""
+        osgi_state.record_image_id(self.state, _CONFIG)
+        self.assertTrue(
+            osgi_state.state_matches_image(self.state, self._ids(_CLASSIC))[0]
+        )
+
+    def test_another_build_still_does_not_match(self):
+        osgi_state.record_image_id(self.state, "sha256:" + "0" * 64)
+        self.assertFalse(
+            osgi_state.state_matches_image(self.state, self._ids(_CLASSIC))[0]
+        )
+
+    def test_the_registry_digest_is_what_is_recorded(self):
+        with patch.object(osgi_state.subprocess, "check_output", return_value=_CLASSIC):
+            recorded = osgi_state.local_image_id("liferay/dxp:2026.q3.11", [], False)
+        self.assertEqual(recorded, _INDEX)
+
+    def test_a_locally_built_image_records_its_id(self):
+        self.assertEqual(self._ids("sha256:abc\n", pull=False), ["sha256:abc"])
+
+
 class WipingTheState(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
