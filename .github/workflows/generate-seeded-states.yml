@@ -7,6 +7,10 @@ on:
         description: 'Publish the seeds to the seeded-states release (false = build them only, to test a change)'
         type: boolean
         default: true
+      rebuild:
+        description: 'Rebuild seeds that already exist (after a change to how seeds are made)'
+        type: boolean
+        default: false
   schedule:
     - cron: '0 0 * * 0' # Weekly on Sunday
 
@@ -29,6 +33,7 @@ jobs:
           echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SEED_REBUILD: ${{ inputs.rebuild || false }}
 
   generate-seeds:
     needs: get-tags

@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import sys
 from collections import defaultdict
@@ -168,7 +169,10 @@ if __name__ == "__main__":
         for q in ["q1", "q2", "q3", "q4"]:
             tags += get_tags_with_filter(f"{y}.{q}")
 
-    existing = get_existing_seeds()
+    # LDM-#2765: SEED_REBUILD=true rebuilds every selected tag's seeds even when
+    # they exist, e.g. after a change to how seeds are made.
+    rebuild = os.environ.get("SEED_REBUILD", "").lower() == "true"
+    existing = [] if rebuild else get_existing_seeds()
     selected = filter_tags(tags, existing)
 
     # Return JSON array for GitHub Action matrix
