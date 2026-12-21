@@ -153,8 +153,8 @@ class TestSnapshotService(unittest.TestCase):
             # built it, so record the same image the project runs.
             (paths["state"] / ".ldm_image").write_text("sha256:same\n")
             with patch(
-                "ldm_core.snapshot.osgi_state.local_image_id",
-                return_value="sha256:same",
+                "ldm_core.snapshot.osgi_state.local_image_ids",
+                return_value=["sha256:same"],
             ):
                 self.manager.snapshot.volumes._hydrate_named_volumes(paths)
             self.assertEqual(mock_sync.call_count, 2)
@@ -167,8 +167,8 @@ class TestSnapshotService(unittest.TestCase):
             mock_sync.reset_mock()
             with (
                 patch(
-                    "ldm_core.snapshot.osgi_state.local_image_id",
-                    return_value="sha256:other",
+                    "ldm_core.snapshot.osgi_state.local_image_ids",
+                    return_value=["sha256:other"],
                 ),
                 patch("ldm_core.snapshot.osgi_state.clear_volume") as cleared,
             ):
