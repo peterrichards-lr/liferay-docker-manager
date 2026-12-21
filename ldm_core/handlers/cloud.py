@@ -581,6 +581,7 @@ class CloudService:
         lcp_bin = shutil.which("lcp")
         if not lcp_bin:
             UI.die("LCP CLI not found.")
+            return None
 
         cmd = [lcp_bin, *args]
         if project:
