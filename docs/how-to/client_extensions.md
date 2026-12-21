@@ -52,6 +52,8 @@ To see what a service actually uses, check `docker stats` while it runs.
 
 Each extension that runs a service gets `restart: on-failure:3` in the generated compose file. If the service exits with a non-zero status (a crash at start-up, or an out-of-memory kill), Docker restarts it, up to three times. After that it stays down, and its last exit code and `OOMKilled` flag remain visible in `docker inspect`. If it recovers on a retry, `ldm status` shows it running, and `docker inspect -f '{{.RestartCount}}' <container>` shows how many retries it took (LDM-#2594).
 
+To bring a stopped extension back while the project runs, deploy a fixed zip with `ldm deploy <project> <zip>`, or rebuild it as it is with `ldm deploy <project> <project>-<LCP id> --rebuild`. Either recreates that container alone. `ldm run` refuses a project that is already running (LDM-#2743).
+
 The policy applies only to service containers. `kind: Job` extensions are meant to exit, and get no container. Static extensions get no container either. Liferay, the database and search get no restart policy. `ldm stop` and `ldm down` are unaffected: Docker never restarts a container that was stopped on purpose.
 
 ### Which extensions get a container
@@ -595,4 +597,4 @@ optimistic.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-18* | *Last Reviewed: 2026-12-18*
+*Last Updated: 2026-12-21* | *Last Reviewed: 2026-12-21*

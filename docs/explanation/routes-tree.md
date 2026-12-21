@@ -269,7 +269,10 @@ extension's container**:
 - **Only that one.** Never another extension, Liferay, the database or search.
   An extension with no container is not affected.
 - **Only once the tree is fully written.** Liferay writes the files one at a
-  time, so LDM waits until the tree has not changed for 3 seconds.
+  time, so LDM waits until the tree has not changed for 3 seconds. On a
+  re-deploy Liferay first deletes the tree and writes the new one some
+  seconds later (about 10 measured); a missing tree is waited through, never
+  taken as the result.
 - **It says so**, naming the container and the reason.
 
 What triggers it:
@@ -283,7 +286,10 @@ What triggers it:
 The extensions, and the tree each one reads, come from the generated
 `docker-compose.yml`: the `com.liferay.ldm.extension.source` label and the
 `LIFERAY_ROUTES_CLIENT_EXTENSION` value. That is the same `projectName` rule as
-the mount, so the tree LDM watches is the one the extension reads.
+the mount, so the tree LDM watches is the one the extension reads. When the
+variable appears twice -- a Liferay Workspace `LCP.json` declares
+`/etc/liferay/lxc/ext-init-metadata`, and LDM's value follows it -- LDM reads
+the last, which is the one Docker applies.
 
 **Not covered:** a zip copied into `osgi/client-extensions/` by hand while no
 LDM command or watcher is running. LDM runs no background process, so nothing
@@ -319,4 +325,4 @@ watching.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-18* | *Last Reviewed: 2026-12-18*
+*Last Updated: 2026-12-21* | *Last Reviewed: 2026-12-21*

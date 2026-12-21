@@ -952,7 +952,7 @@ ldm deploy                # Sync all artifacts and refresh stack
 ldm deploy demo my-ext --rebuild  # Rebuild and restart one extension
 ```
 
-Deploying a client extension's zip rebuilds that extension's image and recreates **its container only** (`<project>-<LCP id>`), so its new code runs and it reads the OAuth2 credentials Liferay re-publishes for it. It waits up to 30 seconds for those routes first, when the project runs on this machine. An extension with no container, or whose container is not running, is left alone. Liferay, the database and search are never restarted ([LDM-#2743](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2743)).
+Deploying a client extension's zip rebuilds that extension's image and recreates **its container only** (`<project>-<LCP id>`), so its new code runs and it reads the OAuth2 credentials Liferay re-publishes for it. It waits up to 30 seconds for those routes first, when the project runs on this machine. An extension with no container is left alone. One that crashed is rebuilt too while Liferay runs, since a redeploy is how a broken extension is fixed; in a stopped project nothing is started, and the deploy says so. Liferay, the database and search are never restarted ([LDM-#2743](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2743)).
 
 ## `undeploy`
 
@@ -1191,4 +1191,4 @@ The following flags can be passed to almost any command:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-18* | *Last Reviewed: 2026-12-18*
+*Last Updated: 2026-12-21* | *Last Reviewed: 2026-12-21*
