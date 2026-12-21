@@ -6387,8 +6387,21 @@ CXSVC_SVCNAME_PY
         if [ "$CXSVC_DXP" != "${PROJECT_NAME}:8080" ]; then
             echo "❌ ERROR: the extension's COM_LIFERAY_LXC_DXP_MAINDOMAIN is '${CXSVC_DXP}', not '${PROJECT_NAME}:8080', so it cannot reach Liferay on an HTTP project (LDM-#2747)." | tee -a "$RESULTS_FILE_TMP"
             CXSVC_OK=false
-        elif ! docker exec "$CXSVC_CONTAINER" wget -qO- "http://${CXSVC_DXP}/o/oauth2/jwks" 2>/dev/null | grep -q '"keys"'; then
-            echo "❌ ERROR: the extension could not fetch Liferay's JWKS from http://${CXSVC_DXP}/o/oauth2/jwks (LDM-#2747)." | tee -a "$RESULTS_FILE_TMP"
+        elif ! {
+            # Retried: earlier sections restart Liferay, and right after a
+            # restart the portal answers before /o/oauth2 is registered, with
+            # a 404 (observed in CI). A refused host would be a 500.
+            CXSVC_JWKS_OK=false
+            for _ in $(seq 1 24); do
+                if docker exec "$CXSVC_CONTAINER" wget -qO- "http://${CXSVC_DXP}/o/oauth2/jwks" 2>/dev/null | grep -q '"keys"'; then
+                    CXSVC_JWKS_OK=true
+                    break
+                fi
+                sleep 5
+            done
+            [ "$CXSVC_JWKS_OK" = true ]
+        }; then
+            echo "❌ ERROR: the extension could not fetch Liferay's JWKS from http://${CXSVC_DXP}/o/oauth2/jwks within 120s (LDM-#2747)." | tee -a "$RESULTS_FILE_TMP"
             docker exec "$CXSVC_CONTAINER" wget -S -O /dev/null "http://${CXSVC_DXP}/o/oauth2/jwks" 2>&1 | tail -5 | tee -a "$RESULTS_FILE_TMP"
             CXSVC_OK=false
         else

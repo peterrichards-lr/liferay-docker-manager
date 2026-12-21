@@ -6310,9 +6310,17 @@ sys.exit(1 if fails else 0)
             $cxSvcExtraFail = "the extension's COM_LIFERAY_LXC_DXP_MAINDOMAIN is '$cxSvcDxp', not '${PROJECT_NAME}:8080', so it cannot reach Liferay on an HTTP project (LDM-#2747)."
         }
         else {
-            $jwks = ((& docker exec $cxSvcContainer wget -qO- "http://$cxSvcDxp/o/oauth2/jwks" 2>$null) | ConvertTo-LdmText)
+            # Retried: earlier sections restart Liferay, and right after a
+            # restart the portal answers before /o/oauth2 is registered, with
+            # a 404 (observed in CI). Parity with the bash half.
+            $jwks = ""
+            for ($i = 0; $i -lt 24; $i++) {
+                $jwks = ((& docker exec $cxSvcContainer wget -qO- "http://$cxSvcDxp/o/oauth2/jwks" 2>$null) | ConvertTo-LdmText)
+                if ($jwks.Contains('"keys"')) { break }
+                Start-Sleep -Seconds 5
+            }
             if (-not $jwks.Contains('"keys"')) {
-                $cxSvcExtraFail = "the extension could not fetch Liferay's JWKS from http://$cxSvcDxp/o/oauth2/jwks (LDM-#2747)."
+                $cxSvcExtraFail = "the extension could not fetch Liferay's JWKS from http://$cxSvcDxp/o/oauth2/jwks within 120s (LDM-#2747)."
             }
             else {
                 Write-Verdict "[SUCCESS] The extension reaches Liferay at $cxSvcDxp and fetches its JWKS: the address and the valid host both hold (LDM-#2747)."
