@@ -2,6 +2,11 @@ name: Generate Seeded States
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the seeds to the seeded-states release (false = build them only, to test a change)'
+        type: boolean
+        default: true
   schedule:
     - cron: '0 0 * * 0' # Weekly on Sunday
 
@@ -83,6 +88,48 @@ jobs:
           done
           echo "Liferay is healthy!"
 
+      # LDM-#2765: Liferay runs its own site initializers (on 2026.q3+, the
+      # welcome and CMS ones) on the first requests, which takes minutes. A
+      # snapshot taken as soon as the container is healthy missed them, so
+      # every project built from the seed ran them again on its first request.
+      - name: Let Liferay's site initializers finish
+        run: |
+          SAFE_TAG=$(echo "${{ matrix.tag }}" | tr '.' '_')
+          PROJECT_ID="seeded-${SAFE_TAG}-${{ matrix.db_type }}"
+          home_status() {
+            docker exec "$PROJECT_ID" curl -sL -o /dev/null -w '%{http_code}' \
+              --max-time 300 http://localhost:8080/ || true
+          }
+          initializer_lines() {
+            docker logs "$PROJECT_ID" 2>&1 | grep -c 'SiteInitializer' || true
+          }
+          START=$(date +%s)
+          STATUS=$(home_status)
+          until [ "$STATUS" = "200" ]; do
+            if [ $(( $(date +%s) - START )) -ge 900 ]; then
+              echo "::error::The home page did not answer 200 within 15 minutes (last: $STATUS)"
+              docker logs "$PROJECT_ID" --tail 100
+              exit 1
+            fi
+            echo "Home page answered $STATUS; waiting..."
+            sleep 10
+            STATUS=$(home_status)
+          done
+          echo "Home page answered 200 after $(( $(date +%s) - START ))s."
+          # Then wait until the initializers have logged nothing for 60s.
+          LAST=$(initializer_lines); QUIET=0
+          while [ "$QUIET" -lt 60 ]; do
+            if [ $(( $(date +%s) - START )) -ge 1200 ]; then
+              echo "::error::Site initializers were still running after 20 minutes"
+              exit 1
+            fi
+            sleep 10
+            NOW=$(initializer_lines)
+            if [ "$NOW" = "$LAST" ]; then QUIET=$((QUIET + 10)); else QUIET=0; LAST=$NOW; fi
+          done
+          echo "Site initializers quiet after $(( $(date +%s) - START ))s ($LAST log lines):"
+          docker logs "$PROJECT_ID" 2>&1 | grep -E 'SiteInitializer[^ ]*:[0-9]+\] (Initializ|Initialized)' | tail -20 || true
+
       - name: Upload Seed Generation Artifacts on Failure
         if: failure()
         uses: actions/upload-artifact@v7
@@ -136,7 +183,7 @@ jobs:
 
   publish-release:
     needs: [get-tags, generate-seeds]
-    if: success() && needs.get-tags.outputs.tags != '[]'
+    if: success() && needs.get-tags.outputs.tags != '[]' && (github.event_name == 'schedule' || inputs.publish)
     runs-on: ubuntu-22.04
     permissions:
       contents: write
