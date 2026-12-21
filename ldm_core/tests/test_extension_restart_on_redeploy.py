@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import shutil
 import tempfile
 import threading
 import time
@@ -83,6 +84,9 @@ def _write_project(root: Path) -> dict:
                 *extension_labels(lcp_id, source),
             ],
             "environment": [
+                # What a Liferay Workspace LCP.json declares, ahead of the
+                # composer's own values, as in a real generated compose file.
+                *LCP_JSON_ROUTES_DEFAULTS,
                 f"LIFERAY_LXC_DXP_MAIN_DOMAIN={PROJECT}.localhost",
                 *composer._extension_routes_env({"project_name": folder}, lcp_id),
             ],
@@ -92,6 +96,11 @@ def _write_project(root: Path) -> dict:
     paths["compose"].write_text(yaml.safe_dump({"services": services}))
     return paths
 
+
+LCP_JSON_ROUTES_DEFAULTS = (
+    "LIFERAY_ROUTES_CLIENT_EXTENSION=/etc/liferay/lxc/ext-init-metadata",  # pragma: allowlist secret
+    "LIFERAY_ROUTES_DXP=/etc/liferay/lxc/dxp-metadata",  # pragma: allowlist secret
+)
 
 ROUTE_FILES = ("oauth2.headless.server.client.id", "oauth2.headless.server.secret")
 
@@ -105,13 +114,21 @@ def _write_routes(paths, folder, value, files=ROUTE_FILES):
 
 def _read_routes(paths, folder):
     d = paths["routes"] / "default" / folder
-    return {n: (d / n).read_text() for n in ROUTE_FILES}
+    return {n: (d / n).read_text() for n in ROUTE_FILES if (d / n).is_file()}
 
 
-def _liferay_republishes(paths, folder, gap=0.15):
-    """Liferay writes the tree's files one at a time, not atomically."""
+def _liferay_republishes(paths, folder, gap=0.15, removed_for=0.0):
+    """Liferay writes the tree's files one at a time, not atomically.
+
+    ``removed_for``: first delete the tree and leave it absent that long, as
+    a real re-deploy does (measured ~10 s; longer than the settle time here).
+    """
 
     def write():
+        if removed_for:
+            time.sleep(gap)
+            shutil.rmtree(paths["routes"] / "default" / folder)
+            time.sleep(removed_for)
         for name in ROUTE_FILES:
             time.sleep(gap)
             _write_routes(paths, folder, "new", files=(name,))
@@ -170,7 +187,7 @@ class _Base(unittest.TestCase):
 class TheDeployTrigger(_Base):
     """``ldm deploy <zip>``: the extension is rebuilt and recreated, alone."""
 
-    def _deploy(self, republish=True):
+    def _deploy(self, republish=True, removed_for=0.0, states=None):
         from ldm_core.handlers.workspace import WorkspaceService
         from ldm_core.runtime.orchestration import OrchestrationService
 
@@ -181,7 +198,9 @@ class TheDeployTrigger(_Base):
         mgr.setup_paths.return_value = self.paths
         mgr.read_meta.return_value = {"container_name": PROJECT}
         mgr.run_command.side_effect = recorder
-        mgr.get_container_state.return_value = "running"
+        mgr.get_container_state.side_effect = lambda name, **_k: (states or {}).get(
+            name, "running"
+        )
 
         zip_path = self.base / f"{CHANGED[0]}.zip"
         with zipfile.ZipFile(zip_path, "w") as z:
@@ -191,7 +210,9 @@ class TheDeployTrigger(_Base):
         def place(_self, zp, paths):
             (paths["cx"] / Path(zp).name).write_bytes(Path(zp).read_bytes())
             if republish:
-                writers.append(_liferay_republishes(paths, CHANGED[0]))
+                writers.append(
+                    _liferay_republishes(paths, CHANGED[0], removed_for=removed_for)
+                )
 
         out = io.StringIO()
         with (
@@ -226,6 +247,34 @@ class TheDeployTrigger(_Base):
         self.assertIn(CHANGED_SVC, out)
         self.assertIn(f"{CHANGED[0]}.zip was re-deployed", out)
         self.assertIn("re-published its routes", out)
+
+    def test_it_waits_through_liferay_removing_the_routes_first(self):
+        """Measured: the tree is deleted, then rewritten ~10 s later. Missing
+        is not the result; recreating into it starts with no credentials."""
+        recorder, out = self._deploy(removed_for=1.0)
+        recreated = recorder.touched("--force-recreate")
+        self.assertEqual([c[-1] for c in recreated], [CHANGED_SVC], recorder.commands)
+        at_recreate = recorder.routes_at[recorder.commands.index(recreated[0])]
+        self.assertEqual(
+            at_recreate, {n: f"{n}-new" for n in ROUTE_FILES}, "recreated too early"
+        )
+        self.assertIn("re-published its routes", out)
+
+    def test_a_crashed_extension_is_rebuilt_while_liferay_runs(self):
+        """Redeploying a fixed zip is how a broken extension is repaired."""
+        recorder, out = self._deploy(states={CHANGED_SVC: "exited"})
+        self.assertEqual(
+            [c[-1] for c in recorder.touched("--force-recreate")], [CHANGED_SVC]
+        )
+        self.assert_nothing_else_touched(recorder, CHANGED_SVC)
+        self.assertNotIn("Not rebuilding", out)
+
+    def test_a_stopped_project_stays_stopped_and_says_so(self):
+        recorder, out = self._deploy(
+            republish=False, states={CHANGED_SVC: "exited", PROJECT: "exited"}
+        )
+        self.assertEqual(recorder.touched("--force-recreate"), [])
+        self.assertIn(f"Not rebuilding '{CHANGED_SVC}'", out)
 
     def test_unchanged_routes_still_rebuild_the_new_code(self):
         """A placed zip never rebuilt the image before; new code must run."""
@@ -465,6 +514,8 @@ class TheComposeParser(_Base):
         )
         assert found is not None
         self.assertEqual(found.service, CHANGED_SVC)
+        # The composer's value, which Docker applies, not the LCP.json
+        # default listed before it.
         self.assertEqual(found.routes_name, CHANGED[0])
 
 

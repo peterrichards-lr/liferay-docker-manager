@@ -79,10 +79,17 @@ def _env_value(environment: Any, key: str) -> str | None:
         value = environment.get(key)
         return None if value is None else str(value)
     if isinstance(environment, list):
+        # The LAST value, as Docker applies it. A Liferay Workspace LCP.json
+        # declares LIFERAY_ROUTES_CLIENT_EXTENSION=/etc/liferay/lxc/
+        # ext-init-metadata, and the composer appends its own value after it.
+        # Taking the first left every such extension without a routes name,
+        # so no routes change was ever seen (measured on a real project).
         prefix = f"{key}="
+        found = None
         for item in environment:
             if isinstance(item, str) and item.startswith(prefix):
-                return item[len(prefix) :]
+                found = item[len(prefix) :]
+        return found
     return None
 
 
@@ -180,11 +187,22 @@ def wait_for_routes_change(
     clock, sleep = time.monotonic, time.sleep
     start = clock()
     last: dict[str, tuple[str | None, float]] = {}
+    # Liferay deletes an extension's routes directory when the zip is
+    # re-deployed and writes the new one about 10 s later (measured: removed
+    # 2 s after the zip was placed, back 10 s after that). A missing tree is
+    # that gap, not the result: restarting into it starts the extension with
+    # no credentials, and it fails.
+    removed: set[str] = set()
     while True:
         now = clock()
         for name, previous in before.items():
             current = routes_fingerprint(paths, name)
+            if current is None and previous is not None:
+                removed.add(name)
+                last.pop(name, None)
+                continue
             if current == previous:
+                removed.discard(name)
                 last.pop(name, None)
                 continue
             seen = last.get(name)
@@ -193,7 +211,8 @@ def wait_for_routes_change(
         settled = {n for n, (_fp, since) in last.items() if now - since >= settle}
         waiting_for_change = now - start < timeout and len(last) < len(before)
         still_writing = bool(set(last) - settled) and now - start < 2 * timeout
-        if not waiting_for_change and not still_writing:
+        still_missing = bool(removed - set(last)) and now - start < 2 * timeout
+        if not waiting_for_change and not still_writing and not still_missing:
             return set(last)
         sleep(POLL_SECONDS)
 
@@ -220,12 +239,19 @@ def wait_for_routes_to_settle(
     return current
 
 
-def _is_running(manager: Any, service: str, target_name: str | None) -> bool:
+def _state(manager: Any, service: str, target_name: str | None) -> str:
     try:
-        state = manager.get_container_state(service, target_name=target_name)
+        return str(manager.get_container_state(service, target_name=target_name))
     except Exception:
-        return False
-    return state == "running"
+        return "unknown"
+
+
+def _is_running(manager: Any, service: str, target_name: str | None) -> bool:
+    return _state(manager, service, target_name) == "running"
+
+
+# Docker's states for a container that stopped by itself, or is trying to.
+_CRASHED_STATES = frozenset({"exited", "dead", "restarting"})
 
 
 def restart_extension(
@@ -272,14 +298,9 @@ def recreate_extension(
     """Rebuild this one extension's image and recreate its container.
 
     ``--no-deps``: the service ``depends_on`` Liferay, and ``up`` would
-    otherwise bring Liferay into the operation too.
+    otherwise bring Liferay into the operation too. The caller decides
+    whether the container should be touched (``_rebuildable``).
     """
-    if not _is_running(manager, container.service, target_name):
-        UI.detail(
-            f"Not rebuilding '{container.service}': it is not running. "
-            "The next 'ldm run' builds it."
-        )
-        return False
     UI.info(f"Rebuilding and recreating '{container.service}': {reason}.")
     result = manager.run_command(
         [
@@ -339,14 +360,17 @@ def finish_zip_redeploys(
     on the node, so the local tree says nothing. Returns the services
     recreated.
     """
+    liferay_up = _liferay_running(manager, meta, target_name)
     running = [
-        p for p in pending if _is_running(manager, p.container.service, target_name)
+        p
+        for p in pending
+        if _rebuildable(manager, p.container.service, target_name, liferay_up)
     ]
     for p in pending:
         if p not in running:
-            UI.detail(
-                f"Not rebuilding '{p.container.service}': it is not running. "
-                "The next 'ldm run' builds it."
+            UI.info(
+                f"Not rebuilding '{p.container.service}': the project is not "
+                "running. The next 'ldm run' builds it."
             )
     if not running:
         return []
@@ -355,7 +379,7 @@ def finish_zip_redeploys(
     to_watch = {
         p.container.routes_name: p.before for p in running if p.container.routes_name
     }
-    if watch_routes and to_watch and _liferay_running(manager, meta, target_name):
+    if watch_routes and to_watch and liferay_up:
         UI.info(
             "Waiting up to "
             f"{int(ROUTES_WAIT_SECONDS)}s for Liferay to re-publish the routes of "
@@ -378,6 +402,20 @@ def finish_zip_redeploys(
         ):
             done.append(p.container.service)
     return done
+
+
+def _rebuildable(
+    manager: Any, service: str, target_name: str | None, liferay_up: bool
+) -> bool:
+    """Running, or crashed while Liferay runs.
+
+    A redeploy is how a broken extension is fixed, so one that exited while
+    the project is up is rebuilt too. Measured: an extension that failed at
+    startup was skipped, behind a verbose-only message pointing at 'ldm run',
+    which refuses a running project. A project that is stopped stays stopped.
+    """
+    state = _state(manager, service, target_name)
+    return state == "running" or (liferay_up and state in _CRASHED_STATES)
 
 
 def _liferay_running(manager: Any, meta: dict | None, target_name: str | None) -> bool:
