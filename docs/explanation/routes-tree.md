@@ -54,6 +54,7 @@ through the variables it already reads:
 | `LIFERAY_ROUTES_CLIENT_EXTENSION` | `/etc/liferay/lxc/routes/<projectName>` |
 | `LIFERAY_LXC_DXP_MAIN_DOMAIN` | the project's host name |
 | `LIFERAY_LXC_DXP_DOMAINS` | the project's host name |
+| `COM_LIFERAY_LXC_DXP_MAINDOMAIN` | HTTP projects only: `<Liferay container>:8080` (see below) |
 
 A real extension declares both routes trees and reads both, typically like
 this in its `LCP.json` and `application.json`:
@@ -322,6 +323,35 @@ to, but not including, `2026.q4`). Fixing `:8080` from the host instead, by
 rewriting the file once Liferay is ready, was tried and discarded. It leaves a
 window where the wrong value is visible, and it misses any restart LDM is not
 watching.
+
+## On an HTTP project, extensions reach DXP by its container name (LDM-#2747)
+
+The bundle above corrects the domain only behind the HTTPS proxy. On an HTTP
+project the routes still give `com.liferay.lxc.dxp.mainDomain` as
+`localhost:8080`, which a container cannot use. `localhost` there is the Docker
+host, through the extension's `extra_hosts`, and nothing reachable listens on
+the host's 8080. The project publishes Liferay on its own port, bound to
+`127.0.0.1`, and that address is not reachable from a container.
+
+Measured with an extension built on Liferay's Spring Boot library
+(`com.liferay.client.extension.util.spring.boot3`): it could not fetch its
+OAuth2 client ID or the JWKS, and did not start.
+
+So on an HTTP project LDM sets `COM_LIFERAY_LXC_DXP_MAINDOMAIN` to the Liferay
+container's name and port, for example `my-project:8080`. That is the
+environment form of the `com.liferay.lxc.dxp.mainDomain` key the library
+reads, and Spring's environment outranks the routes tree. LDM also adds the
+container name to `virtual.hosts.valid.hosts`, or Liferay refuses the request
+("Invalid host name").
+
+- **Why not the `liferay` alias:** every project's Liferay carries that alias on
+  the shared `liferay-net`, so it can resolve to another project's portal.
+- **Token checks are unaffected:** the library compares a token's issuer with
+  `com.liferay.lxc.dxp.domains`, which LDM leaves as it is.
+- **Your own value wins:** an extension that sets the variable in its
+  `LCP.json` keeps that value.
+- **Not applied:** to SSL projects, which go through the proxy and the host
+  name, or to a scaled Liferay, which has no single container name.
 
 <!-- markdownlint-disable MD049 -->
 ---

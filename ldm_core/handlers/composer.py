@@ -1899,6 +1899,12 @@ class ComposerService:
         ) or self.manager.config.get_global_config().get("tunnel_managed_cors", False)
 
         valid_hosts = f"localhost,127.0.0.1,{host_name},liferay"
+        # LDM-#2747: an HTTP project's extensions reach Liferay by its
+        # container name, so Liferay must accept it as a host. Without it the
+        # request fails with "Invalid host name <container>" (measured).
+        network_host = self.liferay_network_host(meta, project_name)
+        if network_host and network_host not in valid_hosts.split(","):
+            valid_hosts += f",{network_host}"
         if not tunnel_managed_cors:
             # LDM-#1077: dynamic, not hardcoded -- a self-hosted Liferay
             # Tunnel deployment (~/.ldmrc "tunnel_base_domains" override)
@@ -2811,6 +2817,25 @@ class ComposerService:
         resolved = self.manager.get_resolved_ip(host_name)
         return resolved if isinstance(resolved, str) and resolved else "127.0.0.1"
 
+    @staticmethod
+    def liferay_network_host(meta, project_name):
+        """The name a container on liferay-net reaches this project's Liferay by.
+
+        Its container name, which is unique, unlike the `liferay` alias every
+        project's Liferay carries on the shared network. None when Liferay is
+        scaled, since its replicas then have no fixed name.
+        """
+        if int(meta.get("scale_liferay", 1)) != 1:
+            return None
+        return sanitize_id(meta.get("liferay_container_name") or project_name)
+
+    def _extension_dxp_address_env(self, meta, project_name, ssl_enabled):
+        """LDM-#2747: where an HTTP project's extensions reach Liferay."""
+        network_host = self.liferay_network_host(meta, project_name)
+        if ssl_enabled or not network_host:
+            return []
+        return [f"COM_LIFERAY_LXC_DXP_MAINDOMAIN={network_host}:8080"]
+
     def _build_extensions_services(
         self, paths, meta, host_name, project_name, ssl_enabled, mount_paths=None
     ):
@@ -2916,6 +2941,22 @@ class ComposerService:
                     f"LIFERAY_LXC_DXP_MAIN_DOMAIN={host_name}",
                     f"LIFERAY_LXC_DXP_DOMAINS={host_name}",
                 ]
+                # LDM-#2747: on an HTTP project the routes give `mainDomain`
+                # as `localhost:8080` -- Tomcat's port, not the published one
+                # (#2289) -- and `localhost` resolves to the Docker host
+                # (extra_hosts above), where nothing is published on 8080 and
+                # a 127.0.0.1-bound port is not reachable anyway. Liferay's
+                # Spring Boot library then cannot fetch its client ID or JWKS
+                # and the extension does not start (measured). Point it at
+                # Liferay over the project network instead. This key, not
+                # LIFERAY_LXC_DXP_MAIN_DOMAIN, is the one the library reads
+                # (`${com.liferay.lxc.dxp.mainDomain}`), and Spring's
+                # environment outranks the routes config tree. Token checks
+                # use `com.liferay.lxc.dxp.domains`, which is left alone.
+                # First, so an extension that sets it itself still wins.
+                env_list[:0] = self._extension_dxp_address_env(
+                    meta, project_name, ssl_enabled
+                )
                 env_vars = ext.get("env", {})
                 env_list += [f"{k}={v}" for k, v in env_vars.items()]
 
