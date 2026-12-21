@@ -6074,25 +6074,36 @@ CXSVCLCP
 cat > "cxsvc-build/${CXSVC_NAME}/${CXSVC_NAME}.client-extension-config.json" <<CXSVCCFG
 {
     "com.liferay.oauth2.provider.configuration.OAuth2ProviderApplicationHeadlessServerConfiguration~${CXSVC_NAME}": {
-        "projectId": "${CXSVC_ID}",
-        "projectName": "${CXSVC_NAME}",
         ".serviceAddress": "localhost:${CXSVC_PORT}",
         ".serviceScheme": "http",
         ":configurator:policy": "force",
+        "baseURL": "\${portalURL}/o/${CXSVC_NAME}",
+        "buildTimestamp": 1797849230772,
+        "description": "",
         "dxp.lxc.liferay.com.virtualInstanceId": "default",
         "homePageURL": "http://localhost:${CXSVC_PORT}",
         "name": "Synthetic CX OAuth",
+        "projectId": "${CXSVC_ID}",
+        "projectName": "${CXSVC_NAME}",
+        "properties": [],
         "scopes": ["Liferay.Headless.Admin.User.everything.read"],
+        "sourceCodeURL": "",
         "type": "oAuthApplicationHeadlessServer",
+        "typeSettings": [".serviceAddress=localhost:${CXSVC_PORT}", ".serviceScheme=http"],
         "webContextPath": "/${CXSVC_NAME}"
     }
 }
 CXSVCCFG
-# LDM-#2743: the fields above past `.serviceScheme` are what a real
-# extension's config carries (Liferay Workspace writes them). Without them
-# Liferay created routes/default/<projectName> but never the OAuth2
-# application, so the tree stayed EMPTY -- observed in CI on 2026-12-21 -- and
-# nothing that depends on Liferay re-publishing credentials could be checked.
+mkdir -p "cxsvc-build/${CXSVC_NAME}/WEB-INF"
+printf 'Bundle-SymbolicName=%s\nmodule-group-id=liferay\nname=%s\n' "$CXSVC_ID" "$CXSVC_NAME" \
+    > "cxsvc-build/${CXSVC_NAME}/WEB-INF/liferay-plugin-package.properties"
+# LDM-#2743: the shape a Liferay Workspace build writes, measured against DXP
+# 2026.q1.16-lts on 2026-12-21. Without WEB-INF/liferay-plugin-package.
+# properties Liferay refused the zip ("The moduleId /<name>-client-extension/
+# 7.4.13/war is not correct"); without the full attribute set it could not
+# build the OAuth2 configuration ("Unable to create snapshot class"). Either
+# way no application existed, routes/default/<projectName> stayed EMPTY, and
+# nothing that depends on Liferay publishing credentials could be observed.
 # The Dockerfile is what makes it a service rather than a static extension.
 #
 # LDM-#1911: it also carries application code at /opt/liferay/routes, the way a

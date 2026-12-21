@@ -6045,23 +6045,32 @@ ${cxSvcName}-oauth:
     @"
 {
     "com.liferay.oauth2.provider.configuration.OAuth2ProviderApplicationHeadlessServerConfiguration~${cxSvcName}": {
-        "projectId": "${cxSvcId}",
-        "projectName": "${cxSvcName}",
         ".serviceAddress": "localhost:${cxSvcPort}",
         ".serviceScheme": "http",
         ":configurator:policy": "force",
+        "baseURL": "`${portalURL}/o/${cxSvcName}",
+        "buildTimestamp": 1797849230772,
+        "description": "",
         "dxp.lxc.liferay.com.virtualInstanceId": "default",
         "homePageURL": "http://localhost:${cxSvcPort}",
         "name": "Synthetic CX OAuth",
+        "projectId": "${cxSvcId}",
+        "projectName": "${cxSvcName}",
+        "properties": [],
         "scopes": ["Liferay.Headless.Admin.User.everything.read"],
+        "sourceCodeURL": "",
         "type": "oAuthApplicationHeadlessServer",
+        "typeSettings": [".serviceAddress=localhost:${cxSvcPort}", ".serviceScheme=http"],
         "webContextPath": "/${cxSvcName}"
     }
 }
 "@ | Out-File -FilePath "cxsvc-build/$cxSvcName/$cxSvcName.client-extension-config.json" -Encoding ascii
-    # LDM-#2743: the fields past .serviceScheme are what a real extension's
-    # config carries. Without them Liferay never created the OAuth2
-    # application and the routes tree stayed empty. Parity with the bash half.
+    New-Item -ItemType Directory -Path "cxsvc-build/$cxSvcName/WEB-INF" -Force | Out-Null
+    @("Bundle-SymbolicName=$cxSvcId", "module-group-id=liferay", "name=$cxSvcName") | Out-File -FilePath "cxsvc-build/$cxSvcName/WEB-INF/liferay-plugin-package.properties" -Encoding ascii
+    # LDM-#2743: the shape a Liferay Workspace build writes. Without the
+    # WEB-INF properties Liferay refused the zip; without the full attribute
+    # set it could not build the OAuth2 configuration. Either way the routes
+    # tree stayed empty. Parity with the bash half.
     # LDM-#1962: every real client extension carries an LCP.json. LDM now
     # refuses to deploy a service extension without one, so a fixture lacking
     # it is rejected and quarantined -- which is exactly what happened to this
