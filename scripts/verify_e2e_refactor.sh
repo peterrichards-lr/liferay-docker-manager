@@ -1020,6 +1020,16 @@ cleanup_test_projects() {
     # The message is what identified it, on the first run that printed one.
     cd "$ORIGINAL_PWD" 2>/dev/null || cd / || true
 
+    # LDM-#2761: a pass is something the run REACHES, not the absence of an
+    # error code. A run stopped during "Preparing isolated test environment"
+    # arrived here with $? = 0 and wrote a -pass report although no assertion
+    # had run -- and a -pass report is what sync_compatibility.py reads. So an
+    # exit that never reached the last line is a failure, whatever $? says.
+    if [ "$EXIT_CODE" -eq 0 ] && [ "${E2E_REACHED_END:-false}" != true ]; then
+        EXIT_CODE=1
+        trap_report "!!! The run stopped before its last check (killed or interrupted?), so it is not a pass (LDM-#2761) !!!"
+    fi
+
     local status="pass"
     if [ $EXIT_CODE -ne 0 ]; then
         status="fail"
@@ -1110,7 +1120,10 @@ cleanup_test_projects() {
         set +e
         rm_out=$(LDM_WORKSPACE="${LDM_WORKSPACE}" "$LDM_CMD" -y rm "${PROJECT_NAME}" --delete 2>&1)
         rm_rc=$?
-        set -e
+        # LDM-#2761: no `set -e` here. This trap runs under the `set +e` it
+        # opens with; turning errexit back on made the first failing command
+        # after this point (e.g. `docker_free_gb` before it is defined, on a
+        # run killed during preparation) abort the rest of the teardown.
         # LDM-#2035: a run that died before provisioning never created the
         # project, so `rm` correctly reports it missing. Calling that a failure,
         # and claiming the directory may remain, invents a second problem on
@@ -1234,8 +1247,9 @@ cleanup_test_projects() {
         # LDM-#1438: report what this run cost, so growth is visible per run
         # rather than discovered at 100% capacity three platforms later.
         local end_docker end_host
-        end_docker=$(docker_free_gb)
-        end_host=$(host_free_gb)
+        # Defined further down; a run stopped before then has no start figure.
+        end_docker=$(declare -F docker_free_gb >/dev/null && docker_free_gb)
+        end_host=$(declare -F host_free_gb >/dev/null && host_free_gb)
         if [ -n "$end_docker" ] && [ -n "${DISK_START_DOCKER_GB:-}" ]; then
             local used_docker=$((DISK_START_DOCKER_GB - end_docker))
             local used_host=0
@@ -1268,10 +1282,20 @@ cleanup_test_projects() {
     # is given back. Last, so the bar covered the teardown as well.
     progress_timings | while IFS= read -r line; do trap_report "$line"; done
     check_timings | while IFS= read -r line; do trap_report "$line"; done
+    # LDM-#2761: then exit with the verdict, so the script's exit status says
+    # what the report's name says -- without it a run turned into a failure
+    # above still exited 0.
     progress_end
+    exit "$EXIT_CODE"
 }
 
+# LDM-#2761: set by the script's last statement, and nowhere else.
+E2E_REACHED_END=false
 trap cleanup_test_projects EXIT
+# LDM-#2761: a signal is a failure with the conventional code, never a pass.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 log_and_run() {
     progress_draw
@@ -9057,3 +9081,7 @@ if [ "$LDM_E2E_SECTIONS" = "all" ]; then
 else
     echo -e "\n🎯 E2E SECTIONS PASSED: ${LDM_E2E_SECTIONS} (PARTIAL RUN)"
 fi
+
+# LDM-#2761: the only place this is set. The EXIT trap records a pass only
+# when it is true, so a run that is killed or falls out early cannot.
+E2E_REACHED_END=true
