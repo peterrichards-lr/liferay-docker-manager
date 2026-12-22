@@ -167,7 +167,8 @@ class TestBashKeepAwake(unittest.TestCase):
         self.assertGreater(
             lines.index("stop_keep_awake"), lines.index("restore_shared_infrastructure")
         )
-        self.assertEqual(lines[-2], "progress_end")
+        # LDM-#2761: then only the exit that carries the verdict.
+        self.assertEqual(lines[-3:-1], ["progress_end", 'exit "$EXIT_CODE"'])
         self.assertIn("\ntrap cleanup_test_projects EXIT\n", text)
         self.assertIn('echo "Keep-awake:   $KEEP_AWAKE_STATUS"', text)
         self.assertLess(text.index("\nstart_keep_awake\n"), text.index("Keep-awake:"))
