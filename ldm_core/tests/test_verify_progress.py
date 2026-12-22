@@ -310,7 +310,8 @@ class TestMilestones(unittest.TestCase):
         cleanup = re.search(r"^cleanup_test_projects\(\) \{.*?^\}", bash, re.M | re.S)
         assert cleanup
         body = [ln.strip() for ln in cleanup.group(0).splitlines() if ln.strip()]
-        self.assertEqual(body[-2], "progress_end")
+        # LDM-#2761: followed only by the exit that carries the verdict.
+        self.assertEqual(body[-3:-1], ["progress_end", 'exit "$EXIT_CODE"'])
         self.assertIn('progress_phase 99 "Cleaning up"', body[:4])
         ps1 = PS1_SCRIPT.read_text(encoding="utf-8")
         tail = ps1[ps1.rindex("\n} finally {") :]
