@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.28.1-pre.2] - 2026-12-22
+
+Same LDM as pre.1; only the verification scripts changed.
+
+### Fixed
+
+- **A killed or unfinished verification run is reported as a failure** (LDM-#2761). `verify_e2e_refactor.sh` stopped during preparation wrote a `-pass` report although no check had run. A run now passes only if it reaches its last line, `HUP`, `INT` and `TERM` exit 129, 130 and 143, and the script's exit status matches the report. The run's cleanup also no longer stops at the first failing command. `verify_e2e_refactor.ps1` already behaved this way.
+
 ## [v2.28.1-pre.1] - 2026-12-21
 
 ### Added
