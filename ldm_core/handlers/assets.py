@@ -282,10 +282,19 @@ class AssetService:
             # downloaded the ~1GB seed, failed to extract it, fell back to a
             # vanilla initialization, and still reported that seeding had saved
             # the user 14 minutes.
-            handler.archive._extract_snapshot_archive(tmp_path, paths)
+            # LDM-#2764: the seed's tag, so the OSGi state is checked against
+            # the image this project will run, not `latest`.
+            handler.archive._extract_snapshot_archive(
+                tmp_path, paths, meta_defaults={"tag": tag}
+            )
 
             success_msg = "Project bootstrapped from seed."
-            if not getattr(self.manager.args, "no_osgi_seed", False):
+            if getattr(handler.volumes, "osgi_state_discarded", False):
+                success_msg = (
+                    "Project bootstrapped from seed (database only; Liferay "
+                    "rebuilds the OSGi state on first start)."
+                )
+            elif not getattr(self.manager.args, "no_osgi_seed", False):
                 success_msg = "Project bootstrapped from seed (including OSGi state)."
             UI.success(success_msg)
             return True
