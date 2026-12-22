@@ -198,7 +198,7 @@ class TestSnapshotService(unittest.TestCase):
         ) as mock_hydrate:
             self.manager.snapshot.volumes.hydrate_named_volumes_with_sync_wait(paths)
             mock_sleep.assert_called_once_with(2)
-            mock_hydrate.assert_called_once_with(paths)
+            mock_hydrate.assert_called_once_with(paths, meta_defaults=None)
 
     @patch("time.sleep")
     def test_hydrate_named_volumes_with_sync_wait_noop_when_bind_mounts_used(
@@ -247,9 +247,9 @@ class TestSnapshotService(unittest.TestCase):
             ) as mock_wait_helper,
         ):
             self.manager.snapshot.archive._extract_snapshot_archive(archive, paths)
-            mock_wait_helper.assert_called_once_with(paths)
+            mock_wait_helper.assert_called_once_with(paths, meta_defaults=None)
             mock_sleep.assert_called_once_with(2)
-            mock_hydrate.assert_called_once_with(paths)
+            mock_hydrate.assert_called_once_with(paths, meta_defaults=None)
 
     @patch("ldm_core.snapshot.archive.UI.die", side_effect=SystemExit(1))
     @patch("shutil.disk_usage")
