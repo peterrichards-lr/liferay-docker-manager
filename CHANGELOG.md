@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.28.1-pre.3] - 2026-12-22
+
+### Fixed
+
+- **A new project keeps its seed's OSGi state** (LDM-#2764). The seed is restored before the project's metadata is written, so LDM compared the seed's OSGi state with the local `liferay/dxp:latest` image instead of the project's tag. Unless `latest` happened to be the same build, the state was discarded and Liferay rebuilt it, adding about 5 minutes to the first start. The pre.1 fix (comparing registry digests) was needed but not enough on its own.
+- **The seed restore message tells the truth.** It said "including OSGi state" even when the state had just been discarded. It now says the database was restored and Liferay rebuilds the OSGi state on first start.
+
 ## [v2.28.1-pre.2] - 2026-12-22
 
 Same LDM as pre.1; only the verification scripts changed.
