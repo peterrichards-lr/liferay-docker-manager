@@ -291,7 +291,10 @@ jobs:
 
       - name: Run Dependency Audit (pip-audit)
         if: steps.check_code.outputs.code_changed == 'true'
-        run: pip-audit
+        # LDM-#2771: Pillow 13.0.0 (latest) has GHSA-rr9w-vmjp-9cg9 with no fixed
+        # release. It is in ImageMath's divide/modulo, which LDM never calls;
+        # the tray only opens its own bundled icon. Remove once Pillow ships a fix.
+        run: pip-audit --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
 
   actionlint:
