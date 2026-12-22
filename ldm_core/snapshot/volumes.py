@@ -139,7 +139,7 @@ class VolumesSnapshotService:
                 project_uuid=meta.get("uuid"),
             )
 
-    def hydrate_named_volumes_with_sync_wait(self, paths):
+    def hydrate_named_volumes_with_sync_wait(self, paths, meta_defaults=None):
         """Hydrates Named Volumes after a mandatory host filesystem sync wait.
 
         LDM Architecture Mandate: after extracting a backup/snapshot to the host,
@@ -154,14 +154,30 @@ class VolumesSnapshotService:
 
         time.sleep(2)
         UI.detail("  + Hydrating internal Docker volumes...")
-        self._hydrate_named_volumes(paths)
+        self._hydrate_named_volumes(paths, meta_defaults=meta_defaults)
 
-    def _hydrate_named_volumes(self, paths):
-        """Copies data from the host into Docker Named Volumes after extraction."""
+    def _hydrate_named_volumes(self, paths, meta_defaults=None):
+        """Copies data from the host into Docker Named Volumes after extraction.
+
+        `meta_defaults` supplies keys the project's meta does not have yet.
+        LDM-#2764: a seed is restored before a new project's meta is written,
+        and the seed carries none, so the OSGi-state check resolved the image
+        with no tag -- `liferay/dxp:latest` -- and compared the seed against
+        whatever `latest` was local. Every seed whose tag was not that image
+        lost its OSGi state.
+        """
+        self.osgi_state_discarded = False
         if not self.manager.composer.is_using_named_volumes():
             return
 
-        meta = self.manager.read_meta(paths["root"])
+        meta = dict(meta_defaults or {})
+        meta.update(
+            {
+                k: v
+                for k, v in (self.manager.read_meta(paths["root"]) or {}).items()
+                if v
+            }
+        )
         # LDM-#1512: sanitize_id, because this becomes a DOCKER volume
         # name. LDM-#1307 keeps metadata verbatim and transcodes only for
         # Docker, so `Saarbrücken` in meta is `Saarbruecken` in the daemon.
@@ -220,6 +236,7 @@ class VolumesSnapshotService:
                     osgi_state.clear_volume(
                         self.manager.run_command, volume_name, docker_prefix
                     )
+                    self.osgi_state_discarded = True
                     continue
 
             if has_files:

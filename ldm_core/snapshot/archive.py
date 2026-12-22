@@ -966,8 +966,13 @@ class ArchiveSnapshotService:
             exit_code=3,
         )
 
-    def _extract_snapshot_archive(self, files_tar, paths):  # noqa: C901, PLR0912, PLR0915
-        """Extracts a snapshot tarball into the project root with security checks."""
+    def _extract_snapshot_archive(self, files_tar, paths, meta_defaults=None):  # noqa: C901, PLR0912, PLR0915
+        """Extracts a snapshot tarball into the project root with security checks.
+
+        `meta_defaults` fills in what the project's own metadata lacks when its
+        volumes are hydrated -- a seed restores before a new project's meta is
+        written (LDM-#2764).
+        """
         # Ensure paths is a dictionary for subscripting
         if not isinstance(paths, dict):
             paths = self.manager.setup_paths(paths)
@@ -1100,7 +1105,9 @@ class ArchiveSnapshotService:
             # _hydrate_named_volumes() directly) so the mandatory 2-second host
             # filesystem sync wait (VirtioFS/gRPC-FUSE lag) is never skipped on
             # this restore path -- see ldm-architecture/SKILL.md.
-            self.facade.volumes.hydrate_named_volumes_with_sync_wait(paths)
+            self.facade.volumes.hydrate_named_volumes_with_sync_wait(
+                paths, meta_defaults=meta_defaults
+            )
 
     @staticmethod
     def _declared_custom_env(project_meta):
