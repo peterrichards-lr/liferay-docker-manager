@@ -129,6 +129,29 @@ class AFailedBootIsReported(ReadinessFailureHarness):
         self.assertIsNone(self.run_stage(ready=True))
 
 
+class QuietRunStillWaitsForReadiness(ReadinessFailureHarness):
+    """`ldm run -q` without `--no-wait` must reach the readiness wait
+    (LDM-#2749).
+
+    `host_name` was assigned only inside the summary block, which `--quiet`
+    skips, so the wait raised `UnboundLocalError` and the run exited 4 while
+    Liferay carried on booting.
+    """
+
+    def test_quiet_run_passes_the_project_host_name_to_the_wait(self):
+        self.context.manager.args.quiet = True
+        self.context.set(
+            "project_meta",
+            {"container_name": "test-project", "host_name": "quiet.example"},
+        )
+
+        self.assertIsNone(self.run_stage(ready=True))
+
+        wait = self.context.manager.runtime._wait_for_ready
+        wait.assert_called_once()
+        self.assertEqual(wait.call_args.args[1], "quiet.example")
+
+
 class TheProjectSurvives(unittest.TestCase):
     """`UI.die` triggers rollback. On a readiness timeout that must do nothing.
 

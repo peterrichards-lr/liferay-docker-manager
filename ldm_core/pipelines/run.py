@@ -3413,6 +3413,10 @@ class ExecutionStage(PipelineStage):
         )
         cmd.extend(held_back_services)
 
+        # LDM-#2749: outside the summary block, because the readiness wait
+        # below needs it too -- under `-q` the block is skipped and the wait
+        # raised UnboundLocalError.
+        host_name = project_meta.get("host_name")
         show_summary = context.get("show_summary") and not getattr(
             manager.args, "quiet", False
         )
@@ -3420,7 +3424,6 @@ class ExecutionStage(PipelineStage):
             tag_val = project_meta.get("tag")
             db_val = project_meta.get("db_type", "postgresql")
             port_val = project_meta.get("port", 8080)
-            host_name = project_meta.get("host_name")
             ssl_enabled = str(project_meta.get("ssl", "false")).lower() == "true"
             ssl_port = project_meta.get("ssl_port", 443)
 
