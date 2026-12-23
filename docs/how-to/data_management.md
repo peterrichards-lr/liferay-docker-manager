@@ -90,6 +90,14 @@ shared database is started if needed and left running, because other projects
 use it. If the database cannot be started, the snapshot fails with exit code 3
 rather than saving a snapshot without its database.
 
+The same applies to shared search ([LDM-#2744](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2744)).
+If `liferay-search-global` is stopped, `ldm snapshot` starts it for the search
+snapshot and stops it again afterwards, unless an LDM project is running by
+then (or LDM cannot tell), in which case it is left running. If it cannot be
+started, or does not exist, the snapshot fails with exit code 3 rather than
+saving a snapshot without the project's search index. Earlier versions skipped
+the search index here without a message.
+
 **What a restore does to the search indices.** A restore always clears the
 project's indices on the shared search node first, then restores the
 snapshot's search indices if it carries any. A snapshot taken while search ran

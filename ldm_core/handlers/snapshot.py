@@ -574,6 +574,9 @@ class SnapshotService(BaseHandler):
         finally:
             if liferay_stopped:
                 self._start_liferay_after_snapshot(paths, project_meta)
+            # LDM-#2744: after Liferay is back, so a project that runs again
+            # keeps the search it now needs.
+            self.search.stop_search_started_for_snapshot(project_meta)
 
     # A clean Liferay shutdown can take well over Docker's default 10 s, after
     # which it is killed and the state it was writing is torn again.

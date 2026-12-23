@@ -30,6 +30,23 @@ _SEARCH_READY_INTERVAL = 5
 _SEARCH_READY_TIMEOUT_DEFAULT = 300
 _SEARCH_READY_TIMEOUT_ENV = "LDM_SEARCH_READY_TIMEOUT"
 
+# LDM-#2734: the node settings `liferay-search-global` is created with, beyond
+# the cluster basics. Elasticsearch 8 computes the boolean clause limit itself:
+# heap / 16 KB / size of the search thread pool, at least 1024. The pool is
+# sized from the host's CPUs (3/2 of them, plus one), so on a 20-CPU host the
+# 512 MB default heap gave 1057 clauses, and every search by a user who is not
+# an administrator -- one permission filter per searchable type -- failed with
+# `too_many_nested_clauses`. Four search threads give 8192 at 512 MB, and more
+# with a larger heap.
+_SEARCH_NODE_SETTINGS = ("thread_pool.search.size=4",)
+# What LDM used to pass instead, neither of which Elasticsearch 8 applies:
+# `processors` is not a setting it reads (verification logs show
+# allocated_processors of 2 to 12 under `processors=1`), and
+# `indices.query.bool.max_clause_count` is deprecated and ignored -- it logs a
+# deprecation warning on every boot. A container still carrying either, or
+# missing a setting above, predates the fix and is recreated.
+_SEARCH_OBSOLETE_SETTINGS = ("processors", "indices.query.bool.max_clause_count")
+
 
 def _is_dry_run() -> bool:
     """`--dry-run` is in effect (cli.py sets LDM_DRY_RUN). Read per call."""
@@ -1863,6 +1880,92 @@ tls:
                 "'repository missing' until it is."
             )
 
+    @staticmethod
+    def stale_search_settings(env):
+        """What differs between a search container's environment and the
+        settings LDM creates it with now (LDM-#2734).
+
+        `env` is the container's `.Config.Env` list. Returns the settings to
+        add and the obsolete ones present, empty when the container is current.
+        """
+        keys = {str(entry).split("=", 1)[0] for entry in env}
+        missing = [s for s in _SEARCH_NODE_SETTINGS if s not in env]
+        obsolete = [k for k in _SEARCH_OBSOLETE_SETTINGS if k in keys]
+        return missing + obsolete
+
+    def _remove_search_with_stale_settings(self, search_name, target_name):  # noqa: PLR0911
+        """Remove a search container created with outdated settings (LDM-#2734).
+
+        Returns True when it was removed, so the caller creates it again. Its
+        data, backups and plugins are host bind mounts and survive.
+
+        Recreating restarts Elasticsearch, which interrupts search for every
+        project using it, so this follows the LDM-#2083 rule for the shared
+        search data: only when no LDM project is running, and an unanswerable
+        scan counts as "something is running". Otherwise it warns and leaves
+        the container as it is. A container on a remote target is left alone
+        too: setup_global_search cannot create one there.
+        """
+        from ldm_core.docker_service import DockerService
+
+        raw = DockerService.inspect(
+            search_name, fmt="{{json .Config.Env}}", target_name=target_name
+        )
+        try:
+            env = json.loads(raw) if raw else None
+        except (TypeError, ValueError):
+            env = None
+        if not isinstance(env, list):
+            # Unreadable is not stale: never remove on a guess.
+            return False
+        stale = self.stale_search_settings(env)
+        if not stale:
+            return False
+
+        reason = (
+            f"Global Search was created with outdated settings ({', '.join(stale)}). "
+            "They cap Elasticsearch's clause limit low enough that searches by "
+            "users who are not administrators can fail (LDM-#2734)."
+        )
+        if _is_dry_run():
+            UI.detail(f"[DRY RUN] Would recreate '{search_name}': {reason}")
+            return False
+        if target_name and target_name != "local":
+            UI.warning(
+                f"{reason} It runs on target '{target_name}', where LDM cannot "
+                f"create it, so it was left as is. Recreate '{search_name}' there "
+                "with the current settings to fix it."
+            )
+            return False
+        try:
+            live = self.scan_running_projects()
+        except Exception:
+            live = None
+        if live is None or live:
+            who = (
+                "Could not check which LDM projects are running"
+                if live is None
+                else "LDM projects are running ("
+                + ", ".join(name for name, _ in live)
+                + ")"
+            )
+            UI.warning(
+                f"{reason} {who}, so it was left as is: recreating it restarts "
+                "search for every project. Stop them, then run 'ldm run' again "
+                "to recreate it; the search data is kept."
+            )
+            return False
+
+        UI.info(f"{reason} Recreating it; the search data is kept...")
+        DockerService.rm(search_name, force=True, target_name=target_name)
+        if DockerService.exists(search_name, target_name=target_name):
+            UI.warning(
+                f"Could not remove '{search_name}', so it keeps its old settings. "
+                f"Remove it with 'docker rm -f {search_name}' and run 'ldm run' again."
+            )
+            return False
+        return True
+
     def setup_global_search(self, force=False, _depth=0):  # noqa: C901, PLR0912, PLR0915
         """Ensures the global ES8 search service is running.
 
@@ -1895,6 +1998,13 @@ tls:
         search_name = "liferay-search-global"
         exists = DockerService.exists(search_name, target_name=target_name)
         running = DockerService.is_running(search_name, target_name=target_name)
+
+        # LDM-#2734: a container created before the settings changed keeps
+        # them until it is recreated. Removing it loses nothing -- data,
+        # backups and plugins are host bind mounts -- and the creation path
+        # below then builds it again with the current settings.
+        if exists and self._remove_search_with_stale_settings(search_name, target_name):
+            exists = False
 
         if exists and not running:
             UI.detail("Starting existing Global Search (ES8) container...")
@@ -1993,10 +2103,7 @@ tls:
                     "cluster.name=liferay-cluster",
                     "-e",
                     f"ES_JAVA_OPTS=-Xms{es_heap} -Xmx{es_heap}",
-                    "-e",
-                    "processors=1",
-                    "-e",
-                    "indices.query.bool.max_clause_count=10000",
+                    *[a for s in _SEARCH_NODE_SETTINGS for a in ("-e", s)],
                     "-v",
                     f"{es_data}:/usr/share/elasticsearch/data",
                     "-v",
