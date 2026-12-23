@@ -3673,6 +3673,95 @@ verify_local_delete_stays_local() {
     return 0
 }
 
+verify_teardown_spares_prefixed_project() {
+    # LDM-#2777: removing a project must never touch another project whose
+    # name merely starts with the same prefix. Teardown swept leftovers with
+    # `name=^/<p>-` (containers) and `name=^<p>-` (volumes), so `ldm rm demo
+    # --delete` destroyed `demo-staging`'s containers AND its database volume,
+    # while the confirmation named only `demo`.
+    #
+    # No Liferay boot: both projects are created with --no-up, and each gets
+    # a stopped container and volumes carrying exactly the labels LDM stamps
+    # (`com.liferay.ldm.project`, `com.docker.compose.project`). That is the
+    # state teardown sees on a real machine, at a fraction of the cost, and
+    # the sibling's resources are what the old prefix sweep removed.
+    local ldm_cmd="$1"
+    local work_dir="$2"
+
+    local iso_home="${work_dir}/pfx-home"
+    local run_dir="${work_dir}/pfx-work"
+    local proj="ldmpfx${TEST_PORT}"
+    local sibling="${proj}-staging"
+
+    _pfx_cleanup() {
+        docker rm -f "$proj" "$sibling" >/dev/null 2>&1 || true
+        local s
+        for s in data state db-db-data; do
+            docker volume rm -f "${proj}-${s}" "${sibling}-${s}" >/dev/null 2>&1 || true
+        done
+        rm -rf "$iso_home" "$run_dir"
+    }
+    _pfx_cleanup
+    mkdir -p "$iso_home" "$run_dir" || return 1
+
+    local name out code
+    for name in "$proj" "$sibling"; do
+        out=$(cd "$run_dir" && LDM_HOME="$iso_home" "$ldm_cmd" run "$name" --no-up -y 2>&1) && code=0 || code=$?
+        if [ "$code" -ne 0 ]; then
+            _pfx_cleanup
+            echo "❌ ERROR: could not create project '${name}' (exit ${code})."
+            echo "   Output was: $(echo "$out" | tail -5)"
+            return 1
+        fi
+        local s
+        for s in data state db-db-data; do
+            docker volume create \
+                --label "com.liferay.ldm.project=${name}" \
+                --label "com.liferay.ldm.managed=true" \
+                "${name}-${s}" >/dev/null || { _pfx_cleanup; echo "❌ ERROR: could not create volume ${name}-${s}."; return 1; }
+        done
+        docker create --name "$name" \
+            --label "com.liferay.ldm.project=${name}" \
+            --label "com.docker.compose.project=${name}" \
+            alpine:3 true >/dev/null || { _pfx_cleanup; echo "❌ ERROR: could not create container ${name}."; return 1; }
+    done
+
+    local del_out del_code
+    del_out=$(cd "$run_dir" && LDM_HOME="$iso_home" "$ldm_cmd" rm "$proj" --delete -y 2>&1) && del_code=0 || del_code=$?
+
+    local lost=() kept=() s
+    docker container inspect "$sibling" >/dev/null 2>&1 || lost+=("container ${sibling}")
+    for s in data state db-db-data; do
+        docker volume inspect "${sibling}-${s}" >/dev/null 2>&1 || lost+=("volume ${sibling}-${s}")
+        docker volume inspect "${proj}-${s}" >/dev/null 2>&1 && kept+=("volume ${proj}-${s}")
+    done
+    docker container inspect "$proj" >/dev/null 2>&1 && kept+=("container ${proj}")
+
+    (cd "$run_dir" && LDM_HOME="$iso_home" "$ldm_cmd" rm "$sibling" --delete -y >/dev/null 2>&1) || true
+    _pfx_cleanup
+
+    if [ "$del_code" -ne 0 ]; then
+        echo "❌ ERROR: 'ldm rm ${proj} --delete -y' exited ${del_code}."
+        echo "   Output was: $(echo "$del_out" | tail -8)"
+        return 1
+    fi
+    if [ "${#lost[@]}" -gt 0 ]; then
+        echo "❌ ERROR: removing '${proj}' destroyed another project's resources (LDM-#2777):"
+        printf '     %s\n' "${lost[@]}"
+        echo "   Output was: $(echo "$del_out" | tail -8)"
+        return 1
+    fi
+    if [ "${#kept[@]}" -gt 0 ]; then
+        echo "❌ ERROR: 'ldm rm ${proj} --delete' left its own resources behind:"
+        printf '     %s\n' "${kept[@]}"
+        echo "   Output was: $(echo "$del_out" | tail -8)"
+        return 1
+    fi
+
+    echo "✅ '--delete' removed '${proj}' and left '${sibling}' untouched (LDM-#2777)."
+    return 0
+}
+
 verify_node_delete_announces_and_degrades() {
     # LDM-#2080: the LOCAL half of `--delete` is asserted above; the NODE
     # half was not, because the suite has no node and deliberately requires
@@ -4143,6 +4232,14 @@ if LOCALDEL_OUT=$(verify_local_delete_stays_local "$LDM_CMD" "$LDM_WORKSPACE"); 
     report_ok "$LOCALDEL_OUT"
 else
     echo "$LOCALDEL_OUT" | tee -a "$RESULTS_FILE_TMP"
+    exit 1
+fi
+
+check_step "Verifying --delete spares a project with a longer name (LDM-#2777)"
+if PFXDEL_OUT=$(verify_teardown_spares_prefixed_project "$LDM_CMD" "$LDM_WORKSPACE"); then
+    report_ok "$PFXDEL_OUT"
+else
+    echo "$PFXDEL_OUT" | tee -a "$RESULTS_FILE_TMP"
     exit 1
 fi
 
@@ -5723,6 +5820,34 @@ assert 'credentials' not in data, 'info --json must not carry credentials'
     report_ok "✅ ldm info --json schema verified (LDM-#2525)."
 else
     echo "❌ ERROR: ldm info --json schema verification failed. Output: $INFO_JSON_OUT" | tee -a "$RESULTS_FILE_TMP"
+    exit 1
+fi
+
+# LDM-#2780/#2778/#2779: `info --json --meta` passes the project's meta
+# through, filtered. This project was created and started by this run, so
+# it must carry its creation record and its last start, with timezone-aware
+# timestamps, and none of the secrets the filter exists to drop.
+INFO_META_OUT=$("$LDM_CMD" info . --json --meta </dev/null 2>/dev/null || true)
+if "$VENV_PYTHON" -c "
+import json, sys
+from datetime import datetime
+data = json.loads(sys.stdin.read())
+meta = data.get('meta')
+assert isinstance(meta, dict), 'info --json --meta has no meta object'
+for key in ('created_at', 'created_via', 'created_by', 'last_started_at', 'last_started_by'):
+    assert meta.get(key), f'{key} missing from --meta'
+for key in ('created_at', 'last_started_at'):
+    assert datetime.fromisoformat(meta[key]).tzinfo is not None, f'{key} has no timezone: {meta[key]!r}'
+for key in ('credentials', 'custom_env', 'last_run'):
+    assert key not in meta, f'{key} must not be in --meta'
+for key in meta:
+    low = key.lower()
+    assert not any(w in low for w in ('password', 'secret', 'token')), f'{key} leaked into --meta'
+assert 'meta' not in json.loads(sys.argv[1]), 'plain --json must not carry meta'
+" "$INFO_JSON_OUT" <<< "$INFO_META_OUT"; then
+    report_ok "✅ ldm info --json --meta carries the creation and last-start record, and no secrets (LDM-#2780/#2778/#2779)."
+else
+    echo "❌ ERROR: ldm info --json --meta verification failed. Output: $INFO_META_OUT" | tee -a "$RESULTS_FILE_TMP"
     exit 1
 fi
 
