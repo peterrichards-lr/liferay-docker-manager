@@ -1,14 +1,14 @@
 === LDM BINARY VERIFICATION REPORT ===
-Timestamp: 12/18/2026 11:45:28
+Timestamp: 12/23/2026 07:02:41
 Platform:  Microsoft Windows 10.0.22631
 PowerShell: 7.6.11 (Core)
 Run Context: workstation
 Binary:    [ANONYMIZED]
 Keep-awake: active (SetThreadExecutionState; released on exit)
-Version:   ldm 2.28.0-pre.3
-Script Ver: 2.28.0-pre.3
+Version:   ldm 2.28.1-pre.3
+Script Ver: 2.28.1-pre.3
 Docker:    29.4.0
-[SUCCESS] Docker has room to finish: 920 GB free, need 15 GB (host: 86 GB).
+[SUCCESS] Docker has room to finish: 919 GB free, need 15 GB (host: 86 GB).
 [0;32m✅  Infrastructure setup complete.[0m
 [SUCCESS] liferay-search-global carries com.liferay.ldm.managed=true and com.liferay.ldm.infra=search (LDM-#2244).
 [SUCCESS] liferay-proxy-global runs as Compose project 'ldm-infra' (LDM-#2244).
@@ -55,7 +55,7 @@ Docker:    29.4.0
 [2m╭────────┬─────────────────┬────────┬────────────────┬───────────────────┬────────────────────┬───────────╮[0m
 │ [0;37m[1mTARGET[0m │ [0;37m[1mHOST / ENDPOINT[0m │ [0;37m[1mSTATUS[0m │ [0;37m[1mENGINE VERSION[0m │ [0;37m[1mCPUs / MEMORY    [0m │ [0;37m[1mRUNNING CONTAINERS[0m │ [0;37m[1mDISK FREE[0m │
 [2m├────────┼─────────────────┼────────┼────────────────┼───────────────────┼────────────────────┼───────────┤[0m
-│ local  │ localhost       │ [0;32mONLINE[0m │ v29.4.0        │ 12 CPUs / 10.7 GB │ 3                  │ 920.2 GB  │
+│ local  │ localhost       │ [0;32mONLINE[0m │ v29.4.0        │ 12 CPUs / 10.7 GB │ 3                  │ 914.1 GB  │
 [2m╰────────┴─────────────────┴────────┴────────────────┴───────────────────┴────────────────────┴───────────╯[0m
 [0;32m✅  Target node 'e2e-target-8082' (127.0.0.1) registered successfully.[0m
 [SUCCESS] Target registration verified.
@@ -66,7 +66,7 @@ Docker:    29.4.0
 [2m╭────────────────────┬─────────────────┬────────┬────────────────┬───────────────────┬────────────────────┬───────────╮[0m
 │ [0;37m[1mTARGET            [0m │ [0;37m[1mHOST / ENDPOINT[0m │ [0;37m[1mSTATUS[0m │ [0;37m[1mENGINE VERSION[0m │ [0;37m[1mCPUs / MEMORY    [0m │ [0;37m[1mRUNNING CONTAINERS[0m │ [0;37m[1mDISK FREE[0m │
 [2m├────────────────────┼─────────────────┼────────┼────────────────┼───────────────────┼────────────────────┼───────────┤[0m
-│ loopback-node-8082 │ 127.0.0.2       │ [0;32mONLINE[0m │ v29.4.0        │ 12 CPUs / 10.7 GB │ 3                  │ 920.2 GB  │
+│ loopback-node-8082 │ 127.0.0.2       │ [0;32mONLINE[0m │ v29.4.0        │ 12 CPUs / 10.7 GB │ 3                  │ 914.1 GB  │
 [2m╰────────────────────┴─────────────────┴────────┴────────────────┴───────────────────┴────────────────────┴───────────╯[0m
 [0;32m✅  Target node 'loopback-node-8082' removed.[0m
 [0;32m✅  Target node 'announce-node-8082' (192.0.2.10) registered successfully.[0m
@@ -99,22 +99,22 @@ Docker:    29.4.0
 [1;36m▶  Starting Container Stack[0m
 [0;32m✅  Project 'ldm-smoke-test' started in background.[0m
 [0;36m💡  Next step: Run 'ldm link <path-to-cx>' to attach client extensions, or 'ldm logs -f ldm-smoke-test' to tail logs.[0m
-✅  Liferay ready: http://localhost:8082  (1m 59s awaiting readiness)
+✅  Liferay ready: http://localhost:8082  (1m 58s awaiting readiness)
 [0;32m✅  Project '.' is responding to HTTP (200).[0m
 [0;32m✅  Project '.' is fully initialized and idle.[0m
 [SUCCESS] All 3 named volume(s) carry ownership labels naming 'ldm-smoke-test' with the right role (LDM-#2243).
 [SUCCESS] The portal runs with umask 0022, so the config trees it publishes are readable by a client extension (LDM-#1944).
 [0;32m✅  Artifact deployment complete.[0m
 [SUCCESS] Hot Deploy verified.
-[SUCCESS] Docker has room for the snapshot: 918 GB free, need 5 GB (host: 86 GB).
+[SUCCESS] Docker has room for the snapshot: 912 GB free, need 5 GB (host: 85 GB).
 [0;33mℹ  Stopping Liferay for the snapshot so its OSGi state is saved consistently; it starts again afterwards.[0m
 [0;32m✅  Database dump completed.[0m
-[0;32m✅  Snapshot saved: C:\Users\[USER]\ldm-verify\e2e-work-dir\ldm-smoke-test\snapshots\20261218_115853[0m
+[0;32m✅  Snapshot saved: C:\Users\[USER]\ldm-verify\e2e-work-dir\ldm-smoke-test\snapshots\20261223_072146[0m
 [0;33mℹ  Liferay is starting again. 'ldm wait' reports when it is ready.[0m
 [SUCCESS] Liferay is running again after the snapshot.
 [SUCCESS] Integrity check verified.
 [1;33m=== Snapshots for ldm-smoke-test ===[0m
-[1] [0;36m20261218_115853[0m - [1mBinary-Verify[0m (1.0 GB)[2m [DB,VOL,MOD][0m
+[1] [0;36m20261223_072146[0m - [1mBinary-Verify[0m (1.0 GB)[2m [DB,VOL,MOD][0m
 [0;33m⚠️  Resetting [1mldm-smoke-test[0m (all)...[0m
 [0;33m⚠️  Tearing down stack: ldm-smoke-test[0m
 [0;32m✅  Project ldm-smoke-test reset successful.[0m
@@ -161,7 +161,7 @@ Docker:    29.4.0
 [1;36m▶  Starting Container Stack[0m
 [0;32m✅  Project 'ldm-smoke-test' started in background.[0m
 [0;36m💡  Next step: Run 'ldm link <path-to-cx>' to attach client extensions, or 'ldm logs -f ldm-smoke-test' to tail logs.[0m
-[SUCCESS] Logs Export verified (C:\Users\[USER]\ldm-verify\e2e-work-dir\ldm-smoke-test\ldm-smoke-test-ldm-smoke-test_20261218_120532.log).
+[SUCCESS] Logs Export verified (C:\Users\[USER]\ldm-verify\e2e-work-dir\ldm-smoke-test\ldm-smoke-test-ldm-smoke-test_20261223_072817.log).
 [SUCCESS] ldm start fast-fail verified.
 [SUCCESS] ldm run reconfigure UX message verified.
 [SUCCESS] Safe SELECT SQL Query verified.
@@ -195,6 +195,9 @@ Docker:    29.4.0
 [0;33mℹ  Liferay was not restarted. The next 'ldm run' regenerates docker-compose.yml without the removed extensions.[0m
 [SUCCESS] Client Extension undeploy verified (LDM-#2654).
 [0;32m✅  Artifact deployment complete.[0m
+[SUCCESS] The extension reaches Liferay at ldm-smoke-test:8080 and fetches its JWKS: the address and the valid host both hold (LDM-#2747).
+[SUCCESS] Re-deploying the zip recreated only 'ldm-smoke-test-syntheticsvc', after Liferay re-published its routes; Liferay was not restarted (LDM-#2743).
+[SUCCESS] 'ldm wait' restarted the extension that started before its routes, and a second wait left it alone (LDM-#2743).
 [SUCCESS] The client-extension service started beside the portal and passed the healthcheck LDM mapped from its readinessProbe, on an image without curl (LDM-#2610/#2591).
 [SUCCESS] Client-extension service: routes anchored at /etc/liferay/lxc/routes with both trees addressed inside it (not over the app), domain supplied, host resolvable, and the extension's own /opt/liferay/routes code still visible inside the running container (LDM-#1911/#1918/#1944).
 [SUCCESS] No two services publish the same host port (LDM-#1987/#1969).
@@ -205,10 +208,10 @@ Docker:    29.4.0
 [SUCCESS] Custom service joins the shared config space: routes mounted, LXC domain supplied, host resolvable, waits for Liferay (LDM-#1928).
 [0;33mℹ  Stopping Liferay for the snapshot so its OSGi state is saved consistently; it starts again afterwards.[0m
 [0;32m✅  Database dump completed.[0m
-[0;32m✅  Snapshot saved: C:\Users\[USER]\ldm-verify\e2e-work-dir\ldm-smoke-test\snapshots\20261218_120813[0m
+[0;32m✅  Snapshot saved: C:\Users\[USER]\ldm-verify\e2e-work-dir\ldm-smoke-test\snapshots\20261223_073219[0m
 [0;33mℹ  Liferay is starting again. 'ldm wait' reports when it is ready.[0m
 [SUCCESS] Snapshot manifest lists the client extension it claims (LDM-#1573).
-[SUCCESS] All 4 published config file(s) under routes/ are readable by a client extension (LDM-#1944/#1946).
+[SUCCESS] All 14 published config file(s) under routes/ are readable by a client extension (LDM-#1944/#1946).
    published DXP config tree:
      com.liferay.lxc.dxp.domains = localhost:8080
      com.liferay.lxc.dxp.main.domain = localhost:8080
@@ -218,21 +221,22 @@ ASSERTED: the portal published 'localhost:8080' for a project configured as 'loc
 [SUCCESS] The portal published the configured host name into routes/default/dxp (LDM-#2154).
 >> Verifying LDM recorded the phases of the boot it just performed (LDM-#2169)...
    phases LDM recorded for this boot:
-     Tomcat Initializing = 5.3s
-     Database Schema Initializing = 5.3s
-     OSGi Framework Starting = 5.3s
-     OSGi Framework Started = 5.3s
-     Portal Startup Progress = 15.8s
-     Tomcat Server Ready = 21.1s
+     Tomcat Initializing = 0.4s
+     Database Schema Initializing = 0.4s
+     OSGi Framework Starting = 0.4s
+     OSGi Framework Started = 0.4s
+     Portal Startup Progress = 0.4s
+     Tomcat Server Ready = 0.4s
    docker allocation: cpus=12 memory_gb=10.7 host_memory_gb=15.7 sizing_memory_gb=10.7
 ASSERTED: LDM recorded 6 startup phases including 'Tomcat Server Ready', and the boot's outcome as 'ready', so a slow boot on this platform can be decomposed and a finished one can be told from a stalled one.
 [SUCCESS] LDM recorded a decomposable startup phase breakdown (LDM-#2169), with the Docker allocation beside it (LDM-#2172).
+[SUCCESS] 'ldm restart --apply' regenerated the configuration, recreated Liferay, and kept the portal-ext user section (LDM-#2730/#2731).
 [0;33m⚠️  ldm-verify-noop-patch.jar does not exist in /opt/liferay/osgi/portal for this image -- it may have been renamed or removed upstream; copying anyway (--force-portal-patches).[0m
 [0;32m✅  Applied 1 portal patch(es) to /opt/liferay/osgi/portal.[0m
-[0;36m💡  Next step: 'ldm restart' reuses the existing docker-compose.yml. To apply changes made to the project's meta, run 'ldm stop' and then 'ldm run'.[0m
+[0;36m💡  Next step: 'ldm restart' reuses the existing docker-compose.yml. To apply changes made to the project's meta, run 'ldm restart --apply'.[0m
 [0;33m⚠️  ldm-verify-noop-patch.jar does not exist in /opt/liferay/osgi/portal for this image -- it may have been renamed or removed upstream; copying anyway (--force-portal-patches).[0m
 [0;32m✅  Applied 1 portal patch(es) to /opt/liferay/osgi/portal.[0m
-[0;36m💡  Next step: 'ldm restart' reuses the existing docker-compose.yml. To apply changes made to the project's meta, run 'ldm stop' and then 'ldm run'.[0m
+[0;36m💡  Next step: 'ldm restart' reuses the existing docker-compose.yml. To apply changes made to the project's meta, run 'ldm restart --apply'.[0m
 [SUCCESS] Portal patch overlay verified (refused without --force, applied and readable with it, survives --force-recreate).
 [WARNING] Skipping the verbatim-name check for 'test-naming-Żółć': this console cannot represent it (LDM-#1452).
           'ldm list --json' above already asserted the name is stored and reported correctly.
@@ -252,7 +256,7 @@ ASSERTED: LDM recorded 6 startup phases including 'Tomcat Server Ready', and the
 [SUCCESS] 'ldm db start'/'db stop' drive the real global container, idempotently (LDM-#1400).
 [SUCCESS] Every service and volume carries the project UUID ownership label (LDM-#1393/#1395).
 [SUCCESS] Shared search mode verified (flag honoured, mode persisted, OSGi config written and mounted).
-[SUCCESS] Docker has room for the .ldmp round trip: 918 GB free, need 5 GB (host: 81 GB).
+[SUCCESS] Docker has room for the .ldmp round trip: 912 GB free, need 5 GB (host: 82 GB).
 [INFO]  Stopped 'ldm-smoke-test' so the imported copy boots alone (LDM-#2245).
 ASSERTED: the package's custom_env carries none of LDM's rendered keys (0 declared).
 [SUCCESS] The package ldm-smoke-test.ldmp carries none of the publisher's rendered environment (LDM-#2370).
@@ -267,7 +271,7 @@ OK: the package carries ldm-verify-static.zip
 OK: the package carries osgi/configs/com.liferay.oauth2.provider.configuration.OAuth2ProviderApplicationHeadlessServerConfiguration~ldm-verify-config.config
 OK: the package carries .ldm/fragment-overrides.json once
 [SUCCESS] The package ldm-smoke-test.ldmp carries the first-boot fixtures, and its fragment overrides once (LDM-#2610).
-ASSERTED: the --stateless package declares package_kind 'stateless' and carries no database dump, data/, osgi/state or search backup (3 top-level members, 31 payload members).
+ASSERTED: the --stateless package declares package_kind 'stateless' and carries no database dump, data/, osgi/state or search backup (3 top-level members, 34 payload members).
 [SUCCESS] The --stateless package ldm-smoke-test.ldmp is the package kind it should be (LDM-#2493/#2445).
 OK: the import marked the project first_boot_pending
 OK: the import marked the project restored_from_package
@@ -300,7 +304,7 @@ OK: Liferay applied osgi/configs/com.liferay.oauth2.provider.configuration.OAuth
 ASSERTED: no key is duplicated in the copy's liferay environment (15 entries).
 ASSERTED: the copy's custom_env carries none of LDM's rendered keys (0 declared).
 [SUCCESS] The imported copy 'ldm-smoke-test-roundtrip' carries none of the publisher's rendered environment (LDM-#2370).
-   recorded: status=ready pre_readiness_seconds=226.8 elapsed_seconds=25; measured wall clock 327s
+   recorded: status=ready pre_readiness_seconds=143.1 elapsed_seconds=25; measured wall clock 286s
 [SUCCESS] A plain 'ldm run' recorded a positive pre_readiness_seconds that reconciles with the wall clock (LDM-#2200).
 [SUCCESS] LDM wrote ldmrt8082.test into C:\Windows\System32\drivers\etc\hosts (LDM-#2610).
 [SUCCESS] The copy serves HTTP 302 at https://ldmrt8082.test:8443, with a certificate from the local CA, through the SSL proxy (LDM-#2610).
@@ -318,24 +322,25 @@ ASSERTED: the copy's custom_env carries none of LDM's rendered keys (0 declared)
 
 [SUCCESS] ALL E2E VERIFICATIONS PASSED!
 [INFO]  No other LDM projects running. Cleaning up global infrastructure...
-[INFO] Disk: this run consumed 0 GB in Docker and 1 GB on the host; 920 GB now free (host: 85 GB).
+[INFO] Disk: this run consumed 5 GB in Docker and 1 GB on the host; 914 GB now free (host: 85 GB).
 [INFO]  Removing 4 image(s) built by this run...
+[INFO]  Removing 1 image(s) pulled by this run...
 
 Phase timings (LDM-#2650):
-    0%    0m11s  Preparing the environment
-    2%    1m07s  Global infrastructure
-    4%    8m50s  Guardrails
-   32%    3m01s  Booting the test project
-   39%    5m40s  Deploy, snapshot and restore
-   48%    3m25s  Share, config and output checks
-   56%    3m46s  Client extensions
-   61%    4m18s  Portal patch overlay
-   65%    1m08s  Naming, shared modes and labels
-   68%   16m46s  .ldmp round trip
-   96%    3m44s  Custom host with SSL
+    0%    0m10s  Preparing the environment
+    2%    1m06s  Global infrastructure
+    4%   14m42s  Guardrails
+   32%    2m51s  Booting the test project
+   39%    5m37s  Deploy, snapshot and restore
+   48%    3m17s  Share, config and output checks
+   56%    7m35s  Client extensions
+   61%    7m22s  Portal patch overlay
+   65%    1m06s  Naming, shared modes and labels
+   68%   15m57s  .ldmp round trip
+   96%    4m36s  Custom host with SSL
    98%    0m02s  Final status
-   99%    0m15s  Cleaning up
-  total 52m20s
+   99%    0m23s  Cleaning up
+  total 64m51s
 
 Guardrails check timings (LDM-#2662):
     0m04s  Verifying Custom SSL Port & Recreate
@@ -345,36 +350,36 @@ Guardrails check timings (LDM-#2662):
     0m05s  Verifying config reset-all and revert (LDM-#1853/#1854)
     0m01s  Verifying 'ldm config' answers from the store that decides (LDM-#2174)
     0m02s  Verifying the offline slice of 'ldm ai' (LDM-#2138)
-    0m09s  Verifying SSL renewal re-issues into the documented directory (LDM-#1958)
+    0m10s  Verifying SSL renewal re-issues into the documented directory (LDM-#1958)
     0m16s  Verifying --mac-address is persisted (LDM-#1759/#1771)
-    0m28s  Verifying the MAC pin's refusal fires (LDM-#1798/#1808)
-    0m47s  Verifying containers-removed-volumes-intact end-to-end (LDM-#1870/#1873)
-    0m34s  Verifying the stop hint and the start confirmation (LDM-#1937)
-    0m07s  Verifying a local --delete stays local (LDM-#2077)
-    0m06s  Verifying a node-targeted --delete announces and degrades (LDM-#2080)
+    0m27s  Verifying the MAC pin's refusal fires (LDM-#1798/#1808)
+    0m44s  Verifying containers-removed-volumes-intact end-to-end (LDM-#1870/#1873)
+    0m32s  Verifying the stop hint and the start confirmation (LDM-#1937)
+    3m17s  Verifying a local --delete stays local (LDM-#2077)
+    1m39s  Verifying a node-targeted --delete announces and degrades (LDM-#2080)
     0m24s  Verifying LDM_BRINGUP_TIMEOUT is read by the binary (LDM-#2064)
-    2m33s  Verifying the search wipe is guarded (LDM-#2083/#2109)
+    2m05s  Verifying the search wipe is guarded (LDM-#2083/#2109)
     0m00s  Verifying --force is not an always-firing positional (LDM-#1835)
-    0m06s  Verifying --container is honoured and sanitised (LDM-#1836)
+    1m45s  Verifying --container is honoured and sanitised (LDM-#1836)
     0m00s  Verifying 'ldm guide' precedence output (LDM-#1824)
     0m00s  Verifying 'ldm init' accepts --tag-prefix (LDM-#2168)
     0m00s  Verifying 'ldm config env -s <service>' refuses rather than writing to Liferay (LDM-#2384)
-    0m16s  Verifying 'ldm doctor' warns on a missing OAuth ERC list (LDM-#2407)
-    0m03s  Verifying the linked workspace path is recorded (LDM-#1684/#1689)
-    0m06s  Verifying Liferay Cloud workspace import (LDM-#1681)
-    0m07s  Verifying the workspace product-pin mismatch warning (LDM-#1658)
+    0m22s  Verifying 'ldm doctor' warns on a missing OAuth ERC list (LDM-#2407)
+    0m02s  Verifying the linked workspace path is recorded (LDM-#1684/#1689)
+    0m05s  Verifying Liferay Cloud workspace import (LDM-#1681)
+    0m06s  Verifying the workspace product-pin mismatch warning (LDM-#1658)
     0m02s  Verifying local .ldmp manifest verification (LDM-#1621)
     0m02s  Verifying the .ldmp manifest refusal on a saved HTTP error page (LDM-#1629)
-    0m07s  Verifying a portless localhost OAuth redirect is rewritten (LDM-#2175)
+    0m06s  Verifying a portless localhost OAuth redirect is rewritten (LDM-#2175)
     0m00s  Verifying Sudo Guard (Behavioral)
     0m05s  Verifying System Tray (GUI)
-    0m06s  Verifying ldm doctor Dependency Integrity
-    0m12s  Verifying Project Collision Detection
-    0m05s  Verifying Tag Validation Guardrail
-    0m02s  Verifying Compute Target Management & Connectivity Probe
+    0m08s  Verifying ldm doctor Dependency Integrity
+    0m11s  Verifying Project Collision Detection
+    0m04s  Verifying Tag Validation Guardrail
+    0m05s  Verifying Compute Target Management & Connectivity Probe
     0m02s  Testing Target CRUD Cycle
-    0m04s  Testing Loopback Subnet Target Registration & Local Context Resolution
-    0m08s  Verifying Remote Compute Node Announcement (LDM-#1341)
-    0m51s  Verifying Unreachable Node Diagnosis (LDM-#1345)
-    0m16s  Verifying Late Port Conflict Guidance (LDM-#1350)
-    0m10s  Verifying Nightly and Master Build Flags
+    0m07s  Testing Loopback Subnet Target Registration & Local Context Resolution
+    0m07s  Verifying Remote Compute Node Announcement (LDM-#1341)
+    0m50s  Verifying Unreachable Node Diagnosis (LDM-#1345)
+    0m17s  Verifying Late Port Conflict Guidance (LDM-#1350)
+    0m09s  Verifying Nightly and Master Build Flags
