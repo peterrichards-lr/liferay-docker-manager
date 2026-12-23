@@ -183,6 +183,15 @@ of those actions' relative `resourcePath` absolute on the container instead:
 Liferay calls an absolute `resourcePath` as written. One that is already
 absolute is left as it is (LDM-#2707).
 
+A user-agent application that a `commercePaymentIntegration` in the same zip
+names in `oAuth2ApplicationExternalReferenceCode` is treated like a headless
+server: it gets the container address over `http`. Liferay calls a payment
+integration at the application's `homePageURL` plus a fixed path
+(`/set-up-payment`, `/authorize`, `/capture`, `/cancel`, `/refund`), with no
+`resourcePath` to make absolute, and no browser calls that address because
+Liferay serves the payment page. Its redirect URIs stay public
+([LDM-#2745](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2745)).
+
 The public host uses the extension's
 LCP id, not its folder name: Traefik routes `ecopulseheadlessauth.<host>`, and
 `ecopulse-headless-auth.<host>` answered 404. An address an older LDM wrote
@@ -597,4 +606,4 @@ optimistic.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-21* | *Last Reviewed: 2026-12-21*
+*Last Updated: 2026-12-23* | *Last Reviewed: 2026-12-23*
