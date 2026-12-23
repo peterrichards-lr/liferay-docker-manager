@@ -59,6 +59,14 @@ install guides for [macOS](docs/how-to/install_macos.md),
 
 ### Earlier versions (before v2.28.0)
 
+> [!WARNING]
+> **Single-file downloads are unsupported.** The single-file builds
+> (`ldm-macos-arm64`, `ldm-macos-x86_64`, `ldm-linux` and `ldm-windows.exe`)
+> are no longer supported, and they stop being published at the end of
+> January 2027. Use the installer above. If you already run one,
+> `ldm upgrade` moves it into `~/liferay/ldm` (`ldm upgrade --repair` when it
+> is already the latest version).
+
 Copy and run the block specific to your environment:
 
 #### macOS (Apple Silicon)
@@ -226,4 +234,4 @@ Liferay Docker Manager is a community project maintained by Peter Richards. It i
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-16* | *Last Reviewed: 2026-12-16*
+*Last Updated: 2026-12-23* | *Last Reviewed: 2026-12-23*

@@ -312,6 +312,14 @@ installer again: it replaces the whole install folder and needs no `sudo`.
 curl -fsSL https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/install.sh | sh
 ```
 
+> [!WARNING]
+> **Single-file downloads are unsupported.** The single-file builds
+> (`ldm-macos-arm64`, `ldm-macos-x86_64`, `ldm-linux` and `ldm-windows.exe`)
+> are no longer supported, and they stop being published at the end of
+> January 2027. Use the installer above. If you already run one,
+> `ldm upgrade` moves it into `~/liferay/ldm` (`ldm upgrade --repair` when it
+> is already the latest version).
+
 Before v2.28.0, manually overwrite the binary with the latest version:
 
 ```bash
@@ -336,6 +344,14 @@ From **v2.28.0**, run the installer with the release you want (`-Version` on Win
 ```bash
 curl -fsSL https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/install.sh | sh -s -- --version <tag>
 ```
+
+> [!WARNING]
+> **Single-file downloads are unsupported.** The single-file builds
+> (`ldm-macos-arm64`, `ldm-macos-x86_64`, `ldm-linux` and `ldm-windows.exe`)
+> are no longer supported, and they stop being published at the end of
+> January 2027. Use the installer above. If you already run one,
+> `ldm upgrade` moves it into `~/liferay/ldm` (`ldm upgrade --repair` when it
+> is already the latest version).
 
 Before v2.28.0, replace the single-file binary:
 
@@ -772,4 +788,4 @@ LDM binaries use **"Magic Byte" detection** to accurately report their checksum 
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-17* | *Last Reviewed: 2026-12-17*
+*Last Updated: 2026-12-23* | *Last Reviewed: 2026-12-23*

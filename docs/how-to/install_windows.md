@@ -50,6 +50,14 @@ To pass options, run the script as a script block:
 
 ## Earlier versions (before v2.28.0)
 
+> [!WARNING]
+> **Single-file downloads are unsupported.** The single-file builds
+> (`ldm-macos-arm64`, `ldm-macos-x86_64`, `ldm-linux` and `ldm-windows.exe`)
+> are no longer supported, and they stop being published at the end of
+> January 2027. Use the installer above. If you already run one,
+> `ldm upgrade` moves it into `~/liferay/ldm` (`ldm upgrade --repair` when it
+> is already the latest version).
+
 Releases before v2.28.0 ship a single `ldm-windows.exe`. Open PowerShell as an Administrator and run:
 
 ```powershell
@@ -167,4 +175,4 @@ backend -- run `wsl --shutdown` afterwards to restore them.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-16* | *Last Reviewed: 2026-12-16*
+*Last Updated: 2026-12-23* | *Last Reviewed: 2026-12-23*

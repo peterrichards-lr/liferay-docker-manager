@@ -373,6 +373,61 @@ def legacy_install() -> Path | None:
     return exe
 
 
+def single_file_build() -> Path | None:
+    """The single-file build this process runs from, on any platform, or None.
+
+    LDM-#2788. macOS/Linux: `legacy_install()`, the shiv zipapp. Windows: a
+    frozen `ldm.exe` with no `_internal` beside it -- the one-file build that
+    unpacks into %TEMP%\\_MEI*, as opposed to the --onedir build in
+    ~/liferay/ldm. The same split `run_upgrade` routes on.
+    """
+    from ldm_core.install_layout import is_frozen, windows_onedir_root
+
+    if is_frozen():
+        if windows_onedir_root() is not None or not sys.executable:
+            return None
+        return Path(sys.executable).resolve()
+    return legacy_install()
+
+
+SINGLE_FILE_NOTICE = (
+    "This single-file build of LDM is unsupported, and single-file downloads "
+    "stop being published at the end of January 2027. Run 'ldm upgrade' (or "
+    "'ldm upgrade --repair' if already on the latest version) to move to the "
+    "installed build."
+)
+
+
+def warn_single_file_build(args) -> bool:
+    """LDM-#2788: say once per run that single-file builds are unsupported.
+
+    On stderr, so it never reaches the stdout a script parses. Silent under
+    `--json` / LDM_JSON=1 and `--quiet`, for `ldm upgrade` itself (the remedy)
+    and for the stdio servers (`mcp`, `tray`). It is shown under `-y` and
+    without a terminal, like the binary-mode warning: a scripted host is the
+    one most likely to be left on a single-file build. Returns whether it
+    printed. Never raises.
+    """
+    try:
+        from ldm_core import privileged
+
+        command = (getattr(args, "command", None), getattr(args, "subcommand", None))
+        if (
+            command in _NO_OFFER
+            or (command[0], None) in _NO_OFFER
+            or getattr(args, "json", False) is True
+            or privileged.json_requested()
+            or UI.QUIET_MODE
+        ):
+            return False
+        if single_file_build() is None:
+            return False
+        UI.warning(SINGLE_FILE_NOTICE, file=sys.stderr)
+        return True
+    except Exception:
+        return False
+
+
 def _offer_applies(args, non_interactive: bool) -> bool:
     """Whether this run may be asked: an interactive human, not a machine."""
     from ldm_core.constants import VERSION

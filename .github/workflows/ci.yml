@@ -784,7 +784,22 @@ jobs:
 
             This version continues our commitment to environmental hardening for macOS, Windows, and Linux.
 
-            ### 🚀 Installation (Direct Binary)
+            > [!WARNING]
+            > Single-file downloads are unsupported and will stop being published at the end of January 2027; use the installer. If you already run one, `ldm upgrade` moves it into `~/liferay/ldm`.
+
+            ### 🚀 Installation
+
+            **macOS, Linux and WSL2:**
+            ```bash
+            curl -fsSL https://github.com/peterrichards-lr/liferay-docker-manager/releases/download/${{ github.ref_name }}/install.sh | sh -s -- --version ${{ github.ref_name }}
+            ```
+
+            **Windows (PowerShell):**
+            ```powershell
+            & ([scriptblock]::Create((irm https://github.com/peterrichards-lr/liferay-docker-manager/releases/download/${{ github.ref_name }}/install.ps1))) -Version ${{ github.ref_name }}
+            ```
+
+            ### Single-file downloads (unsupported)
 
             **macOS (Apple Silicon):**
             ```bash
