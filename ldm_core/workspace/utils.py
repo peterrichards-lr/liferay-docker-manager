@@ -75,6 +75,25 @@ def _container_resource_path(path: str, base: str) -> str:
     return f"{base}{path if path.startswith('/') else '/' + path}"
 
 
+def _payment_application_ercs(data: dict) -> set[str]:
+    """ERCs of the OAuth applications a payment integration names.
+
+    LDM-#2745. Liferay calls a ``commercePaymentIntegration`` itself, from its
+    container, at its application's ``homePageURL`` plus a fixed path
+    (``/set-up-payment``, ``/authorize``, ``/capture``, ...), with no
+    ``resourcePath`` to make absolute. No browser calls that application -- the
+    payment URL is served by Liferay -- so it needs the container address, as
+    a headless server does.
+    """
+    return {
+        str(block[_ACTION_ERC])
+        for block in data.values()
+        if isinstance(block, dict)
+        and block.get("type") == "commercePaymentIntegration"
+        and block.get(_ACTION_ERC)
+    }
+
+
 def _point_user_agent_actions_at(data: dict, base: str) -> None:
     """Make the resource paths of a user-agent application's actions absolute.
 
@@ -189,6 +208,11 @@ def _rewrite_oauth_urls_in_zip(  # noqa: C901, PLR0912, PLR0915
     LDM-#2707: Liferay also calls a user-agent application, for the actions
     bound to it, so their relative ``resourcePath`` is made absolute on
     ``service_host`` (``_point_user_agent_actions_at``).
+
+    LDM-#2745: a user-agent application a ``commercePaymentIntegration`` names
+    is called only by Liferay, at its ``homePageURL`` plus a fixed path, so it
+    gets ``service_host`` over http like a headless server
+    (``_payment_application_ercs``). Its redirect URIs stay public.
     """
     if not host_name:
         return
@@ -289,11 +313,13 @@ def _rewrite_oauth_urls_in_zip(  # noqa: C901, PLR0912, PLR0915
 
             original = copy.deepcopy(data)
 
+            payment_ercs = _payment_application_ercs(data)
+
             for _key, block in data.items():
                 if isinstance(block, dict) and block.get("type") in _OAUTH_BLOCK_TYPES:
-                    internal = (
-                        service_host is not None
-                        and block.get("type") == "oAuthApplicationHeadlessServer"
+                    internal = service_host is not None and (
+                        block.get("type") == "oAuthApplicationHeadlessServer"
+                        or str(_key).rpartition("~")[2] in payment_ercs
                     )
                     if internal:
                         want_address = str(service_host)
