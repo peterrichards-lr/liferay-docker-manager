@@ -735,6 +735,54 @@ class TestInstallPs1(_InstallerTestBase):
         self.assertEqual(entries[1:], [r"C:\Tools", r"C:\Users\me\bin"])
         self.assertEqual(self.leftovers(prefix.parent), [])
 
+    def test_installs_when_get_filehash_is_unavailable(self):
+        """Windows PowerShell 5.1 started from PowerShell 7 -- as `ldm upgrade`
+        starts its updater -- can load PowerShell 7's copy of
+        Microsoft.PowerShell.Utility, which has no Get-FileHash. The installer
+        must verify the checksum without it."""
+        archive = self.asset()
+        command = (
+            "function global:Get-FileHash { throw "
+            "\"The term 'Get-FileHash' is not recognized\" }; "
+            f"& '{INSTALL_PS1}' -Archive '{archive}' "
+            f"-Checksums '{archive.parent / 'checksums.txt'}'"
+        )
+        full_env = dict(os.environ)
+        for key in list(full_env):
+            if key.startswith("LDM_INSTALL_"):
+                del full_env[key]
+        full_env.update(
+            {
+                "HOME": str(self.pwsh_home),
+                "USERPROFILE": str(self.home),
+                "LDM_INSTALL_SKIP_RUN_CHECK": "1",
+                "LDM_INSTALL_TEST_PLATFORM": "windows",
+                "LDM_INSTALL_TEST_ARCH": "AMD64",
+                "LDM_INSTALL_TEST_ADMIN": "0",
+                "LDM_INSTALL_TEST_USER_PATH_FILE": str(self.user_path_file),
+            }
+        )
+        result = subprocess.run(
+            [_pwsh() or "pwsh", "-NoProfile", "-NonInteractive", "-Command", command],
+            capture_output=True,
+            text=True,
+            env=full_env,
+            cwd=str(self.home),
+            timeout=120,
+            check=False,
+        )
+        self.assert_ok(result)
+        self.assertIn("Verified SHA-256", result.stdout + result.stderr)
+        self.assertTrue((self.home / "liferay" / "ldm" / "ldm.exe").is_file())
+
+    def test_a_tampered_archive_is_still_refused(self):
+        archive = self.asset()
+        with archive.open("ab") as f:
+            f.write(b"tampered")
+        result = self.install(archive)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Checksum mismatch", result.stdout + result.stderr)
+
     def test_no_path_upgrade_with_the_install_on_path_gives_no_path_advice(self):
         # `ldm upgrade` re-runs the installer with -NoPath over an install that
         # is already on PATH; telling the user to add it was wrong advice.

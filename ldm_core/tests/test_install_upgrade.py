@@ -549,6 +549,25 @@ class NothingIsStagedInTheSystemTempFolder(unittest.TestCase):
         self.assertNotIn(f"Remove-Item -LiteralPath '{self.prefix}' -Recurse", script)
         self.assertIn("Count -eq 0", script)
 
+    def test_the_updater_does_not_inherit_powershell_7s_module_path(self):
+        """Started from PowerShell 7, the 5.1 updater could not find
+        Get-FileHash, because it loaded PowerShell 7's modules first."""
+        self.prefix.mkdir(parents=True)
+        (self.prefix / "ldm.exe").write_text("")  # never run
+        ps7 = r"C:\Users\me\Documents\PowerShell\Modules;C:\Program Files\PowerShell\7\Modules"
+        with (
+            patch.dict(os.environ, {"PSModulePath": ps7, "KEEP_ME": "1"}),
+            self._download("install.ps1"),
+            patch.object(iu.subprocess, "Popen") as popen,
+            patch.object(iu.UI, "success"),
+            self.assertRaises(SystemExit),
+        ):
+            iu.upgrade_windows("2.28.1", self.prefix, None)
+        env = popen.call_args.kwargs["env"]
+        self.assertNotIn("PSMODULEPATH", {k.upper() for k in env})
+        self.assertEqual(env.get("KEEP_ME"), "1")
+        self.assertEqual(env.get("PYINSTALLER_RESET_ENVIRONMENT"), "1")
+
     def test_a_refused_windows_installer_leaves_nothing_behind(self):
         self.prefix.mkdir(parents=True)
         (self.prefix / "ldm.exe").write_text("")  # never run

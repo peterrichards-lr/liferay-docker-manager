@@ -255,6 +255,25 @@ function Get-Remote {
 }
 
 # Entries for Name in sha256sum format ("<hex>  NAME", or "<hex> *NAME").
+function Get-Sha256Hex {
+    # Not Get-FileHash. In Windows PowerShell 5.1 that is a script function in
+    # Microsoft.PowerShell.Utility, and 'ldm upgrade' started from PowerShell 7
+    # hands 5.1 a PSModulePath that lists PowerShell 7's module folders first.
+    # 5.1 then loads PowerShell 7's copy of the module, which has no such
+    # function, and the upgrade stopped with "The term 'Get-FileHash' is not
+    # recognized". Older LDMs launch upgrades that way, and this script is the
+    # part every upgrade downloads fresh, so the fix has to live here.
+    param([string]$Path)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($Path)
+        try { $bytes = $sha.ComputeHash($stream) } finally { $stream.Dispose() }
+    } finally {
+        $sha.Dispose()
+    }
+    return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+}
+
 function Get-ChecksumEntry {
     param([string]$File, [string]$Name)
     $Found = @()
@@ -327,7 +346,7 @@ try {
     $Expected = Get-ChecksumEntry -File $ChecksumsFile -Name $Asset
     if ($Expected.Count -eq 0) { Stop-Install "checksums.txt has no entry for $Asset. Nothing was installed." }
     if ($Expected.Count -gt 1) { Stop-Install "checksums.txt has more than one entry for $Asset. Nothing was installed." }
-    $Actual = (Get-FileHash -LiteralPath $ArchiveFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    $Actual = Get-Sha256Hex -Path $ArchiveFile
     if ($Actual -ne $Expected[0]) {
         Stop-Install "Checksum mismatch for $Asset (expected $($Expected[0]), got $Actual). Nothing was installed."
     }
