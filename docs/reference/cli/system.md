@@ -203,6 +203,8 @@ ldm upgrade --beta
 
 **You are also offered the move once, before any upgrade.** A release before v2.28.0 upgrades with its own code, so it installs v2.28.0 as a single file in the same place. The first time that build runs in an interactive terminal, it offers to move into `~/liferay/ldm` now. Whatever you answer, it doesn't ask again: `ldm upgrade` makes the move later, or `ldm upgrade --repair` makes it straight away. Scripts, `-y`, `--json`, the MCP server and the tray are never asked.
 
+**Single-file builds are unsupported** (LDM-#2788). They stop being published at the end of January 2027. Every command run from one prints a one-line warning on stderr saying so and pointing to `ldm upgrade` (or `ldm upgrade --repair` when it is already the latest version). The warning is left out with `--json` or `LDM_JSON=1`, with `--quiet`, by `ldm upgrade` itself and by the MCP server and the tray, and it never goes to stdout.
+
 A self-contained install can't be taken back below v2.28.0 with `ldm upgrade`. Download that release's single-file build by hand if you need it.
 
 **On Windows the upgrade finishes in its own window.** A running `ldm.exe` cannot replace itself, so `ldm system upgrade` stages the new binary, exits, and a separate window swaps it in. That window says `[OK] LDM upgraded`, runs `ldm doctor --skip-project` so you can see the new version is healthy, and then closes after 60 seconds or when you press a key. It used to close the moment the swap succeeded, with `doctor` in a second window that vanished as soon as it finished (LDM-#2327). The window is drawn by the version you upgrade *from*, so this applies from the upgrade after the one that installs the fix.

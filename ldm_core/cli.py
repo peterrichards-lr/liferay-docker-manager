@@ -3318,6 +3318,16 @@ def _offer_install_migration(args):
         offer_migration(args, bool(getattr(args, "non_interactive", False)))
 
 
+def _warn_single_file_build(args):
+    """LDM-#2788: one stderr line per run on a single-file build, saying it is
+    unsupported and stops being published at the end of January 2027."""
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return
+    from ldm_core.diagnostics.install_upgrade import warn_single_file_build
+
+    warn_single_file_build(args)
+
+
 def check_and_display_upgrade_banner():
     # Only run if not completing/testing
 
@@ -4302,6 +4312,7 @@ def main():
 
     manager = LiferayManager(args)
     check_and_display_upgrade_banner()
+    _warn_single_file_build(args)
     _offer_install_migration(args)
 
     _resolve_service_disambiguation(args)
