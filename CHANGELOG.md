@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.28.2-pre.1] - 2026-12-23
+
+### Added
+
+- **`ldm info --json --meta`** (LDM-#2780). Adds the project's meta as a `meta` object, documented as unstable. Credentials, `custom_env` and any key naming a password, secret, token or key are left out. `--meta` without `--json` exits 1.
+- **Projects record where they came from and who last started them** (LDM-#2778, LDM-#2779).
+  - A new project records `created_at`, `created_by`, `created_on`, `created_via` and `created_from` once, on every way of creating one, and never overwrites them.
+  - A successful start records `last_started_at` and `last_started_by`. The old `last_run` field is retired.
+  - When an AI coding agent ran the command, an optional hint records it. It is never used to decide anything.
+  - None of these fields go into a package or the debug bundle.
+
+### Changed
+
+- **Install and upgrade downloads stay inside the install folder** (LDM-#2787). The installers and `ldm upgrade` now download and unpack in `~/liferay/ldm/.staging/` (`%USERPROFILE%\liferay\ldm\.staging\` on Windows), never in `/tmp` or `%TEMP%`, where endpoint protection may quarantine files before they are installed. The new install is still complete before the old one is removed, and the old one is restored on failure.
+- **Single-file downloads are unsupported** (LDM-#2788). The single-file builds (`ldm-linux`, `ldm-macos-*`, `ldm-windows.exe`) print a warning on each run and stop being published at the end of January 2027. Run `ldm upgrade` to move to the installed build (`ldm upgrade --repair` if you are already on the latest version). The install docs and release notes now lead with the installer.
+
+### Fixed
+
+- **Removing a project no longer removes another project whose name starts the same way** (LDM-#2777). `ldm rm demo` removed `demo-staging`'s containers, and with `--delete` its volumes and database, because teardown matched leftovers by name prefix. LDM now decides what belongs to a project from its labels and exact names. An unlabelled volume merely named like the project needs its own answer, default No, and is left in place under `-y`.
+- **`ldm run -q` no longer crashes before the readiness wait** (LDM-#2749).
+- **A payment integration's OAuth application gets the client extension's container address** (LDM-#2745), so Liferay can reach it, instead of the public host, which inside the container resolves to Liferay itself.
+- **SSL projects: redirects go to `https://`** (LDM-#2753). Tomcat now honours the proxy's `X-Forwarded-Proto` header through a managed `context.xml.default`. A file of your own there is never overwritten, and LDM removes its copy when SSL is turned off.
+- **Shared search gets a usable clause limit** (LDM-#2734). Elasticsearch ignored the `processors` and `max_clause_count` settings, so searches by users who are not administrators could fail. The search thread pool is set instead, giving a limit of 8192 at the default heap. An existing `liferay-search-global` is recreated with the new settings, keeping its data, only when no project is running.
+- **`ldm snapshot` of a stopped shared-search project includes the search index** (LDM-#2744). It starts shared search for the snapshot and stops it again, or fails with exit 3 instead of silently leaving the index out.
+
 ## [v2.28.1] - 2026-12-23
 
 Client extensions now follow their zip and routes, LDM leaves your own `portal-ext.properties` settings alone, and a seeded project keeps its OSGi state. Verified on six platforms: macOS with OrbStack and with Colima, Fedora, and Windows with WSL2, PowerShell 7 and PowerShell 5.1. The pre-release entries below give the detail.
