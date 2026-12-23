@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.28.1] - 2026-12-23
+
+Client extensions now follow their zip and routes, LDM leaves your own `portal-ext.properties` settings alone, and a seeded project keeps its OSGi state. Verified on six platforms: macOS with OrbStack and with Colima, Fedora, and Windows with WSL2, PowerShell 7 and PowerShell 5.1. The pre-release entries below give the detail.
+
+### Added
+
+- **`ldm restart --apply [project]`** (LDM-#2731). Regenerates the configuration and recreates the containers, without waiting for readiness.
+- **A client extension's container follows its zip and routes** (LDM-#2743). `ldm deploy <zip>`, `ldm run`, `ldm monitor` and `ldm wait` restart or recreate only the extension that changed, or one that started before Liferay published its routes. Liferay, the database, search and the other extensions are left alone.
+
+### Changed
+
+- **LDM leaves the user section of `portal-ext.properties` alone** (LDM-#2730). Everything below the accelerators' synced-configs marker, or LDM's own user-section marker, is kept byte for byte, and a key set there is never overwritten.
+
+### Fixed
+
+- **Client extensions reach Liferay on an HTTP project** (LDM-#2747). They are pointed at Liferay's container instead of `localhost:8080`.
+- **A seeded project keeps its seed's OSGi state** (LDM-#2764). The state was being discarded on Docker's classic image store, and whenever the local `liferay/dxp:latest` was a different build from the project's tag, adding 4 to 5 minutes to the first start. The restore message no longer claims the OSGi state was restored when it was discarded.
+- **The installers give no PATH advice when `ldm` on PATH already runs the new install.**
+- **A killed or unfinished verification run is reported as a failure** (LDM-#2761), not as a pass.
+
 ## [v2.28.1-pre.3] - 2026-12-22
 
 ### Fixed
