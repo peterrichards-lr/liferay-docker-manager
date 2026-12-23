@@ -128,6 +128,37 @@ Install it yourself instead, if you prefer:
 See [Third-Party Tools](third_party_tools.md) for the full detail, including
 the WSL2 CA-sharing steps.
 
+### How Liferay learns the request was HTTPS
+
+Traefik terminates TLS and forwards plain HTTP to Liferay's port `8080`, adding
+an `X-Forwarded-Proto: https` header. Two things read it on an SSL project:
+
+- **Liferay**, through the `web.server.forwarded.*` and `web.server.protocol`
+  properties LDM writes into `portal-ext.properties`. These cover the URLs
+  Liferay builds itself, such as the sign-in redirect.
+- **Tomcat**, through a `RemoteIpValve` (LDM-#2753). Without it, a redirect
+  built from the request URL itself -- for example opening an object entry's
+  display page by its id -- went to `http://`, which the proxy does not serve.
+
+LDM writes the valve to `files/tomcat/conf/Catalina/localhost/context.xml.default`
+in the project. The Liferay image copies `files/` over `/opt/liferay` at
+start, and Tomcat loads that file for every web application in addition to
+the image's own `ROOT.xml`, which LDM leaves alone. The valve:
+
+- acts only when the header is present, so a client extension or health check
+  calling `http://<project>:8080` directly is unchanged;
+- trusts the header only from private addresses (Tomcat's default
+  `internalProxies`); an SSL project's `8080` is reached only over the Docker
+  network.
+
+The file starts with a `Managed by LDM` comment. While it does, LDM rewrites it
+on each run and removes it, with any directories it left empty, when SSL is
+turned off. Delete that line, or put your own `context.xml.default` there, and
+LDM neither overwrites nor removes it; with SSL on, LDM warns if such a file
+has no `RemoteIpValve`. If your own `ROOT.xml` in `files/` sets
+`override="true"`, Tomcat ignores `context.xml.default` and you need to add
+the valve to that file yourself.
+
 ### Custom hostname without SSL
 
 Rule 3 is a *default*, not a constraint: `--no-ssl`, and a `.ldmp` package
@@ -163,4 +194,4 @@ LDM automates the routing and SSL orchestration for both the main Liferay instan
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-25* | *Last Reviewed: 2026-11-25*
+*Last Updated: 2026-12-23* | *Last Reviewed: 2026-12-23*
