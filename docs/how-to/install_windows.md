@@ -22,8 +22,12 @@ ldm doctor
 
 LDM runs entirely from that folder: nothing is unpacked to `%TEMP%` when it
 starts. Running the installer again upgrades or repairs the install: the new
-version is unpacked next to the old one and swapped in, and the old one is put
-back if anything fails. Close any running `ldm` first. If an older `ldm.exe`
+version is downloaded and unpacked inside the install, in
+`%USERPROFILE%\liferay\ldm\.staging`, then swapped in, and the old one is put
+back if anything fails. Nothing is downloaded to `%TEMP%`, so
+endpoint-protection exclusions for the install folder cover the downloads too;
+`ldm upgrade` stages there as well, and `.staging` is removed when the
+installer finishes. Close any running `ldm` first. If an older `ldm.exe`
 would still run first -- one on the machine `PATH`, which Windows searches
 before the user `PATH` -- the installer warns and shows how to remove it. A copy
 from the earlier instructions below, in `%USERPROFILE%\bin`, is simply no
@@ -167,4 +171,4 @@ backend -- run `wsl --shutdown` afterwards to restore them.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-16* | *Last Reviewed: 2026-12-16*
+*Last Updated: 2026-12-23* | *Last Reviewed: 2026-12-23*
