@@ -2603,6 +2603,102 @@ function Test-LocalDeleteStaysLocal {
     return @{ Ok = $true; Message = "[SUCCESS] '--delete' removed the project directory, and stayed local." }
 }
 
+function Test-TeardownSparesPrefixedProject {
+    # LDM-#2777: parity with verify_teardown_spares_prefixed_project in
+    # verify_e2e_refactor.sh.
+    #
+    # Removing a project must never touch another project whose name merely
+    # starts with the same prefix. Teardown swept leftovers with
+    # 'name=^/<p>-' (containers) and 'name=^<p>-' (volumes), so
+    # 'ldm rm demo --delete' destroyed 'demo-staging's containers AND its
+    # database volume, while the confirmation named only 'demo'.
+    #
+    # No Liferay boot: both projects are created with --no-up, and each gets a
+    # stopped container and volumes carrying exactly the labels LDM stamps.
+    param($LdmCmd, $WorkDir)
+
+    $isoHome = Join-Path $WorkDir "pfx-home"
+    $runDir = Join-Path $WorkDir "pfx-work"
+    $proj = "ldmpfx$TEST_PORT"
+    $sibling = "$proj-staging"
+    $suffixes = @("data", "state", "db-db-data")
+
+    $cleanup = {
+        & docker rm -f $proj $sibling 2>&1 | Out-Null
+        foreach ($s in $suffixes) {
+            & docker volume rm -f "$proj-$s" "$sibling-$s" 2>&1 | Out-Null
+        }
+        foreach ($d in @($isoHome, $runDir)) {
+            if (Test-Path $d) { Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue }
+        }
+    }
+    & $cleanup
+    foreach ($d in @($isoHome, $runDir)) {
+        New-Item -ItemType Directory -Path $d -Force | Out-Null
+    }
+
+    $prevHome = $env:LDM_HOME
+    $env:LDM_HOME = $isoHome
+    $startLocation = Get-Location
+    try {
+        Set-Location $runDir
+        foreach ($name in @($proj, $sibling)) {
+            $out = & $LdmCmd run $name --no-up -y 2>&1 | ConvertTo-LdmText
+            if ($LASTEXITCODE -ne 0) {
+                return @{ Ok = $false; Message = "[ERROR] ERROR: could not create project '$name' (exit ${LASTEXITCODE}).`n   Output was: ${out}" }
+            }
+            foreach ($s in $suffixes) {
+                & docker volume create --label "com.liferay.ldm.project=$name" --label "com.liferay.ldm.managed=true" "$name-$s" 2>&1 | Out-Null
+                if ($LASTEXITCODE -ne 0) {
+                    return @{ Ok = $false; Message = "[ERROR] ERROR: could not create volume $name-$s." }
+                }
+            }
+            & docker create --name $name --label "com.liferay.ldm.project=$name" --label "com.docker.compose.project=$name" alpine:3 true 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                return @{ Ok = $false; Message = "[ERROR] ERROR: could not create container $name." }
+            }
+        }
+
+        $delOut = & $LdmCmd rm $proj --delete -y 2>&1 | ConvertTo-LdmText
+        $delCode = $LASTEXITCODE
+
+        $lost = @()
+        $kept = @()
+        & docker container inspect $sibling 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { $lost += "container $sibling" }
+        & docker container inspect $proj 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) { $kept += "container $proj" }
+        foreach ($s in $suffixes) {
+            & docker volume inspect "$sibling-$s" 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) { $lost += "volume $sibling-$s" }
+            & docker volume inspect "$proj-$s" 2>&1 | Out-Null
+            if ($LASTEXITCODE -eq 0) { $kept += "volume $proj-$s" }
+        }
+
+        & $LdmCmd rm $sibling --delete -y 2>&1 | Out-Null
+
+        if ($delCode -ne 0) {
+            return @{ Ok = $false; Message = "[ERROR] ERROR: 'ldm rm $proj --delete -y' exited ${delCode}.`n   Output was: ${delOut}" }
+        }
+        if ($lost.Count -gt 0) {
+            return @{ Ok = $false; Message = "[ERROR] ERROR: removing '$proj' destroyed another project's resources (LDM-#2777):`n     $($lost -join "`n     ")`n   Output was: ${delOut}" }
+        }
+        if ($kept.Count -gt 0) {
+            return @{ Ok = $false; Message = "[ERROR] ERROR: 'ldm rm $proj --delete' left its own resources behind:`n     $($kept -join "`n     ")`n   Output was: ${delOut}" }
+        }
+    } finally {
+        Set-Location $startLocation
+        if ($null -eq $prevHome) {
+            Remove-Item Env:LDM_HOME -ErrorAction SilentlyContinue
+        } else {
+            $env:LDM_HOME = $prevHome
+        }
+        & $cleanup
+    }
+
+    return @{ Ok = $true; Message = "[SUCCESS] '--delete' removed '$proj' and left '$sibling' untouched (LDM-#2777)." }
+}
+
 function Test-NodeDeleteAnnouncesAndDegrades {
     # LDM-#2080: parity with verify_node_delete_announces_and_degrades in
     # verify_e2e_refactor.sh.
@@ -4117,6 +4213,15 @@ try {
         Write-Verdict $localDel.Message
     } else {
         Write-TrapNote $localDel.Message -Color Red
+        exit 1
+    }
+
+    Start-Check "Verifying --delete spares a project with a longer name (LDM-#2777)"
+    $pfxDel = Test-TeardownSparesPrefixedProject -LdmCmd $LDM_CMD -WorkDir $LDM_WORKSPACE
+    if ($pfxDel.Ok) {
+        Write-Verdict $pfxDel.Message
+    } else {
+        Write-TrapNote $pfxDel.Message -Color Red
         exit 1
     }
 
@@ -5763,6 +5868,41 @@ zf.close()
         Write-Verdict "[SUCCESS] ldm info --json schema verified (LDM-#2525)."
     } catch {
         throw "ldm info --json schema verification failed: $_"
+    }
+
+    # LDM-#2780/#2778/#2779: parity with the .sh. 'info --json --meta' passes
+    # the project's meta through, filtered. This project was created and
+    # started by this run, so it must carry its creation record and its last
+    # start, with timezone-aware timestamps, and none of the secrets the
+    # filter exists to drop.
+    $infoMetaRaw = $null | & $LDM_CMD info . --json --meta 2>$null
+    try {
+        $metaData = ConvertFrom-LdmJson -Raw $infoMetaRaw -Label "info --json --meta"
+        $meta = $metaData.meta
+        if ($null -eq $meta) { throw "info --json --meta has no meta object" }
+        $metaKeys = $meta.PSObject.Properties.Name
+        foreach ($key in @("created_at", "created_via", "created_by", "last_started_at", "last_started_by")) {
+            if ($metaKeys -notcontains $key -or [string]::IsNullOrEmpty([string]$meta.$key)) {
+                throw "$key missing from --meta (properties present: $($metaKeys -join ', '))"
+            }
+        }
+        foreach ($key in @("created_at", "last_started_at")) {
+            # The raw string, not a parsed date: ConvertFrom-Json turns ISO
+            # strings into DateTime on PowerShell 7 and loses the offset.
+            if ($infoMetaRaw -cnotmatch ('"' + $key + '"\s*:\s*"[^"]*T[^"]*(Z|[+-]\d\d:\d\d)"')) {
+                throw "$key has no timezone"
+            }
+        }
+        foreach ($key in @("credentials", "custom_env", "last_run")) {
+            if ($metaKeys -contains $key) { throw "$key must not be in --meta" }
+        }
+        foreach ($key in $metaKeys) {
+            if ($key -match "password|secret|token") { throw "$key leaked into --meta" }
+        }
+        if ($infoKeys -contains "meta") { throw "plain --json must not carry meta" }
+        Write-Verdict "[SUCCESS] ldm info --json --meta carries the creation and last-start record, and no secrets (LDM-#2780/#2778/#2779)."
+    } catch {
+        throw "ldm info --json --meta verification failed: $_"
     }
 
     # LDM-#2525: 'doctor --json' run where no project is in scope, with stdin
