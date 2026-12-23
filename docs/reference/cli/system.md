@@ -126,10 +126,23 @@ ldm info [project] --credentials  # Print the default admin credentials block
 ldm info [project] --credentials --credential-type database  # Print the database credentials
 ldm info [project] --credentials --password-only  # Print ONLY the raw password string (useful for CI scripts: `export PASS=$(ldm info --credentials --password-only)`)
 ldm info [project] --json  # A stable JSON object: status, local URL, share and extension URLs
+ldm info [project] --json --meta  # The same, plus the project's raw metadata under "meta", secrets omitted
 ```
 
 `--json` carries no credentials; the schema is in
 [Machine-Readable Output](../json_output.md#ldm-info-json).
+
+`--meta` ![Added in v2.28.2](https://img.shields.io/badge/Added%20in-v2.28.2-blue)
+adds a `meta` object to the `--json` output: every metadata key, with
+credentials, `custom_env` and any key naming a password, secret, token or key
+left out. Its keys are LDM's internal storage and may change between versions;
+see [`--meta`](../json_output.md#-meta-the-projects-raw-metadata). It needs
+`--json`, and is ignored with `--credentials`.
+
+The metadata records who created the project and when (`created_at`,
+`created_by`, `created_via`, `created_from`, ...), and who last started it
+(`last_started_at`, `last_started_by`). Both are listed in
+[Project provenance fields](../json_output.md#project-provenance-fields).
 
 The output includes an **`ID:`** row -- the project's internal UUID (LDM-#1393).
 LDM identifies projects by this, not by their name: the name is yours to choose
@@ -739,6 +752,7 @@ ldm tray --uninstall-autostart  # Remove launch-on-login autostart
 - **`--global`**: Apply setting globally.
 - **`--help`**: Display CLI help menu.
 - **`--json`** (`info`, `system doctor`, `share status`, `status`, `list`): Print a stable JSON object instead of formatted output. Schemas: [Machine-Readable Output](../json_output.md). ![Added in v2.27.0](https://img.shields.io/badge/Added%20in-v2.27.0-blue)
+- **`--meta`** (`info`, with `--json`): Add the project's raw metadata, secrets omitted, as a `meta` object. Not part of the stable schema. ![Added in v2.28.2](https://img.shields.io/badge/Added%20in-v2.28.2-blue)
 - **`--index`** / **`-i`**: Select project by 1-based index from list. ![Added in v2.15.22](https://img.shields.io/badge/Added%20in-v2.15.22-blue)
 - **`--leave-running`**: Leave workspace containers running after operation.
 - **`--list`**: List items or URLs.
@@ -924,4 +938,4 @@ ldm target migrate win-wsl node-a
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-17* | *Last Reviewed: 2026-12-17*
+*Last Updated: 2026-12-23* | *Last Reviewed: 2026-12-23*

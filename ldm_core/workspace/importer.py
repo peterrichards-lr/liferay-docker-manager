@@ -762,7 +762,7 @@ def mark_imported_package(
 
 
 def _hydrate_ldm_package_to_project(
-    self, project_path, project_name, manifest, temp_extract_dir
+    self, project_path, project_name, manifest, temp_extract_dir, created_from=None
 ):
     from ldm_core.utils import UI, resolve_meta_file_path
 
@@ -824,7 +824,6 @@ def _hydrate_ldm_package_to_project(
             ),
             "ssl": final_ssl,
             "host_name": final_host_name,
-            "last_run": datetime.now().isoformat(),
             "package_includes_database": str(
                 manifest.get("includes_database", "false")
             ).lower(),
@@ -832,6 +831,20 @@ def _hydrate_ldm_package_to_project(
     )
     apply_package_container_hostname(manifest, project_meta)
     apply_package_kind(manifest, project_meta)
+    # LDM-#2779: `last_run` is retired in favour of `last_started_at`.
+    project_meta.pop("last_run", None)
+    # LDM-#2778: once, for a project this import creates. A replaced project
+    # was created earlier and keeps its own record.
+    if is_new_project:
+        from ldm_core.provenance import created_via, package_origin, stamp_creation
+
+        stamp_creation(
+            project_meta,
+            self.manager,
+            via=created_via(self.manager, "import"),
+            created_from=created_from
+            or package_origin(manifest.get("github_repository") or project_name),
+        )
     # LDM-#2275: `quickstart --replace` (or a confirmed prompt) over an
     # existing project. #2163's reason not to back-fill -- the data on disk is
     # isolated -- does not hold here: the restore below resets the project,
@@ -971,8 +984,17 @@ def _import_ldm_package(
             )
             # LDM-#2444: after the tag is settled, before the project exists.
             check_package_portal_patches(self.manager, manifest)
+            from ldm_core.provenance import package_origin, release_tag_from_asset
+
             _hydrate_ldm_package_to_project(
-                self, project_path, project_name, manifest, temp_extract_dir
+                self,
+                project_path,
+                project_name,
+                manifest,
+                temp_extract_dir,
+                created_from=package_origin(
+                    f"{owner}/{repo}", release_tag_from_asset(ldmp_asset)
+                ),
             )
 
             if not should_no_run and manifest.get("includes_database") in [

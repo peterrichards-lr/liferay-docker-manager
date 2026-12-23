@@ -94,8 +94,8 @@ Fully wipe and re-initialize a project from its seed.
 \fBcache\fR (alias: \fBclear-cache\fR, \fBclear-tags\fR)
 Clear the local Docker Hub tag cache.
 .TP
-\fBinfo\fR [\fIPROJECT\fR] [\fB\-\-json\fR]
-Display formatted project metadata. \fB\-\-json\fR prints a stable JSON object with the project's local and public URLs instead.
+\fBinfo\fR [\fIPROJECT\fR] [\fB\-\-json\fR [\fB\-\-meta\fR]]
+Display formatted project metadata. \fB\-\-json\fR prints a stable JSON object with the project's local and public URLs instead. \fB\-\-meta\fR adds the project's raw metadata to it as a \fImeta\fR object, with credentials and any key naming a password, secret, token or key left out; its keys may change between versions.
 .TP
 \fBtray\fR [\fB\-\-autostart\fR|\fB\-\-uninstall\-autostart\fR]
 Launch the cross-platform System Tray GUI menu bar application. Use \fB\-\-autostart\fR to configure launch-on-login. This is a top-level command; there is no \fBldm system tray\fR.
@@ -447,4 +447,4 @@ Start with The First 5 Minutes:
 .nf
 https://peterrichards-lr.github.io/liferay-docker-manager/tutorials/first_5_minutes/
 .fi
-.\" Last Updated: 2026-12-18 | Last Reviewed: 2026-12-18
+.\" Last Updated: 2026-12-23 | Last Reviewed: 2026-12-23

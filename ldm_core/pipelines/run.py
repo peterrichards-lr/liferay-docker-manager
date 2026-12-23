@@ -689,6 +689,11 @@ class ProjectInitializationStage(PipelineStage):
 
             project_meta["ldm_version"] = VERSION
             project_meta[FIRST_BOOT_PENDING] = "true"
+            # LDM-#2778: who created it and when, under the same gate and for
+            # the same reason -- never back-filled into an existing project.
+            from ldm_core.provenance import created_via, stamp_creation
+
+            stamp_creation(project_meta, manager, via=created_via(manager, "run"))
 
             UI.print_banner()
             if getattr(manager.args, "vanilla", False):
@@ -2030,10 +2035,25 @@ class EnvironmentSetupStage(PipelineStage):
             # only contributes keys nobody has set.
             seed_meta = manager.read_meta(paths["root"]) or {}
             project_meta = context.get("project_meta")
+            # LDM-#2778: a seed is a snapshot of someone else's project. Its
+            # creator and last start are not this project's.
+            from ldm_core.provenance import (
+                CREATED_FROM,
+                PROVENANCE_KEYS,
+                seed_origin,
+            )
+
             for _k, _v in seed_meta.items():
+                if _k in PROVENANCE_KEYS:
+                    continue
                 project_meta.setdefault(_k, _v)
             project_meta["seeded"] = "true"
             project_meta["seed_version"] = str(SEED_VERSION)
+            # Which seed this project came from (the question #2775 needed
+            # answered). Set only when nothing earlier recorded an origin.
+            project_meta.setdefault(
+                CREATED_FROM, seed_origin(tag, db_type, SEED_VERSION)
+            )
             manager.write_meta(paths["root"], project_meta)
             # LDM-#1509: this rebinds a LOCAL name. Without putting it back,
             # context["project_meta"] still holds the pre-seed dict, and the
@@ -3673,6 +3693,9 @@ class ExecutionStage(PipelineStage):
             _verify_container_hostname(manager, context, project_meta)
 
             if follow:
+                # LDM-#2779: the stack is up; following its logs is not part
+                # of starting it, and only ends when the user interrupts.
+                _record_successful_start(manager, paths, project_meta)
                 context.set("logs_attached", True)
                 # DELIBERATELY UNBOUNDED (LDM-#2072). `logs -f` follows until
                 # the user interrupts it; that is its whole purpose. A bound
@@ -3730,6 +3753,9 @@ class ExecutionStage(PipelineStage):
                 # only on a run that actually succeeded -- a tip about saving
                 # memory is not what someone whose boot just timed out needs.
                 if ready:
+                    # LDM-#2779: only now -- a boot that never became ready
+                    # is not "last started", it is the failure below.
+                    _record_successful_start(manager, paths, project_meta)
                     _restart_extensions_whose_routes_changed(
                         manager, context, paths, compose_base
                     )
@@ -3778,6 +3804,11 @@ class ExecutionStage(PipelineStage):
 
         no_wait = getattr(manager.args, "no_wait", False)
         if no_wait:
+            # LDM-#2779: --no-wait asked only for the stack to be brought up,
+            # and it was. Gated as the bring-up is: nothing starts under
+            # `no_up` or a dry run.
+            if not no_up and not getattr(manager, "dry_run", False):
+                _record_successful_start(manager, paths, project_meta)
             if str(project_meta.get("share", "false")).lower() == "true":
                 share_subdomain = project_meta.get(
                     "share_subdomain"
@@ -3810,6 +3841,13 @@ class ExecutionStage(PipelineStage):
             announce_creation(manager, context, db_mode, started=not no_up)
 
         return None
+
+
+def _record_successful_start(manager, paths, project_meta) -> None:
+    """LDM-#2779: who last started the project, and when."""
+    from ldm_core.provenance import record_last_started
+
+    record_last_started(manager, paths["root"], project_meta)
 
 
 def create_run_pipeline() -> Pipeline:

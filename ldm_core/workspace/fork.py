@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -23,6 +24,21 @@ def _drop_source_search_env(target_meta, source):
         )
         for key in sorted(removed):
             UI.detail(f"  - {key}")
+
+
+def _restamp_provenance(manager, target_meta, source, snapshot_dir):
+    """LDM-#2778: who created and last started the SOURCE is not true of the
+    fork. The fork is a new project, created now, from that source."""
+    from ldm_core.provenance import created_via, stamp_creation, strip_provenance
+
+    strip_provenance(target_meta)
+    target_meta.pop("last_run", None)
+    stamp_creation(
+        target_meta,
+        manager,
+        via=created_via(manager, "fork"),
+        created_from=f"fork:{source}@{Path(snapshot_dir).name}",
+    )
 
 
 def cmd_fork(self, source, target, snapshot=None):
@@ -104,6 +120,7 @@ def cmd_fork(self, source, target, snapshot=None):
     target_meta.pop("uuid", None)
 
     _drop_source_search_env(target_meta, source)
+    _restamp_provenance(self.manager, target_meta, source, snapshot_dir)
 
     # Mutate target metadata fields
     sanitized_target = sanitize_id(target)

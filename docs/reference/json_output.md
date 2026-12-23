@@ -66,6 +66,97 @@ ldm info my-project --json
 Credentials are deliberately not included. `ldm info --credentials` is the
 explicit way to ask for them, and `--json` is ignored when it is given.
 
+### `--meta`: the project's raw metadata
+
+![Added in v2.28.2](https://img.shields.io/badge/Added%20in-v2.28.2-blue)
+
+```bash
+ldm info my-project --json --meta
+```
+
+With `--meta`, the object gains a `meta` object holding every key in the
+project's metadata, filtered. Without it, the output is exactly as above.
+
+```json
+{
+  "schema_version": 1,
+  "project": "my-project",
+  "...": "...",
+  "meta": {
+    "tag": "2026.q1.7-lts",
+    "port": "8080",
+    "ssl": "false",
+    "created_at": "2026-12-23T09:15:00+00:00",
+    "created_by": "example-user",
+    "created_via": "init",
+    "last_started_at": "2026-12-23T10:30:00+00:00",
+    "extensions": [{"id": "my-service", "is_service": true}]
+  }
+}
+```
+
+> [!WARNING]
+> **`meta` is not part of the stable contract.** It is LDM's internal storage,
+> passed through: keys are renamed and retired between versions, and values
+> are loosely typed -- `"true"` as a string, ports as strings. The promise at
+> the top of this page applies to the top-level fields only. If you depend on
+> a `meta` key, ask for it to be promoted to a stable top-level field.
+
+What is left out, key and all, including inside nested objects:
+
+- `credentials` and `custom_env`. Credentials come only from
+  `ldm info --credentials`, and environment variables can hold tokens.
+- Any key whose name contains `password`, `secret`, `token` or `key`, in any
+  case. One narrow exception: a client extension's `port_<id>` or
+  `scale_<id>` is kept while its value is a plain number, so an extension
+  named, say, `keycloak` keeps its port.
+
+Values are passed through as stored, except `extensions`, which is decoded
+when it is stored as a JSON string.
+
+The personal fields -- who created or last started the project, and on which
+machine -- are included. `--meta` is an explicit request, and anyone who can
+run it can already read the metadata file. They are kept out of what leaves
+the machine without being asked for: packages, and the `ldm doctor --bundle`
+debug bundle. See [Project provenance](#project-provenance-fields).
+
+`--meta` needs `--json`: on its own it exits with code `1`, since plain
+`ldm info` already lists every metadata key. With `--credentials` it is
+ignored, as `--json` is.
+
+### Project provenance fields
+
+![Added in v2.28.2](https://img.shields.io/badge/Added%20in-v2.28.2-blue)
+
+These metadata keys record who created a project and who last started it.
+They appear in plain `ldm info` and under `--meta`. Timestamps are ISO 8601
+with a UTC offset.
+
+| Key | Written | Meaning |
+|---|---|---|
+| `created_at` | Once, at creation | When the project was created. |
+| `created_by` | Once | The OS user who created it. Under `sudo`, the real user (`SUDO_USER`), not `root`. |
+| `created_on` | Once | The machine's hostname. |
+| `created_via` | Once | The command that created it: `init`, `run`, `import`, `quickstart`, `fork`, ... |
+| `created_from` | Once, when there is an origin | A package (`package:<name>@<version>`), a seed (`seed:<tag>/<db>@<seed version>`), a fork (`fork:<source>@<snapshot>`) or a workspace (`workspace:<name>`). Absent for a blank project. |
+| `created_interactive` | Once | `"true"` when stdin and stdout were a terminal and `-y` was not given. |
+| `last_started_at` | After every successful start | When `ldm run` or `ldm start` last brought the project up. Not written by a start that failed or never became ready. |
+| `last_started_by` | After every successful start | The OS user who started it. |
+| `last_started_interactive` | After every successful start | As `created_interactive`, for that start. |
+
+A project created before v2.28.2 has no `created_*` keys, and none are filled
+in later: the next person to run it is not its creator. `last_run`, which only
+`ldm import` ever wrote, is retired: it is no longer written, and is removed on
+the project's next successful start.
+
+**Agent hint.** `created_by_agent`, `created_agent_session`,
+`last_started_by_agent` and `last_started_agent_session` name the coding agent,
+and its session ID, when LDM ran inside one. They are best effort and for
+diagnosis only: LDM reads them from a fixed list of named environment
+variables (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `AI_AGENT`,
+`CLAUDE_CODE_SESSION_ID`), never from a prefix match, and nothing in LDM acts
+on them. They are absent when no marker is set.
+
 ## `ldm system doctor --json`
 
 Every health check, with its result and the fix hints. ![Added in v2.27.0](https://img.shields.io/badge/Added%20in-v2.27.0-blue)
@@ -172,4 +263,4 @@ return it, and when, is listed in [Exit Codes](exit_codes.md#code-6-a-privileged
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-02* | *Last Reviewed: 2026-12-02*
+*Last Updated: 2026-12-23* | *Last Reviewed: 2026-12-23*

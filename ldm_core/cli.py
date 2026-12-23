@@ -1720,6 +1720,17 @@ def get_parser():  # noqa: PLR0915
         action="store_true",
         help="Emit a stable, machine-readable JSON object (URLs, status, share) instead of the formatted view",
     )
+    # LDM-#2780: on this parser only, never a shared parent (parents= shares
+    # the action objects between every child parser).
+    info.add_argument(
+        "--meta",
+        action="store_true",
+        help=(
+            "With --json, add a 'meta' object holding the project's raw "
+            "metadata, secrets omitted. Its keys are internal and may change "
+            "between versions"
+        ),
+    )
     reset = subparsers.add_parser("reset", parents=[base_sub_parent])
     reset.add_argument("project", nargs="?")
     reset.add_argument(
@@ -3770,6 +3781,7 @@ def _build_command_map(args, manager):
             credential_type=getattr(args, "credential_type", "admin"),
             password_only=getattr(args, "password_only", False),
             as_json=getattr(args, "json", False),
+            include_meta=getattr(args, "meta", False),
         ),
         ("reset", None): lambda: manager.runtime.cmd_reset(
             getattr(args, "project", None), getattr(args, "target", "state")
