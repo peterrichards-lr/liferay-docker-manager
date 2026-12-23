@@ -476,9 +476,23 @@ class ProjectSetupStage(PipelineStage):
                 ),
                 "ssl": final_ssl,
                 "host_name": final_host_name,
-                "last_run": datetime.now().isoformat(),
             }
         )
+        # LDM-#2779: `last_run` is retired. It was written here and nowhere
+        # else, never updated by a run, and `last_started_at` replaces it.
+        project_meta.pop("last_run", None)
+        # LDM-#2778: a project this import creates records where it came
+        # from. An overwritten one keeps its own record: it was created
+        # earlier, by someone else.
+        if not had_meta:
+            from ldm_core.provenance import created_via, stamp_creation
+
+            stamp_creation(
+                project_meta,
+                manager,
+                via=created_via(manager, "import"),
+                created_from=self._created_from(context, manifest, is_ldmp),
+            )
         if is_ldmp:
             from ldm_core.workspace.importer import apply_package_container_hostname
 
@@ -515,6 +529,20 @@ class ProjectSetupStage(PipelineStage):
             )
 
         manager.write_meta(project_path, project_meta)
+
+    @staticmethod
+    def _created_from(context, manifest: dict, is_ldmp) -> str | None:
+        """`created_from` for an import (LDM-#2778): the package's name and
+        version, or the workspace it was imported from. Only the source's
+        name is recorded, never its full local path."""
+        source = context.get("source_resolved")
+        source_name = getattr(source, "name", None)
+        if is_ldmp:
+            from ldm_core.provenance import package_origin
+
+            name = manifest.get("github_repository") or source_name or "unknown"
+            return package_origin(name, manifest.get("timestamp"))
+        return f"workspace:{source_name}" if source_name else None
 
     @staticmethod
     def _carry_compatibility_claim(manifest: dict, project_meta: dict) -> None:

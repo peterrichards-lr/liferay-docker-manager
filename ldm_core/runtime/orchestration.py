@@ -434,6 +434,8 @@ class OrchestrationService(BaseHandler):
                 failures.append(root.name)
                 continue
 
+            from ldm_core.provenance import record_last_started
+
             with ProjectLock(root):
                 if clean_state:
                     # LDM-#2564: the folder AND the live volume, by its real
@@ -462,6 +464,7 @@ class OrchestrationService(BaseHandler):
                         service=service,
                         capture=capture,
                     ):
+                        record_last_started(self.manager, root)
                         continue
                     cmd = [
                         *compose_base,
@@ -514,6 +517,8 @@ class OrchestrationService(BaseHandler):
                     # that check can `UI.die` with exit 3, and announcing
                     # success first would be a lie on the way out.
                     UI.success(f"Project '{root.name}' started.")
+                    # LDM-#2779: after the MAC check, for the reason above.
+                    record_last_started(self.manager, root)
         # Mirrors cmd_stop: `_report_batch_failures` exits non-zero when any
         # project failed, so reaching here means every target started.
         self._report_batch_failures(failures, "start")

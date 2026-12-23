@@ -14,6 +14,7 @@ class DiagnosticsService(BaseHandler):
         credential_type="admin",
         password_only=False,
         as_json=False,
+        include_meta=False,
     ):
         """Displays project metadata information."""
         from ldm_core.diagnostics.info import run_info
@@ -25,6 +26,7 @@ class DiagnosticsService(BaseHandler):
             credential_type,
             password_only,
             as_json=as_json,
+            include_meta=include_meta,
         )
 
     def cmd_status(

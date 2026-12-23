@@ -3967,9 +3967,16 @@ def _generate_debug_bundle(self, results, project_paths):
             p_name = p_path.name
             meta_file = p_path / ".liferay-docker.meta"
             if meta_file.exists():
+                # LDM-#2778/#2779: who created or last started the project,
+                # on which machine and in which agent session, is not needed
+                # to diagnose it, and this bundle is made to be shared.
+                from ldm_core.provenance import strip_personal_from_meta_text
+
                 z.writestr(
                     f"projects/{p_name}/meta.txt",
-                    redact_json_text(meta_file.read_text()),
+                    strip_personal_from_meta_text(
+                        redact_json_text(meta_file.read_text())
+                    ),
                 )
 
             compose_file = p_path / "docker-compose.yml"

@@ -2308,6 +2308,19 @@ def child_process_environment():
     return env
 
 
+def get_real_username():
+    """The OS username of the person running LDM, even under sudo.
+
+    `SUDO_USER`, then `USER`, then `getpass.getuser()`. Shared by
+    `get_actual_home` and the project provenance fields (LDM-#2778), so a
+    project created under `sudo` records the real user, not `root`, and finds
+    the same home that user's state lives in.
+    """
+    import getpass
+
+    return os.environ.get("SUDO_USER") or os.environ.get("USER") or getpass.getuser()
+
+
 def get_actual_home():
     """Returns the home directory of the real user, even when running with sudo.
 
@@ -2326,15 +2339,11 @@ def get_actual_home():
     and anyone wanting a non-default state directory need the same primitive,
     and a test-only switch would rot.
     """
-    import getpass
-
     override = os.environ.get("LDM_HOME", "").strip()
     if override:
         return Path(override).expanduser()
 
-    real_user = (
-        os.environ.get("SUDO_USER") or os.environ.get("USER") or getpass.getuser()
-    )
+    real_user = get_real_username()
     if platform.system().lower() == "darwin" and real_user:
         home = Path(f"/Users/{real_user}")
         if home.exists():

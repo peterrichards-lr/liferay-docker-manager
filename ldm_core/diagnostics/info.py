@@ -158,12 +158,78 @@ def build_info_payload(handler, root, meta):
     }
 
 
-def _print_info_json(handler, root, meta):
+# LDM-#2780: what `ldm info --json --meta` never prints. Credentials come only
+# from `ldm info --credentials`; `custom_env` holds environment variables,
+# which routinely hold tokens.
+META_JSON_OMITTED_KEYS = frozenset({"credentials", "custom_env"})
+# Any key containing one of these, case-insensitive, is omitted.
+META_JSON_SECRET_WORDS = ("password", "secret", "token", "key")
+# The one exception, and it is deliberately narrow. LDM names a client
+# extension's port and scale after the extension (`port_<id>`, `scale_<id>`),
+# so an extension called `keycloak` or `api-key-service` would lose its port
+# to the word rule. A key with one of these prefixes is kept only while its
+# value is a plain number, which a credential is not.
+_META_JSON_NUMERIC_PREFIXES = ("port_", "scale_")
+
+
+def _is_secret_meta_key(key, value) -> bool:
+    name = str(key).lower()
+    if not any(word in name for word in META_JSON_SECRET_WORDS):
+        return False
+    numeric = isinstance(value, int) and not isinstance(value, bool)
+    numeric = numeric or (isinstance(value, str) and value.isdigit())
+    return not (name.startswith(_META_JSON_NUMERIC_PREFIXES) and numeric)
+
+
+def _filter_meta_value(value):
+    if isinstance(value, dict):
+        return {
+            k: _filter_meta_value(v)
+            for k, v in value.items()
+            if not _is_secret_meta_key(k, v)
+        }
+    if isinstance(value, list):
+        return [_filter_meta_value(v) for v in value]
+    return value
+
+
+def filter_meta_for_json(meta) -> dict:
+    """The project's meta as `ldm info --json --meta` prints it (LDM-#2780).
+
+    The one filter for that output. Stricter than the formatted view, which
+    prints every key and only blanks a value: JSON is piped, logged and handed
+    to agents, so a secret is omitted entirely, key and all, here and in any
+    object nested inside a value. Everything else passes through as stored --
+    no coercion of `"true"` or ports -- except `extensions`, decoded when it
+    is stored as a JSON string so a consumer does not have to decode twice.
+
+    Personal fields (`created_by`, `created_on`, `last_started_by`...) are
+    included: `--meta` is an explicit request from someone who can already
+    read the meta file. They are kept out of packages and shared diagnostics.
+    """
+    out = {}
+    for key, value in (meta or {}).items():
+        if key in META_JSON_OMITTED_KEYS or _is_secret_meta_key(key, value):
+            continue
+        if key == "extensions" and isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                pass
+        out[key] = _filter_meta_value(value)
+    return out
+
+
+def _print_info_json(handler, root, meta, include_meta=False):
     """Print the object. A module-level function on purpose: run_info imports
     `json` locally further down, which makes the name local to all of it."""
     # Anything a helper prints on the way must not corrupt the JSON.
     with contextlib.redirect_stdout(sys.stderr):
         payload = build_info_payload(handler, root, meta)
+    if include_meta:
+        # LDM-#2780: opt-in, and in its own object. Meta keys are LDM's
+        # internal storage and get renamed; the top level is a stable schema.
+        payload["meta"] = filter_meta_for_json(meta)
     print(json.dumps(payload, indent=2))
 
 
@@ -174,8 +240,19 @@ def run_info(  # noqa: C901, PLR0912, PLR0915
     credential_type="admin",
     password_only=False,
     as_json=False,
+    include_meta=False,
 ):
     """Displays user-friendly project metadata."""
+    if include_meta and not as_json and not credentials_only:
+        # LDM-#2780: the formatted view already shows every key, so `--meta`
+        # alone can only be a mistake -- said, not silently ignored.
+        UI.die(
+            "--meta only applies to --json output.",
+            tip="Use 'ldm info --json --meta', or plain 'ldm info', which "
+            "already lists every metadata key.",
+            exit_code=1,
+        )
+        return
     if as_json and not credentials_only:
         # A project picker or a notice must not land in the JSON on stdout.
         with contextlib.redirect_stdout(sys.stderr):
@@ -196,7 +273,7 @@ def run_info(  # noqa: C901, PLR0912, PLR0915
         return
 
     if as_json and not credentials_only:
-        _print_info_json(handler, root, meta)
+        _print_info_json(handler, root, meta, include_meta=include_meta)
         return
 
     if credentials_only:
