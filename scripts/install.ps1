@@ -8,8 +8,9 @@
     release's checksums.txt, unpacks it into %USERPROFILE%\liferay\ldm (an
     existing %USERPROFILE%\Liferay is reused, never renamed) and puts that
     folder first on your user PATH. Running it again upgrades or repairs the
-    install in place: the new folder is staged next to the old one and swapped
-    in, and the old one is put back if anything fails.
+    install in place: the new folder is staged inside the install, in
+    .staging, and swapped in, and the old one is put back if anything fails.
+    Nothing is downloaded to %TEMP% (LDM-#2787).
 
       irm https://github.com/peterrichards-lr/liferay-docker-manager/releases/latest/download/install.ps1 | iex
 
@@ -160,8 +161,10 @@ $ExePath = Join-Path $Prefix 'ldm.exe'
 if ((Test-Path -LiteralPath $Prefix) -and -not (Test-Path -LiteralPath $Prefix -PathType Container)) {
     Stop-Install "$Prefix exists and is not a folder."
 }
+# Its .staging folder does not count: an interrupted install, or `ldm upgrade`
+# migrating a single-file install, leaves a prefix holding only that.
 if (Test-Path -LiteralPath $Prefix -PathType Container) {
-    $Existing = @(Get-ChildItem -LiteralPath $Prefix -Force)
+    $Existing = @(Get-ChildItem -LiteralPath $Prefix -Force | Where-Object { $_.Name -cne '.staging' })
     if ($Existing.Count -gt 0 -and -not (Test-Path -LiteralPath $ExePath) -and -not (Test-Path -LiteralPath (Join-Path $Prefix 'BUILD.json'))) {
         Stop-Install "$Prefix is not empty and does not look like an LDM install. Choose another -Prefix, or move its contents away."
     }
@@ -264,17 +267,39 @@ function Get-ChecksumEntry {
 }
 
 # --- Stage -------------------------------------------------------------------
+#
+# LDM-#2787: every download and the unpacked tree are staged in
+# $Prefix\.staging, never in %TEMP%, where endpoint protection may quarantine
+# them, and never beside the install. A fresh install creates $Prefix first so
+# that it has somewhere to stage.
 
-if (-not (Test-Path -LiteralPath $Parent)) {
-    New-Item -ItemType Directory -Force -Path $Parent | Out-Null
-}
-$Stage = Join-Path $Parent ('.ldm-install.' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-New-Item -ItemType Directory -Path $Stage | Out-Null
-$Backup = Join-Path $Stage 'previous'
+$StagingRoot = Join-Path $Prefix '.staging'
+$CreatedPrefix = $false
+$Stage = ''
+$Hold = ''
+$Backup = ''
+$KeepBackup = $false
 $Swapping = $false
 $Succeeded = $false
 
 try {
+    if (-not (Test-Path -LiteralPath $Prefix)) {
+        New-Item -ItemType Directory -Force -Path $Prefix | Out-Null
+        $CreatedPrefix = $true
+    }
+    if (-not (Test-Path -LiteralPath $StagingRoot)) {
+        New-Item -ItemType Directory -Force -Path $StagingRoot | Out-Null
+    }
+    # An interrupted run may have left its folder behind; it must not get in
+    # the way. Only installer runs (install.*) are cleared: `ldm upgrade` keeps
+    # the installer that is running now in an upgrade-* folder beside them.
+    foreach ($Old in @(Get-ChildItem -LiteralPath $StagingRoot -Force | Where-Object { $_.Name -clike 'install.*' })) {
+        Remove-Item -LiteralPath $Old.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $StageName = 'install.' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
+    $Stage = Join-Path $StagingRoot $StageName
+    New-Item -ItemType Directory -Path $Stage | Out-Null
+
     New-Item -ItemType Directory -Path (Join-Path $Stage 'download') | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $Stage 'unpack') | Out-Null
 
@@ -351,37 +376,71 @@ try {
     }
 
     # --- Swap ----------------------------------------------------------------
+    #
+    # The new tree is staged INSIDE the folder it replaces, so it cannot simply
+    # be renamed over it. Two renames, as before .staging moved inside
+    # (LDM-#2787):
+    #   1. $Prefix -- with .staging, and the new tree in it -- is renamed to
+    #      $Parent\.ldm-previous.*\ldm;
+    #   2. the new tree is renamed out of there to $Prefix.
+    # Only then is the previous install deleted, and this run's staging folder
+    # with it, so the new install starts without a .staging folder. The new
+    # tree is complete before step 1, and a failure after it puts the previous
+    # install back. Windows cannot rename a folder a running program has open,
+    # so step 1 fails, and nothing changes, while any ldm.exe is running -- as
+    # it did when the stage was beside the install. Renaming the folder aside,
+    # rather than moving its contents one by one, keeps the window without an
+    # ldm.exe to the instant between the two renames. The download is deleted
+    # first: only the unpacked tree, which becomes the install, ever leaves
+    # .staging, and only by a rename.
 
+    Remove-Item -LiteralPath (Join-Path $Stage 'download') -Recurse -Force -ErrorAction SilentlyContinue
+    $Hold = Join-Path $Parent ('.ldm-previous.' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $Hold | Out-Null
+    $Backup = Join-Path $Hold 'ldm'
     $Swapping = $true
-    if (Test-Path -LiteralPath $Prefix) {
-        try {
-            Move-Item -LiteralPath $Prefix -Destination $Backup
-        } catch {
-            Stop-Install "Could not move the current install aside. Close every running ldm and try again. ($($_.Exception.Message))"
-        }
+    try {
+        Move-Item -LiteralPath $Prefix -Destination $Backup
+    } catch {
+        Stop-Install "Could not move the current install aside. Close every running ldm and try again. ($($_.Exception.Message))"
     }
     if ($env:LDM_INSTALL_TEST_FAIL_SWAP -eq '1') {
         Stop-Install 'Simulated failure during the swap (LDM_INSTALL_TEST_FAIL_SWAP).'
     }
+    $Moved = Join-Path (Join-Path (Join-Path (Join-Path $Backup '.staging') $StageName) 'unpack') 'ldm'
     try {
-        Move-Item -LiteralPath $New -Destination $Prefix
+        Move-Item -LiteralPath $Moved -Destination $Prefix
     } catch {
         Stop-Install "Could not move the new install into place. ($($_.Exception.Message))"
     }
     $Swapping = $false
     $Succeeded = $true
 } finally {
-    if ($Swapping -and (Test-Path -LiteralPath $Backup)) {
+    if ($Swapping -and $Backup -and (Test-Path -LiteralPath $Backup)) {
         if (Test-Path -LiteralPath $Prefix) { Remove-Item -LiteralPath $Prefix -Recurse -Force -ErrorAction SilentlyContinue }
         try {
             Move-Item -LiteralPath $Backup -Destination $Prefix
-            Write-Host "The previous install at $Prefix was restored."
+            if (-not $CreatedPrefix) { Write-Host "The previous install at $Prefix was restored." }
         } catch {
             Write-Host "ERROR: could not restore the previous install; it is at $Backup" -ForegroundColor Red
+            $KeepBackup = $true
         }
     }
-    if (-not ($Swapping -and (Test-Path -LiteralPath $Backup))) {
-        Remove-Item -LiteralPath $Stage -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not $KeepBackup) {
+        # After a swap this holds the previous install; otherwise it is empty.
+        if ($Hold -and (Test-Path -LiteralPath $Hold)) {
+            Remove-Item -LiteralPath $Hold -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if ($Stage -and (Test-Path -LiteralPath $Stage)) {
+            Remove-Item -LiteralPath $Stage -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        # Only when empty: an `ldm upgrade` folder may still be in there.
+        if ((Test-Path -LiteralPath $StagingRoot) -and @(Get-ChildItem -LiteralPath $StagingRoot -Force).Count -eq 0) {
+            Remove-Item -LiteralPath $StagingRoot -Force -ErrorAction SilentlyContinue
+        }
+        if ($CreatedPrefix -and (Test-Path -LiteralPath $Prefix) -and @(Get-ChildItem -LiteralPath $Prefix -Force).Count -eq 0) {
+            Remove-Item -LiteralPath $Prefix -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 

@@ -379,6 +379,56 @@ class TestInstallSh(_InstallerTestBase):
         self.assertTrue((prefix / "only-in-v1").is_file())
         self.assertEqual(sorted(os.listdir(prefix.parent)), ["ldm"])
 
+    # --- staging inside the install (LDM-#2787) ----------------------------
+
+    def test_a_prefix_holding_only_an_interrupted_stage_is_installed_into(self):
+        # A fresh install killed mid-download leaves only <prefix>/.staging.
+        prefix = self.home / "liferay" / "ldm"
+        stale = prefix / ".staging" / "install.killed"
+        stale.mkdir(parents=True)
+        (stale / LINUX_ASSET).write_text("half a download")
+        archive = self.asset()
+        self.checksums_for(archive)
+        self.assert_ok(self.install(archive))
+        self.assertEqual(self.build_version(prefix), "2.28.0")
+        self.assertFalse((prefix / ".staging").exists())
+        self.assertEqual(sorted(os.listdir(prefix.parent)), ["ldm"])
+
+    def test_a_failed_install_clears_a_stale_stage_and_leaves_none(self):
+        prefix = self._install_v1()
+        (prefix / ".staging" / "install.killed").mkdir(parents=True)
+        v2 = self.asset("2.28.1")
+        write_checksums(v2.parent / "checksums.txt", {v2.name: "0" * 64})
+        result = self.install(v2)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.build_version(prefix), "2.28.0")
+        self.assertFalse((prefix / ".staging").exists())
+        self.assertEqual(sorted(os.listdir(prefix.parent)), ["ldm"])
+
+    def test_the_upgrade_folder_beside_the_stage_is_left_for_ldm_upgrade(self):
+        # `ldm upgrade` runs the installer from <prefix>/.staging/upgrade-*,
+        # with --checksums in that folder: clearing stale stages must not
+        # take it, or the checksums go before they are read.
+        prefix = self._install_v1()
+        upgrade = prefix / ".staging" / "upgrade-abc"
+        upgrade.mkdir(parents=True)
+        v2 = self.asset("2.28.1")
+        staged = upgrade / "checksums.txt"
+        staged.write_bytes(self.checksums_for(v2).read_bytes())
+        self.assert_ok(self.run_sh("--archive", v2, "--checksums", staged))
+        self.assertEqual(self.build_version(prefix), "2.28.1")
+        # It went with the previous install, as it does in a real upgrade.
+        self.assertFalse((prefix / ".staging").exists())
+        self.assertEqual(sorted(os.listdir(prefix.parent)), ["ldm"])
+
+    def test_a_failed_swap_of_a_fresh_install_leaves_nothing(self):
+        archive = self.asset()
+        self.checksums_for(archive)
+        result = self.install(archive, env={"LDM_INSTALL_TEST_FAIL_SWAP": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("restored", result.stderr)
+        self.assertEqual(os.listdir(self.home / "liferay"), [])
+
     # --- PATH --------------------------------------------------------------
 
     def test_zsh_profile_block_is_added_once(self):
@@ -765,6 +815,49 @@ class TestInstallPs1(_InstallerTestBase):
         self.assertEqual(self.build_version(prefix), "2.28.0")
         self.assertTrue((prefix / "only-in-v1").is_file())
         self.assertEqual(sorted(os.listdir(prefix.parent)), ["ldm"])
+
+    # --- staging inside the install (LDM-#2787) ----------------------------
+
+    def test_a_prefix_holding_only_an_interrupted_stage_is_installed_into(self):
+        prefix = self.home / "liferay" / "ldm"
+        stale = prefix / ".staging" / "install.killed"
+        stale.mkdir(parents=True)
+        (stale / WINDOWS_ASSET).write_text("half a download")
+        self.assert_ok(self.install(self.asset()))
+        self.assertEqual(self.build_version(prefix), "2.28.0")
+        self.assertFalse((prefix / ".staging").exists())
+        self.assertEqual(sorted(os.listdir(prefix.parent)), ["ldm"])
+
+    def test_a_failed_install_clears_a_stale_stage_and_leaves_none(self):
+        self.assert_ok(self.install(self.asset("2.28.0")))
+        prefix = self.home / "liferay" / "ldm"
+        (prefix / ".staging" / "install.killed").mkdir(parents=True)
+        v2 = self.asset("2.28.1")
+        write_checksums(v2.parent / "checksums.txt", {WINDOWS_ASSET: "0" * 64})
+        result = self.install(v2)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.build_version(prefix), "2.28.0")
+        self.assertFalse((prefix / ".staging").exists())
+        self.assertEqual(sorted(os.listdir(prefix.parent)), ["ldm"])
+
+    def test_the_upgrade_folder_beside_the_stage_is_left_for_ldm_upgrade(self):
+        self.assert_ok(self.install(self.asset("2.28.0")))
+        prefix = self.home / "liferay" / "ldm"
+        upgrade = prefix / ".staging" / "upgrade-abc"
+        upgrade.mkdir(parents=True)
+        v2 = self.asset("2.28.1")
+        staged = upgrade / "checksums.txt"
+        staged.write_bytes((v2.parent / "checksums.txt").read_bytes())
+        self.assert_ok(self.run_ps1("-Archive", v2, "-Checksums", staged, "-NoPath"))
+        self.assertEqual(self.build_version(prefix), "2.28.1")
+        self.assertFalse((prefix / ".staging").exists())
+        self.assertEqual(sorted(os.listdir(prefix.parent)), ["ldm"])
+
+    def test_a_failed_swap_of_a_fresh_install_leaves_nothing(self):
+        result = self.install(self.asset(), env={"LDM_INSTALL_TEST_FAIL_SWAP": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("restored", result.stdout + result.stderr)
+        self.assertEqual(os.listdir(self.home / "liferay"), [])
 
     def test_administrator_is_refused_before_anything_is_written(self):
         result = self.install(self.asset(), env={"LDM_INSTALL_TEST_ADMIN": "1"})

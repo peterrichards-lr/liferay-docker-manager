@@ -26,9 +26,13 @@ ldm doctor
 ```
 
 Running the installer again upgrades or repairs the install. The new version is
-unpacked next to the old one and swapped in, and the old one is put back if
-anything fails. If an older `ldm` (for example `/usr/local/bin/ldm`) would still
-run first, the installer warns and shows how to remove it.
+downloaded and unpacked inside the install, in `~/liferay/ldm/.staging`, then
+swapped in, and the old one is put back if anything fails. Nothing is
+downloaded to `/tmp`, so endpoint-protection exclusions for `~/liferay/ldm`
+cover the downloads too; `ldm upgrade` stages there as well, and `.staging` is
+removed when the installer finishes. If an older `ldm` (for example
+`/usr/local/bin/ldm`) would still run first, the installer warns and shows how
+to remove it.
 
 Options go after `sh -s --`:
 

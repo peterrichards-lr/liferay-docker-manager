@@ -300,8 +300,8 @@ class TestUpgradeSudoFallback(_PrivilegedStateCase):
 
             real_mkstemp = tempfile.mkstemp
 
-            def mkstemp(prefix=""):
-                return real_mkstemp(prefix=prefix, dir=tmp)
+            def mkstemp(prefix="", dir=None):
+                return real_mkstemp(prefix=prefix, dir=dir or tmp)
 
             handler = MagicMock()
             handler.manager.args = SimpleNamespace(

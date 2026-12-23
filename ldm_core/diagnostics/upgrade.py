@@ -36,7 +36,8 @@ def _replace_binary(new_binary, exe_path):
     (created exclusively, so nothing else can be waiting at that name), given
     exactly 0755, and renamed over the old one. The rename is atomic because
     both are on one filesystem, which is also why the copy is needed: the
-    download sits in the system temp directory, often a different device.
+    download may sit in `~/liferay/ldm/.staging` (`_download_path`), often a
+    different device.
 
     Raises OSError (PermissionError included) if the directory isn't writable,
     leaving the old binary untouched; the caller then falls back to sudo.
@@ -57,6 +58,47 @@ def _replace_binary(new_binary, exe_path):
         raise
     with contextlib.suppress(OSError):
         os.unlink(new_binary)
+
+
+def _download_path(exe_path):
+    """A new, empty file to download the replacement for `exe_path` into.
+
+    Never the system temp folder, where endpoint protection may quarantine it
+    (LDM-#2787). A hidden file beside the binary it replaces, when that folder
+    is writable; otherwise -- a root-owned `/usr/local/bin` -- in the
+    `.staging` folder of the self-contained install folder, `~/liferay/ldm`.
+    """
+    from ldm_core.diagnostics import install_upgrade
+
+    exe_path = Path(exe_path)
+
+    def create(folder):
+        # dir= given, so tempfile never consults the system temp folder. The
+        # file is created exclusively and owner-only.
+        fd, path = tempfile.mkstemp(dir=folder, prefix=f".{exe_path.name}.download-")
+        os.close(fd)
+        return Path(path)
+
+    try:
+        return create(exe_path.parent)
+    except OSError:
+        staging = install_upgrade.default_prefix() / install_upgrade.STAGING_DIR
+        staging.mkdir(parents=True, exist_ok=True)
+        return create(staging)
+
+
+def _discard_download(path):
+    """Delete a download from `_download_path`, and a `.staging` it emptied."""
+    path = Path(path)
+    with contextlib.suppress(OSError):
+        path.unlink()
+    from ldm_core.diagnostics.install_upgrade import STAGING_DIR
+
+    if path.parent.name == STAGING_DIR:
+        # Each only if empty, so never an install.
+        for folder in (path.parent, path.parent.parent):
+            with contextlib.suppress(OSError):
+                folder.rmdir()
 
 
 def _sudo_install_argv(sudo_prefix, new_binary, exe_path, owner="0", group="0"):
@@ -624,10 +666,9 @@ def run_upgrade(handler):  # noqa: C901, PLR0911, PLR0912, PLR0915
 
     exe_path = Path(sys.argv[0]).resolve()
 
-    # Download to a system temporary directory that is always writable
-    tmp_fd, tmp_path_str = tempfile.mkstemp(prefix="ldm-upgrade-")
-    temp_new = Path(tmp_path_str)
-    os.close(tmp_fd)
+    # Beside the binary, or in ~/liferay/ldm/.staging: never the system temp
+    # folder (LDM-#2787).
+    temp_new = _download_path(exe_path)
 
     # 3. Download
     UI.detail(f"Downloading v{latest}...")
@@ -645,8 +686,7 @@ def run_upgrade(handler):  # noqa: C901, PLR0911, PLR0912, PLR0915
                 for chunk in response.iter_content(chunk_size=8192):
                     f.write(chunk)
     except requests.exceptions.HTTPError as e:
-        if temp_new.exists():
-            temp_new.unlink()
+        _discard_download(temp_new)
         if e.response is not None and e.response.status_code == 404:
             UI.die(
                 "A release build may be in progress. Please try again later. (HTTP 404: File not found)"
@@ -661,8 +701,7 @@ def run_upgrade(handler):  # noqa: C901, PLR0911, PLR0912, PLR0915
                 ),
             )
     except Exception as e:
-        if temp_new.exists():
-            temp_new.unlink()
+        _discard_download(temp_new)
         manual_cmd = _get_manual_upgrade_cmd(handler, url, exe_path)
         UI.error(f"Download failed: {e}")
         UI.detail(
@@ -705,8 +744,7 @@ def run_upgrade(handler):  # noqa: C901, PLR0911, PLR0912, PLR0915
                         break
 
             if not verified:
-                if temp_new.exists():
-                    temp_new.unlink()
+                _discard_download(temp_new)
                 manual_cmd = _get_manual_upgrade_cmd(handler, url, exe_path)
                 UI.error(
                     "Integrity verification failed! The hash does not match.",
@@ -723,14 +761,12 @@ def run_upgrade(handler):  # noqa: C901, PLR0911, PLR0912, PLR0915
                 )
                 sys.exit(1)
         elif response.status_code == 404:
-            if temp_new.exists():
-                temp_new.unlink()
+            _discard_download(temp_new)
             UI.die(
                 "A release build may be in progress. Please try again later. (HTTP 404: Failed to fetch checksums)"
             )
         else:
-            if temp_new.exists():
-                temp_new.unlink()
+            _discard_download(temp_new)
             UI.die(
                 f"Failed to fetch checksums (HTTP {response.status_code})",
                 tip=(
@@ -779,7 +815,7 @@ def run_upgrade(handler):  # noqa: C901, PLR0911, PLR0912, PLR0915
                     "\nRequesting permission to replace the binary in system path..."
                 )
                 try:
-                    # Use sudo to copy the file from /tmp to system path
+                    # Use sudo to copy the download into the system path
                     # LDM-412: On Unix, use os.system for the sudo command to ensure
                     # a proper TTY is available for the interactive password prompt.
                     # subprocess.run can sometimes fail with 'unable to allocate pty'.
@@ -812,6 +848,7 @@ def run_upgrade(handler):  # noqa: C901, PLR0911, PLR0912, PLR0915
                     # not be reported as a failed upgrade.
                     with contextlib.suppress(Exception):
                         subprocess.run(rm_argv, check=False)
+                    _discard_download(temp_new)
                     UI.success(f"Successfully upgraded to v{latest}!")
                     _announce_post_upgrade_actions(VERSION, latest)
                 except Exception as e:
@@ -845,8 +882,7 @@ def run_upgrade(handler):  # noqa: C901, PLR0911, PLR0912, PLR0915
                     return
 
     except Exception as e:
-        if temp_new.exists():
-            temp_new.unlink()
+        _discard_download(temp_new)
         manual_cmd = _get_manual_upgrade_cmd(handler, url, exe_path)
         UI.error(f"Failed to apply update: {e}")
         # LDM-#1971: the self-upgrade has failed and `sys.exit(1)` follows;

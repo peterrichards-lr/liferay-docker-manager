@@ -23,6 +23,11 @@ Two cases arrive here:
 
 Windows cannot replace files a running program has open, so there the
 installer runs in its own window once this ldm.exe has exited.
+
+Nothing is downloaded to the system temp folder (LDM-#2787): endpoint
+protection may quarantine files there. The installer and checksums.txt are
+staged in `<install>/.staging/upgrade-*`, which the installer in turn stages
+its own downloads beside.
 """
 
 from __future__ import annotations
@@ -33,6 +38,7 @@ import hashlib
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -70,6 +76,40 @@ def liferay_dir(home: Path) -> Path:
 
 def default_prefix() -> Path:
     return liferay_dir(Path.home()) / "ldm"
+
+
+# Inside the install, so endpoint-protection exclusions for the install cover
+# every download too (LDM-#2787). The installers use the same name.
+STAGING_DIR = ".staging"
+# This module's folders in it; the installers use install.* beside them.
+UPGRADE_STAGE_PREFIX = "upgrade-"
+
+
+def make_upgrade_stage(prefix: Path) -> Path:
+    """A new, empty `<prefix>/.staging/upgrade-*` folder for this upgrade.
+
+    `prefix` is created if it does not exist yet (a migration into
+    `~/liferay/ldm`). Folders an interrupted upgrade left behind are removed
+    first, so they cannot get in the way.
+    """
+    root = prefix / STAGING_DIR
+    root.mkdir(parents=True, exist_ok=True)
+    for stale in root.glob(f"{UPGRADE_STAGE_PREFIX}*"):
+        shutil.rmtree(stale, ignore_errors=True)
+    # dir= given: tempfile never consults the system temp folder.
+    return Path(tempfile.mkdtemp(prefix=UPGRADE_STAGE_PREFIX, dir=root))
+
+
+def discard_upgrade_stage(stage: Path) -> None:
+    """Remove `stage`, then `.staging` and its prefix if that left them empty.
+
+    A successful install has already removed `stage`, with the previous
+    install it was in. A prefix left empty is one a failed migration created.
+    """
+    shutil.rmtree(stage, ignore_errors=True)
+    for folder in (stage.parent, stage.parent.parent):
+        with contextlib.suppress(OSError):
+            folder.rmdir()
 
 
 def release_url(version: str, name: str) -> str:
@@ -191,18 +231,15 @@ def upgrade_posix(
     version: str, standalone: Path | None, legacy: Path | None, non_interactive: bool
 ) -> bool:
     """Install `version` with its own install.sh. True on success."""
-    with tempfile.TemporaryDirectory(prefix="ldm-upgrade-") as tmp:
-        installer, checksums = fetch_verified_installer(
-            version, Path(tmp), windows=False
-        )
+    prefix = standalone if standalone is not None else default_prefix()
+    stage = make_upgrade_stage(prefix)
+    try:
+        installer, checksums = fetch_verified_installer(version, stage, windows=False)
         argv = installer_argv(installer, checksums, version, standalone)
         if standalone is None:
             # Migrating: name the folder explicitly so the link below points at
             # exactly what the installer wrote. PATH is the installer's to set.
-            prefix = default_prefix()
             argv += ["--prefix", str(prefix)]
-        else:
-            prefix = standalone
         UI.detail(f"Running the v{version} installer...")
         try:
             # It downloads the archive: bounded, so a stalled download can't
@@ -222,6 +259,8 @@ def upgrade_posix(
                 "is unchanged."
             )
             return False
+    finally:
+        discard_upgrade_stage(stage)
 
     if legacy is not None and legacy.resolve() != (prefix / "bin" / "ldm").resolve():
         if link_legacy_binary(legacy, prefix / "bin" / "ldm", non_interactive):
@@ -281,8 +320,20 @@ def windows_script(
         "else { Write-Host 'The upgrade did not complete; LDM is unchanged.' -ForegroundColor Yellow }",
         "Write-Host 'This window closes in 60 seconds.'",
         "Start-Sleep -Seconds 60",
+        # Only this upgrade's folder, in <install>\.staging. A successful
+        # install has already removed it with the previous install.
         f"Remove-Item -LiteralPath {q(installer.parent)} -Recurse -Force -ErrorAction SilentlyContinue",
     ]
+    staging = installer.parent.parent
+    if staging.name == STAGING_DIR:
+        # Then .staging, and the install folder a failed migration created,
+        # go too -- each only if it is empty, so never an install.
+        lines.append(
+            f"foreach ($d in @({q(staging)}, {q(staging.parent)})) "
+            "{ if ((Test-Path -LiteralPath $d) -and "
+            "@(Get-ChildItem -LiteralPath $d -Force).Count -eq 0) "
+            "{ Remove-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue } }"
+        )
     return "\r\n".join(lines) + "\r\n"
 
 
@@ -304,10 +355,15 @@ def upgrade_windows(version: str, standalone: Path | None, legacy: Path | None) 
     """Stage the installer and start it in its own window; this process exits."""
     from ldm_core.utils import child_process_environment
 
-    # Not a TemporaryDirectory: the updater window outlives this process and
-    # deletes the folder itself when it is done.
-    workdir = Path(tempfile.mkdtemp(prefix="ldm-upgrade-"))
-    installer, checksums = fetch_verified_installer(version, workdir, windows=True)
+    # In <install>\.staging, never %TEMP% (LDM-#2787). Not removed here: the
+    # updater window outlives this process and deletes the folder itself.
+    prefix = standalone if standalone is not None else default_prefix()
+    stage = make_upgrade_stage(prefix)
+    try:
+        installer, checksums = fetch_verified_installer(version, stage, windows=True)
+    except BaseException:
+        discard_upgrade_stage(stage)
+        raise
     script = windows_script(
         os.getpid(),
         installer,
@@ -315,7 +371,7 @@ def upgrade_windows(version: str, standalone: Path | None, legacy: Path | None) 
         version,
         standalone,
         legacy,
-        migrate_to=default_prefix() if standalone is None else None,
+        migrate_to=prefix if standalone is None else None,
     )
     flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
     # Detached: the window outlives this process, so there is nothing here to

@@ -8,6 +8,7 @@ the new one.
 """
 
 import base64
+import contextlib
 import hashlib
 import os
 import sys
@@ -97,6 +98,13 @@ class TheInstallerIsCalledForTheCase(unittest.TestCase):
             ],
         )  # fmt: skip
 
+    def setUp(self):
+        # Every case stages in <prefix>/.staging (LDM-#2787), so the prefix
+        # must be a real folder of the test's own, never the real home's.
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.tmp)
+        self.prefix = self.tmp / "liferay" / "ldm"
+
     def _run_posix(self, standalone, legacy):
         calls = []
 
@@ -110,23 +118,23 @@ class TheInstallerIsCalledForTheCase(unittest.TestCase):
         with (
             patch.object(iu, "fetch_verified_installer", side_effect=fetch),
             patch.object(iu.subprocess, "run", side_effect=run),
-            patch.object(iu, "default_prefix", return_value=Path("/h/liferay/ldm")),
+            patch.object(iu, "default_prefix", return_value=self.prefix),
             patch.object(iu, "link_legacy_binary", return_value=True) as link,
         ):
             self.assertTrue(iu.upgrade_posix("2.28.0", standalone, legacy, True))
         return calls[0], link
 
     def test_an_upgrade_never_touches_path_or_an_old_binary(self):
-        argv, link = self._run_posix(Path("/h/liferay/ldm"), None)
-        self.assertEqual(argv[-3:], ["--prefix", "/h/liferay/ldm", "--no-path"])
+        argv, link = self._run_posix(self.prefix, None)
+        self.assertEqual(argv[-3:], ["--prefix", str(self.prefix), "--no-path"])
         link.assert_not_called()
 
     def test_a_migration_installs_into_liferay_ldm_and_links_the_old_file(self):
         argv, link = self._run_posix(None, Path("/usr/local/bin/ldm"))
-        self.assertEqual(argv[-2:], ["--prefix", "/h/liferay/ldm"])
+        self.assertEqual(argv[-2:], ["--prefix", str(self.prefix)])
         self.assertNotIn("--no-path", argv)
         link.assert_called_once_with(
-            Path("/usr/local/bin/ldm"), Path("/h/liferay/ldm/bin/ldm"), True
+            Path("/usr/local/bin/ldm"), self.prefix / "bin" / "ldm", True
         )
 
     def test_a_stalled_installer_is_stopped_and_links_nothing(self):
@@ -141,6 +149,7 @@ class TheInstallerIsCalledForTheCase(unittest.TestCase):
                 return_value=(Path("/t/install.sh"), Path("/t/c")),
             ),
             patch.object(iu.subprocess, "run", side_effect=run),
+            patch.object(iu, "default_prefix", return_value=self.prefix),
             patch.object(iu, "link_legacy_binary") as link,
             patch.object(iu.UI, "error") as error,
         ):
@@ -160,6 +169,7 @@ class TheInstallerIsCalledForTheCase(unittest.TestCase):
             patch.object(
                 iu.subprocess, "run", return_value=SimpleNamespace(returncode=1)
             ),
+            patch.object(iu, "default_prefix", return_value=self.prefix),
             patch.object(iu, "link_legacy_binary") as link,
             patch.object(iu.UI, "error") as error,
         ):
@@ -282,6 +292,7 @@ class TheWindowsUpdaterRunsAfterExit(unittest.TestCase):
 
     def test_a_single_file_upgrade_migrates_to_liferay_ldm(self):
         seen = {}
+        prefix = self._tmp() / "liferay" / "ldm"
 
         def script(*_args, **kwargs):
             seen.update(kwargs)
@@ -294,14 +305,13 @@ class TheWindowsUpdaterRunsAfterExit(unittest.TestCase):
                 return_value=(Path("/t/install.ps1"), Path("/t/c.txt")),
             ),
             patch.object(iu, "windows_script", side_effect=script),
-            patch.object(iu, "default_prefix", return_value=Path("/h/liferay/ldm")),
+            patch.object(iu, "default_prefix", return_value=prefix),
             patch.object(iu.subprocess, "Popen"),
-            patch.object(iu.tempfile, "mkdtemp", return_value=str(self._tmp())),
             patch.object(iu.UI, "success"),
             self.assertRaises(SystemExit),
         ):
             iu.upgrade_windows("2.28.0", None, Path("/old/ldm.exe"))
-        self.assertEqual(seen["migrate_to"], Path("/h/liferay/ldm"))
+        self.assertEqual(seen["migrate_to"], prefix)
 
     def _tmp(self):
         tmp = Path(tempfile.mkdtemp())
@@ -425,6 +435,228 @@ class RunUpgradeChoosesTheInstaller(unittest.TestCase):
         ):
             up.run_upgrade(self._handler())
         windows.assert_called_once_with("2.28.0", exe_dir.resolve(), None)
+
+
+def _system_temp_is_off_limits():
+    """Fails the test the moment anything asks for the system temp folder.
+
+    Every tempfile function that is not given dir= -- mkstemp, mkdtemp,
+    TemporaryDirectory, NamedTemporaryFile -- looks it up through
+    gettempdir(), so this catches them all (LDM-#2787).
+    """
+    return patch.object(
+        tempfile,
+        "gettempdir",
+        side_effect=AssertionError("the system temp folder was used"),
+    )
+
+
+class NothingIsStagedInTheSystemTempFolder(unittest.TestCase):
+    """LDM-#2787: endpoint protection may quarantine files in /tmp or %TEMP%,
+    so every upgrade download is staged in <install>/.staging instead."""
+
+    BODY = b"#!/bin/sh\necho installer\n"
+
+    def setUp(self):
+        # Resolved: the upgrade resolves the binary's path (/var -> /private/var).
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(__import__("shutil").rmtree, self.tmp)
+        self.prefix = self.tmp / "liferay" / "ldm"
+
+    def _download(self, name):
+        digest = hashlib.sha256(self.BODY).hexdigest()
+
+        def download(url, dest):
+            if url.endswith("checksums.txt"):
+                dest.write_text(f"{digest}  {name}\n")
+            else:
+                dest.write_bytes(self.BODY)
+
+        return patch.object(iu, "_download", side_effect=download)
+
+    def _assert_staged(self, installer: Path):
+        self.assertTrue(installer.is_file(), "the installer is not where it runs from")
+        self.assertEqual(installer.parent.parent, self.prefix / ".staging")
+        self.assertTrue(installer.parent.name.startswith("upgrade-"))
+        self.assertTrue((installer.parent / "checksums.txt").is_file())
+
+    def test_posix_upgrade_runs_the_installer_from_the_install_folder(self):
+        self.prefix.mkdir(parents=True)
+        (self.prefix / "BUILD.json").write_text("{}")
+        stale = self.prefix / ".staging" / "upgrade-interrupted"
+        stale.mkdir(parents=True)
+        (stale / "install.sh").write_text("left by a killed upgrade")
+        seen = []
+
+        def run(argv, check, timeout):
+            installer = Path(argv[1])
+            self._assert_staged(installer)
+            self.assertEqual(
+                argv[argv.index("--checksums") + 1],
+                str(installer.parent / "checksums.txt"),
+            )
+            seen.append(installer)
+            return SimpleNamespace(returncode=0)
+
+        with (
+            _system_temp_is_off_limits(),
+            self._download("install.sh"),
+            patch.object(iu.subprocess, "run", side_effect=run),
+        ):
+            self.assertTrue(iu.upgrade_posix("2.28.1", self.prefix, None, True))
+        self.assertEqual(len(seen), 1)
+        self.assertFalse(stale.exists(), "a stale upgrade folder was left in the way")
+        self.assertFalse((self.prefix / ".staging").exists())
+        self.assertTrue((self.prefix / "BUILD.json").is_file())
+
+    def test_a_failed_migration_leaves_no_staging_and_no_empty_install(self):
+        def run(argv, check, timeout):
+            self._assert_staged(Path(argv[1]))
+            return SimpleNamespace(returncode=1)
+
+        with (
+            _system_temp_is_off_limits(),
+            self._download("install.sh"),
+            patch.object(iu.subprocess, "run", side_effect=run),
+            patch.object(iu, "default_prefix", return_value=self.prefix),
+            patch.object(iu.UI, "error"),
+        ):
+            self.assertFalse(
+                iu.upgrade_posix("2.28.1", None, Path("/usr/local/bin/ldm"), True)
+            )
+        self.assertFalse(self.prefix.exists())
+        self.assertTrue(self.prefix.parent.is_dir())
+
+    def test_windows_upgrade_stages_the_installer_in_the_install_folder(self):
+        self.prefix.mkdir(parents=True)
+        (self.prefix / "ldm.exe").write_text("")  # never run
+        with (
+            _system_temp_is_off_limits(),
+            self._download("install.ps1"),
+            patch.object(iu.subprocess, "Popen") as popen,
+            patch.object(iu.UI, "success"),
+            self.assertRaises(SystemExit),
+        ):
+            iu.upgrade_windows("2.28.1", self.prefix, None)
+        encoded = popen.call_args[0][0][-1]
+        script = base64.b64decode(encoded).decode("utf-16-le")
+        (folder,) = (self.prefix / ".staging").iterdir()
+        # Left for the updater window, which runs it once this process exits.
+        self._assert_staged(folder / "install.ps1")
+        self.assertIn(f"& '{folder / 'install.ps1'}'", script)
+        self.assertIn(f"Remove-Item -LiteralPath '{folder}' -Recurse", script)
+        # The window's clean-up removes the install folder only if empty.
+        self.assertNotIn(f"Remove-Item -LiteralPath '{self.prefix}' -Recurse", script)
+        self.assertIn("Count -eq 0", script)
+
+    def test_a_refused_windows_installer_leaves_nothing_behind(self):
+        self.prefix.mkdir(parents=True)
+        (self.prefix / "ldm.exe").write_text("")  # never run
+
+        def download(url, dest):
+            dest.write_text(
+                "0" * 64 + "  install.ps1\n" if url.endswith(".txt") else "x"
+            )
+
+        def die(message, *_a, **_k):
+            raise SystemExit(message)
+
+        with (
+            _system_temp_is_off_limits(),
+            patch.object(iu, "_download", side_effect=download),
+            patch.object(iu.UI, "die", side_effect=die),
+            patch.object(iu.subprocess, "Popen", side_effect=AssertionError("ran")),
+            self.assertRaises(SystemExit),
+        ):
+            iu.upgrade_windows("2.28.1", self.prefix, None)
+        self.assertFalse((self.prefix / ".staging").exists())
+        self.assertTrue((self.prefix / "ldm.exe").is_file())
+
+    def _legacy_handler(self):
+        handler = MagicMock()
+        handler.manager.args = SimpleNamespace(
+            pre_release=False,
+            check_only=False,
+            version=None,
+            repair=False,
+            non_interactive=True,
+            force=False,
+        )
+        handler.manager.non_interactive = True
+        return handler
+
+    def _legacy_upgrade(self, exe, *extra):
+        body = b"new-binary"
+        digest = hashlib.sha256(body).hexdigest()
+
+        def fake_get(target, **_kwargs):
+            resp = MagicMock()
+            resp.status_code = 200
+            resp.iter_content = MagicMock(return_value=[body])
+            resp.text = f"{digest}  ldm-linux\n"
+            return resp
+
+        with contextlib.ExitStack() as stack:
+            for cm in (
+                _system_temp_is_off_limits(),
+                patch.object(up, "VERSION", "1.0.0"),
+                patch.object(
+                    up,
+                    "check_for_updates",
+                    return_value=("2.27.9", "https://example.invalid/ldm-linux"),
+                ),
+                patch.object(up.sys, "argv", [str(exe)]),
+                patch.object(up.platform, "system", return_value="Linux"),
+                patch("requests.get", side_effect=fake_get),
+                patch.object(iu, "default_prefix", return_value=self.prefix),
+                patch.object(up, "_announce_post_upgrade_actions"),
+                patch.object(up, "is_completion_enabled", return_value=True),
+                patch.object(up.UI, "success"),
+                *extra,
+            ):
+                stack.enter_context(cm)
+            up.run_upgrade(self._legacy_handler())
+        return body
+
+    def test_single_file_upgrade_downloads_beside_the_binary(self):
+        exe = self.tmp / "bin" / "ldm"
+        exe.parent.mkdir()
+        exe.write_bytes(b"old")
+        body = self._legacy_upgrade(exe)
+        self.assertEqual(exe.read_bytes(), body)
+        self.assertEqual(os.listdir(exe.parent), ["ldm"])
+        self.assertFalse(self.prefix.exists())
+
+    def test_single_file_upgrade_in_a_root_owned_folder_stages_in_liferay_ldm(self):
+        exe = self.tmp / "bin" / "ldm"
+        exe.parent.mkdir()
+        exe.write_bytes(b"old")
+        real_mkstemp = tempfile.mkstemp
+        sources = []
+
+        def mkstemp(prefix=None, dir=None):
+            if dir is not None and Path(dir) == exe.parent:
+                raise PermissionError(f"{dir} is owned by root")
+            return real_mkstemp(prefix=prefix, dir=dir)
+
+        def run(argv, check=False, timeout=None):
+            if "install" in argv:
+                source = Path(argv[-2])
+                self.assertTrue(source.is_file())
+                sources.append(source)
+            elif "rm" in argv:
+                Path(argv[-1]).unlink()
+            return SimpleNamespace(returncode=0)
+
+        self._legacy_upgrade(
+            exe,
+            patch.object(up.tempfile, "mkstemp", side_effect=mkstemp),
+            patch.object(up, "_replace_binary", side_effect=PermissionError),
+            patch.object(up.subprocess, "run", side_effect=run),
+        )
+        (source,) = sources
+        self.assertEqual(source.parent, self.prefix / ".staging")
+        self.assertFalse(self.prefix.exists(), "the emptied staging was left behind")
 
 
 class TheFirstRunOfferIsMadeOnce(unittest.TestCase):

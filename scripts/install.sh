@@ -8,6 +8,8 @@
 # checks it against the release's checksums.txt, unpacks it into ~/liferay/ldm
 # (an existing ~/Liferay is reused, never renamed) and puts ldm on your PATH.
 # Running it again upgrades or repairs the install in place, atomically.
+# Everything it downloads or unpacks is staged in <install>/.staging, never in
+# the system temp folder (LDM-#2787).
 #
 # Options:
 #   --version vX.Y.Z      install this release (default: the latest)
@@ -211,11 +213,21 @@ BIN_DIR="$PREFIX/bin"
 LOCAL_BIN="$HOME/.local/bin"
 
 # An existing folder at the prefix is replaced wholesale, so it must be an LDM
-# install (or empty). Anything else is the user's and is left alone.
+# install (or empty). Anything else is the user's and is left alone. Its
+# .staging folder does not count: an interrupted install, or `ldm upgrade`
+# migrating a single-file install, leaves a prefix holding only that.
+holds_more_than_staging() {
+  for _entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+    [ -e "$_entry" ] || [ -L "$_entry" ] || continue
+    [ "${_entry##*/}" = .staging ] && continue
+    return 0
+  done
+  return 1
+}
 if [ -e "$PREFIX" ] && [ ! -d "$PREFIX" ]; then
   die "$PREFIX exists and is not a folder."
 fi
-if [ -d "$PREFIX" ] && [ -n "$(ls -A "$PREFIX" 2>/dev/null)" ] \
+if [ -d "$PREFIX" ] && holds_more_than_staging "$PREFIX" \
    && [ ! -f "$PREFIX/BUILD.json" ] && [ ! -f "$PREFIX/bin/ldm" ] && [ ! -f "$PREFIX/ldm" ]; then
   die "$PREFIX is not empty and does not look like an LDM install. Choose another --prefix, or move its contents away."
 fi
@@ -313,33 +325,66 @@ fetch() {
 }
 
 # --- Stage -------------------------------------------------------------------
+#
+# LDM-#2787: every download and the unpacked tree are staged in
+# $PREFIX/.staging, never in the system temp folder, where endpoint protection
+# may quarantine them, and never beside the install. A fresh install creates
+# $PREFIX first so that it has somewhere to stage.
 
-mkdir -p "$PARENT" || die "Could not create $PARENT."
-STAGE=$(mktemp -d "$PARENT/.ldm-install.XXXXXX") || die "Could not create a staging folder in $PARENT."
-BACKUP="$STAGE/previous"
+STAGING_ROOT="$PREFIX/.staging"
+CREATED_PREFIX=0
+STAGE=""
+HOLD=""
+BACKUP=""
 SWAPPING=0
 
 cleanup() {
   _rc=$?
-  if [ "$SWAPPING" = 1 ] && [ -d "$BACKUP" ]; then
+  if [ "$SWAPPING" = 1 ] && [ -n "$BACKUP" ] && [ -d "$BACKUP" ]; then
     # Interrupted mid-swap: put the previous install back.
     if [ -e "$PREFIX" ]; then
       rm -rf "$PREFIX" 2>/dev/null || true
     fi
     if mv "$BACKUP" "$PREFIX" 2>/dev/null; then
-      printf 'The previous install at %s was restored.\n' "$PREFIX" >&2
+      if [ "$CREATED_PREFIX" = 0 ]; then
+        printf 'The previous install at %s was restored.\n' "$PREFIX" >&2
+      fi
     else
       printf 'ERROR: could not restore the previous install; it is at %s\n' "$BACKUP" >&2
       exit "${_rc:-1}"
     fi
   fi
-  rm -rf "$STAGE" 2>/dev/null || true
+  # After a swap this holds the previous install; otherwise it is empty.
+  if [ -n "$HOLD" ]; then
+    rm -rf "$HOLD" 2>/dev/null || true
+  fi
+  if [ -n "$STAGE" ]; then
+    rm -rf "$STAGE" 2>/dev/null || true
+  fi
+  # Only when empty: an `ldm upgrade` folder may still be in there.
+  rmdir "$STAGING_ROOT" 2>/dev/null || true
+  if [ "$CREATED_PREFIX" = 1 ]; then
+    rmdir "$PREFIX" 2>/dev/null || true
+  fi
   exit "$_rc"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+if [ ! -d "$PREFIX" ]; then
+  mkdir -p "$PREFIX" || die "Could not create $PREFIX."
+  CREATED_PREFIX=1
+fi
+mkdir -p "$STAGING_ROOT" || die "Could not create $STAGING_ROOT."
+# An interrupted run may have left its folder behind; it must not get in the
+# way. Only installer runs (install.*) are cleared: `ldm upgrade` keeps the
+# installer that is running now in an upgrade-* folder beside them.
+for _old in "$STAGING_ROOT"/install.*; do
+  [ -e "$_old" ] || continue
+  rm -rf "$_old" 2>/dev/null || true
+done
+STAGE=$(mktemp -d "$STAGING_ROOT/install.XXXXXX") || die "Could not create a staging folder in $STAGING_ROOT."
 mkdir "$STAGE/download" "$STAGE/unpack"
 
 if [ -n "$ARCHIVE" ]; then
@@ -404,15 +449,29 @@ if [ "${LDM_INSTALL_SKIP_RUN_CHECK:-0}" != 1 ]; then
 fi
 
 # --- Swap --------------------------------------------------------------------
+#
+# The new tree is staged INSIDE the folder it replaces, so it cannot simply be
+# renamed over it. Two renames, as before .staging moved inside (LDM-#2787):
+#   1. $PREFIX -- with .staging, and the new tree in it -- is renamed to
+#      $PARENT/.ldm-previous.*/ldm;
+#   2. the new tree is renamed out of there to $PREFIX.
+# Only then is the previous install deleted, and this run's staging folder
+# with it, so the new install starts without a .staging folder. The new tree
+# is complete before step 1, and a failure after it puts the previous install
+# back. Renaming the folder aside, rather than moving its contents one by one,
+# keeps the window without an `ldm` to the instant between the two renames.
+# The download is deleted first: only the unpacked tree, which becomes the
+# install, ever leaves .staging, and only by a rename.
 
+rm -rf "$STAGE/download" 2>/dev/null || true
+HOLD=$(mktemp -d "$PARENT/.ldm-previous.XXXXXX") || die "Could not create a folder in $PARENT to move the current install aside."
+BACKUP="$HOLD/ldm"
 SWAPPING=1
-if [ -e "$PREFIX" ]; then
-  mv "$PREFIX" "$BACKUP" || die "Could not move the current install aside. Is ldm running?"
-fi
+mv "$PREFIX" "$BACKUP" || die "Could not move the current install aside. Is ldm running?"
 [ "${LDM_INSTALL_TEST_FAIL_SWAP:-0}" != 1 ] || die "Simulated failure during the swap (LDM_INSTALL_TEST_FAIL_SWAP)."
-mv "$NEW" "$PREFIX" || die "Could not move the new install into place."
+mv "$BACKUP/.staging/${STAGE##*/}/unpack/ldm" "$PREFIX" || die "Could not move the new install into place."
 SWAPPING=0
-rm -rf "$BACKUP" 2>/dev/null || true
+rm -rf "$HOLD" 2>/dev/null || true
 say "Installed LDM ${BUILD_VERSION:-} into $PREFIX"
 
 # --- PATH --------------------------------------------------------------------
