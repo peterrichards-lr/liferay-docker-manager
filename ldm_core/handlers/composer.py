@@ -166,6 +166,23 @@ CX_SERVICE_RESTART_POLICY = f"on-failure:{CX_SERVICE_RESTART_ATTEMPTS}"
 #: The memory sizes at which `heap_tier` changes tier (LDM-#2190).
 HEAP_TIER_BOUNDARIES_GB = (4, 8)
 
+# LDM-#2753: where the host-level default context lives, relative to the
+# project's `files/` (which the Liferay image copies over /opt/liferay at
+# start), and the line that marks the file as LDM's to write and to remove.
+TOMCAT_HOST_CONTEXT_DEFAULT = Path(
+    "tomcat", "conf", "Catalina", "localhost", "context.xml.default"
+)
+TOMCAT_REMOTE_IP_VALVE_MARKER = "<!-- Managed by LDM (LDM-#2753)"
+TOMCAT_REMOTE_IP_VALVE_CONTEXT = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    f"{TOMCAT_REMOTE_IP_VALVE_MARKER}: written while SSL is on and removed "
+    "when it is off. Delete this line to keep the file as your own. -->\n"
+    "<Context>\n"
+    '\t<Valve className="org.apache.catalina.valves.RemoteIpValve" '
+    'protocolHeader="X-Forwarded-Proto" />\n'
+    "</Context>\n"
+)
+
 
 def heap_tier(mem_gb):
     """Liferay's (max heap GB, min heap GB, metaspace) for this much memory.
@@ -1191,6 +1208,7 @@ class ComposerService:
         port_list = self._inject_liferay_share_env(
             paths, meta, host_name, project_name, ssl_enabled, port
         )
+        self._sync_tomcat_remote_ip_valve(paths, ssl_enabled)
 
         image = self._resolve_liferay_image(meta)
 
@@ -1983,6 +2001,78 @@ class ComposerService:
                         "if the portal should use the other."
                     )
         return port_list
+
+    def _sync_tomcat_remote_ip_valve(self, paths, ssl_enabled):
+        """Make Tomcat take the scheme from Traefik's header on SSL (LDM-#2753).
+
+        Traefik terminates TLS and forwards plain http to 8080. The
+        `web.server.forwarded.*` properties above serve only where Liferay
+        builds the portal URL itself; a redirect built from the raw
+        `request.getRequestURL()` (the friendly URL servlet's) stayed
+        `http://` because Tomcat never read `X-Forwarded-Proto`. A
+        `RemoteIpValve` makes it read it.
+
+        Written as the host's `context.xml.default`, which Tomcat loads for
+        every context on top of that context's own file, rather than as
+        `ROOT.xml`: a `ROOT.xml` in `files/` would replace the image's own
+        one, and LDM would then be pinning a copy of image configuration
+        across every tag it runs. The valve's default `internalProxies`
+        trusts private addresses only, and on an SSL project 8080 is reached
+        only over the Docker network.
+
+        The file is LDM's only while it carries the marker line: a file
+        without it is the user's, and is neither overwritten nor removed.
+        With SSL off LDM removes its own copy, and the directories it left
+        empty.
+        """
+        files_dir = paths.get("files")
+        if not isinstance(files_dir, Path):
+            return
+        target = files_dir / TOMCAT_HOST_CONTEXT_DEFAULT
+        try:
+            existing = target.read_text(encoding="utf-8") if target.exists() else None
+        except (OSError, UnicodeDecodeError):
+            existing = ""  # unreadable: not provably LDM's, so leave it alone
+        ours = existing is not None and TOMCAT_REMOTE_IP_VALVE_MARKER in existing
+        dry_run = os.environ.get("LDM_DRY_RUN", "").lower() == "true"
+
+        if ssl_enabled:
+            if existing is None or (
+                ours and existing != TOMCAT_REMOTE_IP_VALVE_CONTEXT
+            ):
+                from ldm_core.utils import safe_write_text
+
+                try:
+                    if not dry_run:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                    safe_write_text(target, TOMCAT_REMOTE_IP_VALVE_CONTEXT)
+                except OSError as exc:
+                    UI.warning(f"Could not write {target}: {exc}")
+            elif not ours and "RemoteIpValve" not in existing:
+                UI.warning(
+                    f"{target} is your own file, so LDM did not add the "
+                    "RemoteIpValve that SSL needs. Without it, redirects "
+                    "Liferay builds from the request use http://."
+                )
+            return
+
+        if not ours:
+            return
+        if dry_run:
+            UI.detail(f"[DRY RUN] Would remove {target}")
+            return
+        try:
+            target.unlink()
+        except OSError as exc:
+            UI.warning(f"Could not remove {target}: {exc}")
+            return
+        try:
+            # The directories LDM created for it, innermost first, while empty.
+            # `parents` ends at ".", which is files/ itself: never removed.
+            for parent in list(TOMCAT_HOST_CONTEXT_DEFAULT.parents)[:-1]:
+                (files_dir / parent).rmdir()
+        except OSError:
+            pass  # a directory still holding the user's files stays
 
     def _build_ngrok_service(self, host_name, meta):
         is_expose = (
