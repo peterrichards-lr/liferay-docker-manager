@@ -15,6 +15,9 @@ class SearchSnapshotService:
         self.facade = facade
         self.manager = facade.manager
         self.args = facade.manager.args
+        # LDM-#2744: whether `_snapshot_search` started shared search, so
+        # `stop_search_started_for_snapshot` can put it back.
+        self.started_search_for_snapshot = False
 
     def _resolve_docker_prefix(self, project_meta=None):
         """Resolves the docker CLI prefix for the project's active target.
@@ -36,56 +39,113 @@ class SearchSnapshotService:
         docker_prefix = self._resolve_docker_prefix(project_meta)
 
         if str(project_meta.get("use_shared_search", "false")).lower() == "true":
-            if self.manager.run_command(
-                [*docker_prefix, "ps", "-q", "-f", f"name={search_name}"]
+            # LDM-#2744: this used to skip the search snapshot, with no message,
+            # whenever shared search was stopped -- which it is for a project
+            # whose containers are all stopped. The snapshot then reported
+            # success without an index, and restoring it cleared the project's
+            # indices with nothing to put back. Start it, as the database half
+            # does since LDM-#2688, or stop here.
+            if not self.manager.run_command(
+                [*docker_prefix, "ps", "-q", "-f", f"name=^{search_name}$"]
             ):
-                # LDM-#1355: Elasticsearch requires snapshot names to be
-                # lowercase and rejects anything else outright:
-                #
-                #   invalid_snapshot_name_exception: Invalid snapshot name
-                #   [Saarbruecken_20260826_120000], must be lowercase
-                #
-                # Unlike the index prefix -- which Liferay lowercases for us in
-                # CompanyIdIndexNameBuilder.setIndexNamePrefix -- nothing
-                # normalises this, so every capitalised project silently failed
-                # to snapshot its search state.
-                search_snapshot_name = f"{container_name}_{timestamp}".lower()
-                UI.detail(
-                    f"Triggering orchestrated search snapshot: {search_snapshot_name}..."
+                self._start_search_for_snapshot(project_meta)
+            # LDM-#1355: Elasticsearch requires snapshot names to be
+            # lowercase and rejects anything else outright:
+            #
+            #   invalid_snapshot_name_exception: Invalid snapshot name
+            #   [Saarbruecken_20260826_120000], must be lowercase
+            #
+            # Unlike the index prefix -- which Liferay lowercases for us in
+            # CompanyIdIndexNameBuilder.setIndexNamePrefix -- nothing
+            # normalises this, so every capitalised project silently failed
+            # to snapshot its search state.
+            search_snapshot_name = f"{container_name}_{timestamp}".lower()
+            UI.detail(
+                f"Triggering orchestrated search snapshot: {search_snapshot_name}..."
+            )
+            # LDM-#1355: the response is now inspected. `curl -s` with no
+            # --fail and an unchecked return meant Elasticsearch's rejection
+            # was swallowed and the name was still handed back to the caller,
+            # which records it in meta as `search_snapshot`. A restore then
+            # looked for a snapshot that had never been created. A snapshot
+            # that was not taken must not be reported as taken.
+            response = self.manager.run_command(
+                [
+                    *docker_prefix,
+                    "exec",
+                    search_name,
+                    "curl",
+                    "-s",
+                    "-X",
+                    "PUT",
+                    f"localhost:9200/_snapshot/liferay_backup/{search_snapshot_name}?wait_for_completion=false",
+                    "-H",
+                    "Content-Type: application/json",
+                    "-d",
+                    json.dumps({"indices": search_index_pattern(container_name)}),
+                ],
+                check=False,
+            )
+            if not self._snapshot_accepted(response):
+                UI.warning(
+                    "Elasticsearch refused the search snapshot "
+                    f"'{search_snapshot_name}'; search state will NOT be "
+                    "included in this snapshot."
                 )
-                # LDM-#1355: the response is now inspected. `curl -s` with no
-                # --fail and an unchecked return meant Elasticsearch's rejection
-                # was swallowed and the name was still handed back to the caller,
-                # which records it in meta as `search_snapshot`. A restore then
-                # looked for a snapshot that had never been created. A snapshot
-                # that was not taken must not be reported as taken.
-                response = self.manager.run_command(
-                    [
-                        *docker_prefix,
-                        "exec",
-                        search_name,
-                        "curl",
-                        "-s",
-                        "-X",
-                        "PUT",
-                        f"localhost:9200/_snapshot/liferay_backup/{search_snapshot_name}?wait_for_completion=false",
-                        "-H",
-                        "Content-Type: application/json",
-                        "-d",
-                        json.dumps({"indices": search_index_pattern(container_name)}),
-                    ],
-                    check=False,
-                )
-                if not self._snapshot_accepted(response):
-                    UI.warning(
-                        "Elasticsearch refused the search snapshot "
-                        f"'{search_snapshot_name}'; search state will NOT be "
-                        "included in this snapshot."
-                    )
-                    if response:
-                        UI.detail(f"Elasticsearch said: {str(response).strip()}")
-                    return None
+                if response:
+                    UI.detail(f"Elasticsearch said: {str(response).strip()}")
+                return None
         return search_snapshot_name
+
+    def _search_target(self, project_meta):
+        """The target node shared search lives on, as `_resolve_docker_prefix`."""
+        return getattr(self.manager, "target", None) or (
+            project_meta.get("target") if isinstance(project_meta, dict) else None
+        )
+
+    def _start_search_for_snapshot(self, project_meta):
+        """Start stopped shared search for the snapshot, or exit 3 (LDM-#2744).
+
+        `ensure_global_search_started` is what `ldm start` and `ldm restore`
+        use: it waits until the cluster is usable and never provisions a
+        missing container, so a snapshot cannot create an empty node and save
+        nothing from it.
+        """
+        UI.info("Shared search is not running; starting it for the search snapshot...")
+        if not self.manager.infra.ensure_global_search_started(
+            target_name=self._search_target(project_meta), fatal=False
+        ):
+            UI.die(
+                "Shared search could not be started, so no snapshot was taken: "
+                "it would not include this project's search index.",
+                tip="Start the project with 'ldm start', then run 'ldm snapshot' again.",
+                exit_code=3,
+            )
+        self.started_search_for_snapshot = True
+
+    def stop_search_started_for_snapshot(self, project_meta):
+        """Stop shared search again if the snapshot started it (LDM-#2744).
+
+        Other projects share it, so it is stopped only when no LDM project is
+        running. An unanswerable scan leaves it running: a stray running
+        container costs memory, a stopped one breaks a project's search.
+        """
+        if not self.started_search_for_snapshot:
+            return
+        self.started_search_for_snapshot = False
+        try:
+            live = self.manager.infra.scan_running_projects()
+        except Exception:
+            live = None
+        if live is None or live:
+            UI.info("Left shared search running: other LDM projects may be using it.")
+            return
+        from ldm_core.docker_service import DockerService
+
+        DockerService.stop(
+            "liferay-search-global", target_name=self._search_target(project_meta)
+        )
+        UI.info("Stopped shared search again.")
 
     @staticmethod
     def _snapshot_accepted(response):
@@ -117,7 +177,7 @@ class SearchSnapshotService:
 
         search_running = bool(
             self.manager.run_command(
-                [*docker_prefix, "ps", "-q", "-f", f"name={search_name}"]
+                [*docker_prefix, "ps", "-q", "-f", f"name=^{search_name}$"]
             )
         )
 

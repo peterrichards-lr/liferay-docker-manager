@@ -414,7 +414,7 @@ class TestInfraService(unittest.TestCase):
             self.assertIsNotNone(run_cmd)
             assert isinstance(run_cmd, list)
             self.assertIn("ES_JAVA_OPTS=-Xms512m -Xmx512m", run_cmd)
-            self.assertIn("processors=1", run_cmd)
+            self.assertIn("thread_pool.search.size=4", run_cmd)
 
     @patch("ldm_core.docker_service.DockerService.exists", return_value=False)
     @patch("ldm_core.handlers.infra.get_actual_home", return_value=Path("/tmp"))
@@ -484,7 +484,7 @@ class TestInfraService(unittest.TestCase):
             self.assertIsNotNone(run_cmd)
             assert isinstance(run_cmd, list)
             self.assertIn("ES_JAVA_OPTS=-Xms256m -Xmx256m", run_cmd)
-            self.assertIn("processors=1", run_cmd)
+            self.assertIn("thread_pool.search.size=4", run_cmd)
 
     @patch("ldm_core.docker_service.DockerService.exists", return_value=False)
     @patch("ldm_core.handlers.infra.get_actual_home", return_value=Path("/tmp"))

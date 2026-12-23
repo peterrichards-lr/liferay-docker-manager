@@ -77,8 +77,8 @@ LDM automatically configures Liferay's database pool settings to be lean by defa
 The global search container (`liferay-search-global`) is configured with strict footprint gates:
 
 * **Heap limits**: Restricts the Elasticsearch Java heap space to **512MB** by default (`-Xms512m -Xmx512m`).
-* **CPU scheduling**: Forces `-e "processors=1"` configuration.
-* **Resource Saved**: Prevents Elasticsearch from aggressively consuming multi-gigabyte RAM allocations and pinning multiple CPU cores during reindexing.
+* **Search threads**: Sets `-e "thread_pool.search.size=4"`. Elasticsearch 8 derives its boolean clause limit from the heap and this pool (heap / 16 KB / search threads, at least 1024); left to size itself from the host's CPUs, the pool made the limit about 1000 on a 20-CPU host, and searches by users who are not administrators failed. Four threads give 8192 clauses at the default heap ([LDM-#2734](https://github.com/peterrichards-lr/liferay-docker-manager/issues/2734)). The CPUs Elasticsearch uses are not restricted: the `processors=1` LDM passed before was never read by Elasticsearch 8.
+* **Resource Saved**: Prevents Elasticsearch from aggressively consuming multi-gigabyte RAM allocations.
 
 #### 4. Smart Cache Hydration (Fast volume restore)
 
@@ -247,4 +247,4 @@ This maps your local Liferay HTTP port (`8080`) to a free, secure Cloudflare tun
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*
+*Last Updated: 2026-12-23* | *Last Reviewed: 2026-12-23*
