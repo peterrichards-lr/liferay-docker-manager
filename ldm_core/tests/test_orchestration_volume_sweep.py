@@ -28,75 +28,79 @@ def _sweep():
     return _sweep_project_volumes
 
 
+def _owner(stem, uuid="", volumes=()):
+    from ldm_core.runtime.ownership import Owner
+
+    return Owner(stem=stem, uuid=uuid, aliases={stem}, volume_names=set(volumes))
+
+
 class TestProjectVolumeSweep(unittest.TestCase):
+    """The helper, given an inventory as `docker volume ls --format` prints it.
+
+    Since LDM-#2777 the sweep lists volumes with their labels and decides
+    ownership itself, so the fake answers the inventory call rather than one
+    call per filter. `test_teardown_spares_prefixed_projects.py` covers the
+    cross-project cases against a fake that evaluates real filters.
+    """
+
     def setUp(self):
         self.manager = MagicMock()
+        self.manager.non_interactive = True
         self.calls = []
 
-    def _runner(self, volumes_by_filter, rm_result=""):
-        """Fake run_command: answers `volume ls` per filter, records `volume rm`."""
+    def _runner(self, rows, rm_result=""):
+        """rows: [(name, uuid, project)] as the inventory reports them."""
 
         def run(cmd, **kw):
             self.calls.append(list(cmd))
             if "volume" in cmd and "ls" in cmd:
-                flt = cmd[cmd.index("--filter") + 1]
-                return volumes_by_filter.get(flt, "")
+                return "\n".join(f"{n}\t{u}\t{p}\t" for n, u, p in rows)
             if "volume" in cmd and "rm" in cmd:
                 return rm_result
-            if "df" in cmd:
-                return ""
             return ""
 
         return run
 
+    def _removed(self):
+        return {c[-1] for c in self.calls if "volume" in c and "rm" in c}
+
     def test_volumes_are_found_by_uuid_label(self):
         """The UUID is exact and survives a rename (LDM-#1395)."""
         self.manager.run_command = self._runner(
-            {"label=com.liferay.ldm.project.uuid=abc-123": "proj-data\nproj-state"}
+            [("proj-data", "abc-123", ""), ("renamed-state", "abc-123", "")]
         )
         with patch("ldm_core.runtime.orchestration.UI"):
-            _sweep()(self.manager, ["docker"], "proj", "abc-123")
+            _sweep()(self.manager, ["docker"], _owner("proj", "abc-123"))
+        self.assertEqual({"proj-data", "renamed-state"}, self._removed())
 
-        removed = [c for c in self.calls if "rm" in c]
-        names = {c[-1] for c in removed}
-        self.assertEqual({"proj-data", "proj-state"}, names)
-
-    def test_unlabelled_legacy_volumes_are_found_by_name_prefix(self):
+    def test_unlabelled_legacy_volumes_are_found_by_their_derived_names(self):
         """17 of 32 volumes on the measured machine had no usable label."""
         self.manager.run_command = self._runner(
-            {"name=^legacy-": "legacy-data\nlegacy-state"}
+            [("legacy-data", "", ""), ("legacy-state", "", "")]
         )
+        owner = _owner("legacy", volumes=("legacy-data", "legacy-state"))
         with patch("ldm_core.runtime.orchestration.UI"):
-            _sweep()(self.manager, ["docker"], "legacy", None)
-
-        names = {c[-1] for c in self.calls if "rm" in c}
+            _sweep()(self.manager, ["docker"], owner)
         self.assertEqual(
             {"legacy-data", "legacy-state"},
-            names,
+            self._removed(),
             "volumes predating LDM-#1267 labelling were left behind.",
         )
 
-    def test_a_volume_matched_twice_is_removed_once(self):
-        """Label and name filters overlap; a double rm would error needlessly."""
-        self.manager.run_command = self._runner(
-            {
-                "label=com.liferay.ldm.project=dup": "dup-data",
-                "name=^dup-": "dup-data",
-            }
-        )
+    def test_a_volume_listed_once_is_removed_once(self):
+        self.manager.run_command = self._runner([("dup-data", "", "dup")])
         with patch("ldm_core.runtime.orchestration.UI"):
-            _sweep()(self.manager, ["docker"], "dup", None)
-
-        rms = [c for c in self.calls if "rm" in c]
+            _sweep()(self.manager, ["docker"], _owner("dup"))
+        rms = [c for c in self.calls if "volume" in c and "rm" in c]
         self.assertEqual(1, len(rms), f"removed more than once: {rms}")
 
     def test_a_volume_still_in_use_is_reported_not_swallowed(self):
         """An invisible cleanup failure is the defect, not the leftover volume."""
         self.manager.run_command = self._runner(
-            {"name=^busy-": "busy-data"}, rm_result=None
+            [("busy-data", "", "busy")], rm_result=None
         )
         with patch("ldm_core.runtime.orchestration.UI") as ui:
-            _sweep()(self.manager, ["docker"], "busy", None)
+            _sweep()(self.manager, ["docker"], _owner("busy"))
         self.assertTrue(
             ui.warning.called,
             "a volume that could not be removed was not reported at all.",
@@ -104,9 +108,9 @@ class TestProjectVolumeSweep(unittest.TestCase):
 
     def test_nothing_found_is_silent(self):
         """A project with no volumes must not emit noise on every teardown."""
-        self.manager.run_command = self._runner({})
+        self.manager.run_command = self._runner([])
         with patch("ldm_core.runtime.orchestration.UI") as ui:
-            _sweep()(self.manager, ["docker"], "empty", None)
+            _sweep()(self.manager, ["docker"], _owner("empty"))
         self.assertFalse(ui.warning.called)
         self.assertFalse(ui.success.called)
 
@@ -142,12 +146,12 @@ class TestCmdDownSweepsVolumes(unittest.TestCase):
             ):
                 recorded.append(list(cmd))
                 if "volume" in cmd and "ls" in cmd:
-                    flt = cmd[cmd.index("--filter") + 1]
-                    return "sweepme-data" if flt.startswith("name=^") else ""
+                    # An unlabelled volume with this project's derived name.
+                    return "sweepme-data\t\t\t"
                 return ""
 
             def read_meta(self, *a, **k):
-                return {"project_name": "sweepme"}
+                return {"project_name": "sweepme", "container_name": "sweepme"}
 
             def detect_project_path(self, *a, **k):
                 return tmp

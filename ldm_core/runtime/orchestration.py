@@ -183,72 +183,69 @@ def _reset_volume_for(target, container_name, meta):
     return None
 
 
-def _sweep_project_volumes(manager, docker_prefix, project_name, project_uuid=None):
+def _sweep_project_volumes(
+    manager, docker_prefix, this, others=(), consider_ambiguous=True
+):
     """Removes the volumes belonging to a project being deleted (LDM-#1414).
 
-    Mirrors the container sweep above, and for the same reason: `compose down -v`
-    cannot run when the compose file is missing, and that is exactly when
-    volumes get stranded.
+    `compose down -v` removes the volumes a compose file declares, but it cannot
+    run when that file is missing, and then volumes are stranded. This finds
+    them by ownership, not by name filter (LDM-#2777): see
+    `ldm_core/runtime/ownership.py` for the order of evidence.
 
-    Three filters, most precise first:
-
-    - `com.liferay.ldm.project.uuid` (LDM-#1395) is exact and survives a rename,
-      because the UUID is the project's identity rather than its current name.
-    - `com.liferay.ldm.project` covers volumes stamped before the UUID existed.
-    - a `<project>-` name prefix covers volumes predating any labelling at all
-      (LDM-#1267). The container sweep already trusts the same prefix, so this
-      is not a new class of risk -- and on a machine measured for #1414, 17 of
-      32 volumes were obviously LDM's by name yet invisible to every label
-      filter.
+    - OWNED volumes are removed.
+    - FOREIGN volumes are never touched. Before #2777 a `name=^<project>-`
+      filter removed `demo-staging`'s volumes, database included, when `demo`
+      was deleted.
+    - AMBIGUOUS volumes -- unlabelled, named like this project, but not a name
+      it declares -- are listed and need their own answer, default No. Under
+      `-y` they are skipped with a warning: skipping leaves disk space to
+      reclaim with `ldm prune --legacy-volumes`, deleting would lose data, and
+      prune already treats name-only evidence the same way.
 
     Never raises: a teardown that fails because cleanup failed is worse than one
-    that leaves a volume behind and says so.
-
-    Bounded with the LDM-#1421 constants. A `docker volume rm` against a stalled
-    daemon hangs exactly like any other call, and #1421's guard caught these two
-    the moment this branch was rebased onto it -- which is the guard working as
-    intended rather than an inconvenience.
+    that leaves a volume behind and says so. Bounded with the LDM-#1421
+    constants.
     """
-    filters = []
-    if project_uuid:
-        filters.append(f"label=com.liferay.ldm.project.uuid={project_uuid}")
-    filters.append(f"label=com.liferay.ldm.project={project_name}")
-    filters.append(f"name=^{project_name}-")
+    from ldm_core.runtime.ownership import AMBIGUOUS, FOREIGN, OWNED, resolve
 
-    found = []
     try:
-        for flt in filters:
-            out = manager.run_command(
-                [
-                    *docker_prefix,
-                    "volume",
-                    "ls",
-                    "--filter",
-                    flt,
-                    "--format",
-                    "{{.Name}}",
-                ],
-                check=False,
-                capture_output=True,
-                timeout=_DOCKER_PROBE_TIMEOUT,
-            )
-            if not out:
-                continue
-            for line in out.splitlines():
-                name = line.strip()
-                if name and name not in found:
-                    found.append(name)
+        found = resolve(
+            manager, docker_prefix, "volume", this, others, _DOCKER_PROBE_TIMEOUT
+        )
     except Exception as e:
-        UI.debug(f"Volume sweep lookup failed for '{project_name}': {e}")
+        UI.debug(f"Volume sweep lookup failed for '{this.stem}': {e}")
         return
 
-    if not found:
+    for name in found[FOREIGN]:
+        UI.detail(f"  Leaving volume '{name}': it belongs to another project.")
+
+    to_remove = list(found[OWNED])
+    # After a successful `compose down -v` the project's declared volumes are
+    # already gone, so a name-only match is nothing this teardown created.
+    ambiguous = found[AMBIGUOUS] if consider_ambiguous else []
+    if ambiguous:
+        UI.warning(
+            f"{len(ambiguous)} unlabelled volume(s) are named like '{this.stem}' "
+            "but cannot be proven to be its:"
+        )
+        for name in ambiguous:
+            print(f"    {UI.CYAN}{name}{UI.COLOR_OFF}")
+        if getattr(manager, "non_interactive", False):
+            UI.warning(
+                "  Left in place. Remove them with 'ldm prune --legacy-volumes' "
+                "once you know they are not needed."
+            )
+        elif UI.confirm("Remove these volumes as well?", "N"):
+            to_remove.extend(ambiguous)
+
+    if not to_remove:
         return
 
     sizes = _volume_sizes(manager, docker_prefix)
 
     removed = []
-    for name in found:
+    for name in to_remove:
         try:
             res = manager.run_command(
                 [*docker_prefix, "volume", "rm", name],
@@ -265,20 +262,51 @@ def _sweep_project_volumes(manager, docker_prefix, project_name, project_uuid=No
         # In use by another container, most likely. Say so: an invisible
         # failure here is what #1414 is about.
         UI.warning(
-            f"Could not remove {len(found)} volume(s) for '{project_name}'; "
+            f"Could not remove {len(to_remove)} volume(s) for '{this.stem}'; "
             "they may still be in use. Run 'ldm prune' once nothing needs them."
         )
         return
 
     reclaimed = ", ".join(s for s in (sizes.get(n) for n in removed) if s)
     if reclaimed:
-        UI.success(
-            f"Removed {len(removed)} volume(s) for '{project_name}' ({reclaimed})."
-        )
+        UI.success(f"Removed {len(removed)} volume(s) for '{this.stem}' ({reclaimed}).")
     else:
-        UI.success(f"Removed {len(removed)} volume(s) for '{project_name}'.")
+        UI.success(f"Removed {len(removed)} volume(s) for '{this.stem}'.")
     for name in removed:
         UI.detail(f"  - {name}")
+
+
+def _sweep_project_containers(manager, docker_prefix, this, others=()):
+    """Force-removes leftover containers this project owns (LDM-#888, #2777).
+
+    Only OWNED containers: every compose container carries the compose project
+    label, so a container never needs a name prefix to be found, and an
+    unlabelled one is ours only if its name is one we declare (the share
+    inspector proxy, for instance). Before #2777 a `name=^/<project>-` filter
+    removed `demo-staging`'s containers on every `ldm rm`/`down`/`reset` of
+    `demo`. Never raises.
+    """
+    from ldm_core.runtime.ownership import FOREIGN, OWNED, resolve
+
+    try:
+        found = resolve(
+            manager, docker_prefix, "container", this, others, _DOCKER_PROBE_TIMEOUT
+        )
+    except Exception as e:
+        UI.debug(f"Standalone container sweeper warning for '{this.stem}': {e}")
+        return
+    for name in found[FOREIGN]:
+        UI.detail(f"  Leaving container '{name}': it belongs to another project.")
+    if found[OWNED]:
+        try:
+            manager.run_command(
+                [*docker_prefix, "rm", "-f", *found[OWNED]],
+                check=False,
+                capture_output=True,
+                timeout=_DOCKER_REMOVE_TIMEOUT,
+            )
+        except Exception as e:
+            UI.debug(f"Standalone container sweeper warning for '{this.stem}': {e}")
 
 
 class OrchestrationService(BaseHandler):
@@ -940,17 +968,16 @@ class OrchestrationService(BaseHandler):
     ):
         """Tears down project containers and volumes.
 
-        `sweep_volumes` controls only the NO-COMPOSE-FILE fallback below, not
-        the `-v` on the compose command (LDM-#2118).
+        After `compose down`, two sweeps remove leftovers: containers always,
+        volumes only with `delete` or `volumes`. `sweep_volumes=False` turns
+        the volume sweep off (reset, LDM-#2118); it does not affect the `-v` on
+        the compose command.
 
-        The fallback identifies a project's volumes partly by the name prefix
-        `<project>-`, which is a heuristic, not an identity: a project called
-        `demo-staging` has volumes that match a sweep of `demo`. That is an
-        accepted trade for `--delete` -- deliberate, confirmed, and documented
-        on `_sweep_project_volumes` -- but not for `reset`, which is a routine
-        operation on a project the user intends to keep. `compose down -v`
-        needs no such guess: it removes the volumes the compose file itself
-        declares.
+        Both sweeps decide ownership from labels and exact names
+        (`ldm_core/runtime/ownership.py`), never from a name prefix alone
+        (LDM-#2777). Before that, a project called `demo-staging` lost its
+        containers on every `rm`/`down`/`reset` of `demo`, and its volumes on
+        `rm demo --delete`.
         """
         is_dry_run = getattr(self.manager, "dry_run", False)
 
@@ -1033,6 +1060,10 @@ class OrchestrationService(BaseHandler):
         # removed one project, failed on a sleeping node, and never attempted
         # the two after it.
         failures = []
+        # LDM-#2777: every registered project's identity, read once before
+        # anything is removed, so a project torn down earlier in an `--all`
+        # run still protects its own leftovers from the ones after it.
+        others_cache = None
         for root in targets:
             UI.warning(f"Tearing down stack: {root.name}")
 
@@ -1161,45 +1192,19 @@ class OrchestrationService(BaseHandler):
                         f"No docker-compose.yml found in {root}. Skipping docker-compose down."
                     )
 
-                # Sweep and force-remove any leftover standalone/orphaned containers for this project
+                # Sweep and force-remove any leftover standalone/orphaned
+                # containers this project owns -- by ownership, never by a
+                # name prefix (LDM-#2777).
+                from ldm_core.runtime.ownership import other_owners, owner_for
+
                 meta_disk = self.manager.read_meta(root)
-                project_name = (
-                    meta_disk.get("project_name", root.name) if meta_disk else root.name
+                this_owner = owner_for(root, meta_disk or {})
+                if others_cache is None:
+                    others_cache = other_owners(self.manager)
+                others = [o for o in others_cache if o.stem != this_owner.stem]
+                _sweep_project_containers(
+                    self.manager, docker_prefix, this_owner, others
                 )
-                try:
-                    for flt in [
-                        f"label=com.liferay.ldm.project={project_name}",
-                        f"name=^/{project_name}-",
-                    ]:
-                        ps_output = self.manager.run_command(
-                            [
-                                *docker_prefix,
-                                "ps",
-                                "-a",
-                                "--filter",
-                                flt,
-                                "--format",
-                                "{{.ID}}",
-                            ],
-                            check=False,
-                            capture_output=True,
-                            timeout=_DOCKER_PROBE_TIMEOUT,
-                        )
-                        if ps_output:
-                            c_ids = [
-                                c.strip() for c in ps_output.splitlines() if c.strip()
-                            ]
-                            if c_ids:
-                                self.manager.run_command(
-                                    [*docker_prefix, "rm", "-f", *c_ids],
-                                    check=False,
-                                    capture_output=True,
-                                    timeout=_DOCKER_REMOVE_TIMEOUT,
-                                )
-                except Exception as e:
-                    UI.debug(
-                        f"Standalone container sweeper warning for '{project_name}': {e}"
-                    )
 
                 # LDM-#1414: mirror the container sweep for VOLUMES. Containers
                 # have been swept by label since #1267; volumes never were, and
@@ -1215,8 +1220,9 @@ class OrchestrationService(BaseHandler):
                     _sweep_project_volumes(
                         self.manager,
                         docker_prefix,
-                        project_name,
-                        (meta_disk or {}).get("uuid"),
+                        this_owner,
+                        others,
+                        consider_ambiguous=not (root / "docker-compose.yml").exists(),
                     )
 
             if delete:

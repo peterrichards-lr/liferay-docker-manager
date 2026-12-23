@@ -141,6 +141,17 @@ the project directory. Before the directory goes, LDM archives the part of it
 that cannot be regenerated to `~/.ldm/removed/<project>-<timestamp>.tar.gz`, and
 names the path in its output (LDM-#1703).
 
+Only this project's containers and volumes are removed. LDM decides what is
+the project's from the labels it stamps on everything it creates (the project
+UUID, the project name, the compose project) and from the exact names the
+project declares, never from a name prefix alone. Removing `demo` therefore
+leaves `demo-staging` untouched (LDM-#2777).
+
+An unlabelled volume that is merely named like the project -- `demo-old-data`,
+say, left over from a project that no longer exists -- is listed and needs its
+own answer, which defaults to No. With `-y` it is left in place, and
+`ldm prune --legacy-volumes` removes it once you know it is not needed.
+
 The archive holds four things and nothing else:
 
 | Kept | Why |
@@ -440,4 +451,4 @@ ldm re-seed demo              # Total project reset to Day Zero (Seeded)
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-11* | *Last Reviewed: 2026-12-11*
+*Last Updated: 2026-12-23* | *Last Reviewed: 2026-12-23*
