@@ -4581,12 +4581,17 @@ cat > "${LDM_WORKSPACE}/${ANNOUNCE_TEST_PROJ}/meta" <<EOF
 {"tag": "2026.q1.7-lts", "container_name": "${ANNOUNCE_TEST_PROJ}", "port": 8099, "db_type": "postgresql", "target": "${ANNOUNCE_TEST_NODE}"}
 EOF
 log_and_run "Target Add (TEST-NET-1 Remote Node)" "$LDM_CMD" -y target add "$ANNOUNCE_TEST_NODE" --host 192.0.2.10
-docker context rm "$ANNOUNCE_TEST_NODE" >/dev/null 2>&1 || true
+# Plain rm first, then -f, which removes a context even while it is in use.
+# Docker's own message is kept: a refusal here used to say nothing about why.
+ANNOUNCE_CTX_RM=$(docker context rm "$ANNOUNCE_TEST_NODE" 2>&1) \
+    || ANNOUNCE_CTX_RM=$(docker context rm -f "$ANNOUNCE_TEST_NODE" 2>&1) || true
 
 # Refuse to continue rather than hang: with the context still present, the
 # `ldm list` below would dial 192.0.2.10 over SSH and block.
 if docker context ls --format '{{.Name}}' 2>/dev/null | grep -qx "$ANNOUNCE_TEST_NODE"; then
     echo "❌ ERROR: could not remove Docker context '${ANNOUNCE_TEST_NODE}'." | tee -a "$RESULTS_FILE_TMP"
+    echo "   docker context rm said: ${ANNOUNCE_CTX_RM:-<nothing>}" | tee -a "$RESULTS_FILE_TMP"
+    echo "   Current context: $(docker context show 2>&1)" | tee -a "$RESULTS_FILE_TMP"
     echo "   Refusing to continue: 'ldm list' would block on an SSH connect to 192.0.2.10." | tee -a "$RESULTS_FILE_TMP"
     cleanup_1383_artifacts
     exit 1

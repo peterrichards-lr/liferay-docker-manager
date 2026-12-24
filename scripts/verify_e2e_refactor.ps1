@@ -4559,14 +4559,27 @@ try {
     Set-Content -Path (Join-Path $announceDir "meta") -Value $announceMeta -Encoding ASCII
 
     Log-AndRun "Target Add (TEST-NET-1 Remote Node)" $LDM_CMD "-y target add $ANNOUNCE_TEST_NODE --host 192.0.2.10"
-    Invoke-Cleanup "docker" "context rm $ANNOUNCE_TEST_NODE"
+    # Plain rm first, then -f, which removes a context even while it is in
+    # use. Docker's own message is kept: a refusal here used to say nothing
+    # about why.
+    $oldEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $ctxRmOut = (& docker context rm $ANNOUNCE_TEST_NODE 2>&1 | ForEach-Object { "$_" }) -join " "
+        if ($LASTEXITCODE -ne 0) {
+            $ctxRmOut = (& docker context rm -f $ANNOUNCE_TEST_NODE 2>&1 | ForEach-Object { "$_" }) -join " "
+        }
+        $ctxCurrent = (& docker context show 2>&1 | ForEach-Object { "$_" }) -join " "
+    } finally {
+        $ErrorActionPreference = $oldEAP
+    }
 
     # Refuse to continue rather than hang: with the context still present, the
     # `ldm list` below would dial 192.0.2.10 over SSH and block.
     $ctxNames = & docker context ls --format '{{.Name}}' 2>$null
     if (($ctxNames -join "`n") -split "`n" -contains $ANNOUNCE_TEST_NODE) {
         Remove-Ldm1383Artifacts
-        throw "Could not remove Docker context '$ANNOUNCE_TEST_NODE'; refusing to continue because 'ldm list' would block on an SSH connect to 192.0.2.10."
+        throw "Could not remove Docker context '$ANNOUNCE_TEST_NODE'; refusing to continue because 'ldm list' would block on an SSH connect to 192.0.2.10.`n   docker context rm said: $ctxRmOut`n   Current context: $ctxCurrent"
     }
 
     $announceOut = (& $LDM_CMD list 2>&1) -join "`n"
