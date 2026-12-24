@@ -627,8 +627,13 @@ jobs:
   macos-smoke:
     needs: build
     runs-on: macos-latest
+    # Not on pull requests. macOS runners are scarce: this job waited, was
+    # cancelled, and had to be skipped at merge on nearly every PR. It blocks
+    # nothing -- the macOS binaries are built on Linux (LDM-#2686) -- so it
+    # runs where a real Mac adds evidence: every published tag (the release
+    # skill checks it passed before promoting), preview tags, and on demand.
     if: |
-      startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/preview-') || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+      startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/preview-') || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v7
 
