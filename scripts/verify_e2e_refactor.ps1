@@ -5942,7 +5942,10 @@ zf.close()
         foreach ($key in @("last_started_at")) {
             # The raw string, not a parsed date: ConvertFrom-Json turns ISO
             # strings into DateTime on PowerShell 7 and loses the offset.
-            if ($infoMetaRaw -cnotmatch ('"' + $key + '"\s*:\s*"[^"]*T[^"]*(Z|[+-]\d\d:\d\d)"')) {
+            # Joined first: a native command's output is an array of lines,
+            # and -cnotmatch on an array returns the lines that do not match
+            # -- never empty for pretty-printed JSON, so it always threw.
+            if ((@($infoMetaRaw) -join "`n") -cnotmatch ('"' + $key + '"\s*:\s*"[^"]*T[^"]*(Z|[+-]\d\d:\d\d)"')) {
                 throw "$key has no timezone"
             }
         }
