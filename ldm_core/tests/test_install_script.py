@@ -741,9 +741,15 @@ class TestInstallPs1(_InstallerTestBase):
         Microsoft.PowerShell.Utility, which has no Get-FileHash. The installer
         must verify the checksum without it."""
         archive = self.asset()
+        # Expand-Archive too (LDM-#2797, pre.2): PowerShell 7's copy of the
+        # module fails in 5.1 with "Cannot find an overload for
+        # ExtractToDirectory and the argument count: 3".
         command = (
             "function global:Get-FileHash { throw "
             "\"The term 'Get-FileHash' is not recognized\" }; "
+            "function global:Expand-Archive { throw "
+            '\'Cannot find an overload for "ExtractToDirectory" '
+            'and the argument count: "3".\' }; '
             f"& '{INSTALL_PS1}' -Archive '{archive}' "
             f"-Checksums '{archive.parent / 'checksums.txt'}'"
         )
