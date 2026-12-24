@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.28.2-pre.2] - 2026-12-24
+
+### Fixed
+
+- **`ldm upgrade` run from PowerShell 7 no longer fails with "Get-FileHash is not recognized"** (LDM-#2797). The updater runs in Windows PowerShell 5.1 and inherited PowerShell 7's module path, so it loaded PowerShell 7's modules, which 5.1 cannot use. The updater now starts with that module path removed, and the installer computes the download checksum without `Get-FileHash`. A download whose checksum does not match is still refused.
+
 ## [v2.28.2-pre.1] - 2026-12-23
 
 ### Added
