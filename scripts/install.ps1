@@ -354,9 +354,19 @@ try {
 
     # --- Unpack --------------------------------------------------------------
 
+    # Not Expand-Archive, for the reason Get-Sha256Hex avoids Get-FileHash: an
+    # upgrade started from PowerShell 7 can hand 5.1 PowerShell 7's copy of
+    # Microsoft.PowerShell.Archive, which calls a three-argument
+    # ZipFile.ExtractToDirectory that .NET Framework lacks ("Cannot find an
+    # overload for ExtractToDirectory and the argument count: 3"). The
+    # two-argument form exists in both, and refuses entries that would land
+    # outside $Unpack.
     $Unpack = Join-Path $Stage 'unpack'
     try {
-        Expand-Archive -LiteralPath $ArchiveFile -DestinationPath $Unpack
+        if (-not ('System.IO.Compression.ZipFile' -as [type])) {
+            [void][System.Reflection.Assembly]::LoadWithPartialName('System.IO.Compression.FileSystem')
+        }
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($ArchiveFile, $Unpack)
     } catch {
         Stop-Install "Could not unpack ${ArchiveBase}: $($_.Exception.Message)"
     }
