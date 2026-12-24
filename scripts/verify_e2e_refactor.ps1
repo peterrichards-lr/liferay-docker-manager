@@ -2659,6 +2659,27 @@ function Test-TeardownSparesPrefixedProject {
             }
         }
 
+        # LDM-#2778: a project LDM creates records it, once. 'ldm run --no-up'
+        # is a real creation path, unlike the smoke project's hand-written meta.
+        $createdRaw = $null | & $LdmCmd info $proj --json --meta 2>$null
+        $createdProblem = $null
+        try {
+            $createdMeta = (ConvertFrom-LdmJson -Raw $createdRaw -Label "info --json --meta").meta
+            if ($null -eq $createdMeta) { throw "no meta object" }
+            foreach ($key in @("created_at", "created_by", "created_on")) {
+                if ([string]::IsNullOrEmpty([string]$createdMeta.$key)) { throw "$key missing" }
+            }
+            if ([string]$createdMeta.created_via -cne "run") { throw "created_via is not run: '$($createdMeta.created_via)'" }
+            # The raw string: ConvertFrom-Json on PowerShell 7 turns ISO
+            # strings into DateTime and loses the offset.
+            if (([string]$createdRaw) -cnotmatch '"created_at"\s*:\s*"[^"]*T[^"]*(Z|[+-]\d\d:\d\d)"') { throw "created_at has no timezone" }
+        } catch {
+            $createdProblem = "$_"
+        }
+        if ($createdProblem) {
+            return @{ Ok = $false; Message = "[ERROR] ERROR: a project created by 'ldm run --no-up' carries no creation record (LDM-#2778): ${createdProblem}`n   Output was: ${createdRaw}" }
+        }
+
         $delOut = & $LdmCmd rm $proj --delete -y 2>&1 | ConvertTo-LdmText
         $delCode = $LASTEXITCODE
 
@@ -2696,7 +2717,7 @@ function Test-TeardownSparesPrefixedProject {
         & $cleanup
     }
 
-    return @{ Ok = $true; Message = "[SUCCESS] '--delete' removed '$proj' and left '$sibling' untouched (LDM-#2777)." }
+    return @{ Ok = $true; Message = "[SUCCESS] '--delete' removed '$proj' and left '$sibling' untouched (LDM-#2777); a created project records its creation (LDM-#2778)." }
 }
 
 function Test-NodeDeleteAnnouncesAndDegrades {
@@ -2857,6 +2878,21 @@ function Test-BringupTimeoutIsReadByTheBinary {
     $runDir = Join-Path $WorkDir "bringup-work"
     $proj = "ldmbringup"
 
+    # LDM-#2800: the names are the suite's own. A run stopped part-way through
+    # this check leaves ldmbringup-* volumes carrying the old project's UUID,
+    # and the next run's new project is then rightly refused ("Starting now
+    # would boot on that project's data"). Clear them before and after.
+    # -cmatch: Docker names are case-sensitive.
+    $purge = {
+        foreach ($c in @(& docker ps -a --format '{{.Names}}' 2>$null)) {
+            if ($c -cmatch "^$proj(-|$)") { & docker rm -f $c 2>&1 | Out-Null }
+        }
+        foreach ($v in @(& docker volume ls --format '{{.Name}}' 2>$null)) {
+            if ($v -cmatch "^$proj-") { & docker volume rm -f $v 2>&1 | Out-Null }
+        }
+    }
+    & $purge
+
     foreach ($d in @($isoHome, $runDir)) {
         if (Test-Path $d) { Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue }
         New-Item -ItemType Directory -Path $d -Force | Out-Null
@@ -2882,7 +2918,7 @@ function Test-BringupTimeoutIsReadByTheBinary {
         }
     } finally {
         & $LdmCmd rm $proj --delete -y 2>&1 | Out-Null
-        & docker rm -f $proj "$proj-db" 2>&1 | Out-Null
+        & $purge
         Set-Location $startLocation
         if ($null -eq $prevHome) {
             Remove-Item Env:LDM_HOME -ErrorAction SilentlyContinue
@@ -4523,14 +4559,27 @@ try {
     Set-Content -Path (Join-Path $announceDir "meta") -Value $announceMeta -Encoding ASCII
 
     Log-AndRun "Target Add (TEST-NET-1 Remote Node)" $LDM_CMD "-y target add $ANNOUNCE_TEST_NODE --host 192.0.2.10"
-    Invoke-Cleanup "docker" "context rm $ANNOUNCE_TEST_NODE"
+    # Plain rm first, then -f, which removes a context even while it is in
+    # use. Docker's own message is kept: a refusal here used to say nothing
+    # about why.
+    $oldEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $ctxRmOut = (& docker context rm $ANNOUNCE_TEST_NODE 2>&1 | ForEach-Object { "$_" }) -join " "
+        if ($LASTEXITCODE -ne 0) {
+            $ctxRmOut = (& docker context rm -f $ANNOUNCE_TEST_NODE 2>&1 | ForEach-Object { "$_" }) -join " "
+        }
+        $ctxCurrent = (& docker context show 2>&1 | ForEach-Object { "$_" }) -join " "
+    } finally {
+        $ErrorActionPreference = $oldEAP
+    }
 
     # Refuse to continue rather than hang: with the context still present, the
     # `ldm list` below would dial 192.0.2.10 over SSH and block.
     $ctxNames = & docker context ls --format '{{.Name}}' 2>$null
     if (($ctxNames -join "`n") -split "`n" -contains $ANNOUNCE_TEST_NODE) {
         Remove-Ldm1383Artifacts
-        throw "Could not remove Docker context '$ANNOUNCE_TEST_NODE'; refusing to continue because 'ldm list' would block on an SSH connect to 192.0.2.10."
+        throw "Could not remove Docker context '$ANNOUNCE_TEST_NODE'; refusing to continue because 'ldm list' would block on an SSH connect to 192.0.2.10.`n   docker context rm said: $ctxRmOut`n   Current context: $ctxCurrent"
     }
 
     $announceOut = (& $LDM_CMD list 2>&1) -join "`n"
@@ -5870,23 +5919,27 @@ zf.close()
         throw "ldm info --json schema verification failed: $_"
     }
 
-    # LDM-#2780/#2778/#2779: parity with the .sh. 'info --json --meta' passes
-    # the project's meta through, filtered. This project was created and
-    # started by this run, so it must carry its creation record and its last
-    # start, with timezone-aware timestamps, and none of the secrets the
-    # filter exists to drop.
+    # LDM-#2780/#2779: parity with the .sh. 'info --json --meta' passes the
+    # project's meta through, filtered. This project was started by this run,
+    # so it must carry its last start, with a timezone-aware timestamp, and
+    # none of the secrets the filter exists to drop.
+    #
+    # Not its creation record: the suite writes this project's meta by hand,
+    # so LDM never created it and rightly stamps no created_* fields.
+    # LDM-#2778 is asserted on a project LDM does create, in
+    # Test-TeardownSparesPrefixedProject.
     $infoMetaRaw = $null | & $LDM_CMD info . --json --meta 2>$null
     try {
         $metaData = ConvertFrom-LdmJson -Raw $infoMetaRaw -Label "info --json --meta"
         $meta = $metaData.meta
         if ($null -eq $meta) { throw "info --json --meta has no meta object" }
         $metaKeys = $meta.PSObject.Properties.Name
-        foreach ($key in @("created_at", "created_via", "created_by", "last_started_at", "last_started_by")) {
+        foreach ($key in @("last_started_at", "last_started_by")) {
             if ($metaKeys -notcontains $key -or [string]::IsNullOrEmpty([string]$meta.$key)) {
                 throw "$key missing from --meta (properties present: $($metaKeys -join ', '))"
             }
         }
-        foreach ($key in @("created_at", "last_started_at")) {
+        foreach ($key in @("last_started_at")) {
             # The raw string, not a parsed date: ConvertFrom-Json turns ISO
             # strings into DateTime on PowerShell 7 and loses the offset.
             if ($infoMetaRaw -cnotmatch ('"' + $key + '"\s*:\s*"[^"]*T[^"]*(Z|[+-]\d\d:\d\d)"')) {
@@ -5900,7 +5953,7 @@ zf.close()
             if ($key -match "password|secret|token") { throw "$key leaked into --meta" }
         }
         if ($infoKeys -contains "meta") { throw "plain --json must not carry meta" }
-        Write-Verdict "[SUCCESS] ldm info --json --meta carries the creation and last-start record, and no secrets (LDM-#2780/#2778/#2779)."
+        Write-Verdict "[SUCCESS] ldm info --json --meta carries the last-start record, and no secrets (LDM-#2780/#2779)."
     } catch {
         throw "ldm info --json --meta verification failed: $_"
     }

@@ -3726,6 +3726,25 @@ verify_teardown_spares_prefixed_project() {
             alpine:3 true >/dev/null || { _pfx_cleanup; echo "❌ ERROR: could not create container ${name}."; return 1; }
     done
 
+    # LDM-#2778: a project LDM creates records it, once. `ldm run --no-up`
+    # is a real creation path, unlike the smoke project's hand-written meta.
+    local created_out
+    created_out=$(cd "$run_dir" && LDM_HOME="$iso_home" "$ldm_cmd" info "$proj" --json --meta </dev/null 2>/dev/null || true)
+    if ! "$VENV_PYTHON" -c "
+import json, sys
+from datetime import datetime
+meta = json.loads(sys.stdin.read()).get('meta') or {}
+for key in ('created_at', 'created_by', 'created_on'):
+    assert meta.get(key), key + ' missing'
+assert meta.get('created_via') == 'run', 'created_via is not run: ' + repr(meta.get('created_via'))
+assert datetime.fromisoformat(meta['created_at']).tzinfo is not None, 'created_at has no timezone'
+" <<< "$created_out"; then
+        _pfx_cleanup
+        echo "❌ ERROR: a project created by 'ldm run --no-up' carries no creation record (LDM-#2778)."
+        echo "   Output was: $(echo "$created_out" | tail -15)"
+        return 1
+    fi
+
     local del_out del_code
     del_out=$(cd "$run_dir" && LDM_HOME="$iso_home" "$ldm_cmd" rm "$proj" --delete -y 2>&1) && del_code=0 || del_code=$?
 
@@ -3758,7 +3777,7 @@ verify_teardown_spares_prefixed_project() {
         return 1
     fi
 
-    echo "✅ '--delete' removed '${proj}' and left '${sibling}' untouched (LDM-#2777)."
+    echo "✅ '--delete' removed '${proj}' and left '${sibling}' untouched (LDM-#2777); a created project records its creation (LDM-#2778)."
     return 0
 }
 
@@ -3942,11 +3961,24 @@ verify_bringup_timeout_is_read_by_the_binary() {
     rm -rf "$iso_home" "$run_dir"
     mkdir -p "$iso_home" "$run_dir" || return 1
 
+    # LDM-#2800: the names are the suite's own. A run stopped part-way through
+    # this check leaves ldmbringup-* volumes carrying the old project's UUID,
+    # and the next run's new project is then rightly refused ("Starting now
+    # would boot on that project's data"). Clear them before and after.
+    _bringup_purge() {
+        docker ps -a --format '{{.Names}}' 2>/dev/null | grep -E "^${proj}(-|\$)" \
+            | while read -r c; do docker rm -f "$c" >/dev/null 2>&1; done
+        docker volume ls --format '{{.Name}}' 2>/dev/null | grep -E "^${proj}-" \
+            | while read -r v; do docker volume rm -f "$v" >/dev/null 2>&1; done
+    }
+
     _bringup_teardown() {
         (cd "$run_dir" 2>/dev/null && LDM_HOME="$iso_home" "$ldm_cmd" rm "$proj" --delete -y >/dev/null 2>&1)
-        docker rm -f "$proj" "${proj}-db" >/dev/null 2>&1
+        _bringup_purge
         rm -rf "$iso_home" "$run_dir"
     }
+
+    _bringup_purge
 
     local out code
     out=$(cd "$run_dir" && LDM_HOME="$iso_home" LDM_BRINGUP_TIMEOUT="not-a-number" \
@@ -4549,12 +4581,17 @@ cat > "${LDM_WORKSPACE}/${ANNOUNCE_TEST_PROJ}/meta" <<EOF
 {"tag": "2026.q1.7-lts", "container_name": "${ANNOUNCE_TEST_PROJ}", "port": 8099, "db_type": "postgresql", "target": "${ANNOUNCE_TEST_NODE}"}
 EOF
 log_and_run "Target Add (TEST-NET-1 Remote Node)" "$LDM_CMD" -y target add "$ANNOUNCE_TEST_NODE" --host 192.0.2.10
-docker context rm "$ANNOUNCE_TEST_NODE" >/dev/null 2>&1 || true
+# Plain rm first, then -f, which removes a context even while it is in use.
+# Docker's own message is kept: a refusal here used to say nothing about why.
+ANNOUNCE_CTX_RM=$(docker context rm "$ANNOUNCE_TEST_NODE" 2>&1) \
+    || ANNOUNCE_CTX_RM=$(docker context rm -f "$ANNOUNCE_TEST_NODE" 2>&1) || true
 
 # Refuse to continue rather than hang: with the context still present, the
 # `ldm list` below would dial 192.0.2.10 over SSH and block.
 if docker context ls --format '{{.Name}}' 2>/dev/null | grep -qx "$ANNOUNCE_TEST_NODE"; then
     echo "❌ ERROR: could not remove Docker context '${ANNOUNCE_TEST_NODE}'." | tee -a "$RESULTS_FILE_TMP"
+    echo "   docker context rm said: ${ANNOUNCE_CTX_RM:-<nothing>}" | tee -a "$RESULTS_FILE_TMP"
+    echo "   Current context: $(docker context show 2>&1)" | tee -a "$RESULTS_FILE_TMP"
     echo "   Refusing to continue: 'ldm list' would block on an SSH connect to 192.0.2.10." | tee -a "$RESULTS_FILE_TMP"
     cleanup_1383_artifacts
     exit 1
@@ -5823,10 +5860,15 @@ else
     exit 1
 fi
 
-# LDM-#2780/#2778/#2779: `info --json --meta` passes the project's meta
-# through, filtered. This project was created and started by this run, so
-# it must carry its creation record and its last start, with timezone-aware
-# timestamps, and none of the secrets the filter exists to drop.
+# LDM-#2780/#2779: `info --json --meta` passes the project's meta through,
+# filtered. This project was started by this run, so it must carry its last
+# start, with a timezone-aware timestamp, and none of the secrets the filter
+# exists to drop.
+#
+# Not its creation record: the suite writes this project's meta by hand
+# (see "Provisioning standalone test project"), so LDM never created it and
+# rightly stamps no created_* fields. LDM-#2778 is asserted on a project LDM
+# does create, in verify_teardown_spares_prefixed_project.
 INFO_META_OUT=$("$LDM_CMD" info . --json --meta </dev/null 2>/dev/null || true)
 if "$VENV_PYTHON" -c "
 import json, sys
@@ -5834,10 +5876,9 @@ from datetime import datetime
 data = json.loads(sys.stdin.read())
 meta = data.get('meta')
 assert isinstance(meta, dict), 'info --json --meta has no meta object'
-for key in ('created_at', 'created_via', 'created_by', 'last_started_at', 'last_started_by'):
+for key in ('last_started_at', 'last_started_by'):
     assert meta.get(key), f'{key} missing from --meta'
-for key in ('created_at', 'last_started_at'):
-    assert datetime.fromisoformat(meta[key]).tzinfo is not None, f'{key} has no timezone: {meta[key]!r}'
+assert datetime.fromisoformat(meta['last_started_at']).tzinfo is not None, 'last_started_at has no timezone'
 for key in ('credentials', 'custom_env', 'last_run'):
     assert key not in meta, f'{key} must not be in --meta'
 for key in meta:
@@ -5845,7 +5886,7 @@ for key in meta:
     assert not any(w in low for w in ('password', 'secret', 'token')), f'{key} leaked into --meta'
 assert 'meta' not in json.loads(sys.argv[1]), 'plain --json must not carry meta'
 " "$INFO_JSON_OUT" <<< "$INFO_META_OUT"; then
-    report_ok "✅ ldm info --json --meta carries the creation and last-start record, and no secrets (LDM-#2780/#2778/#2779)."
+    report_ok "✅ ldm info --json --meta carries the last-start record, and no secrets (LDM-#2780/#2779)."
 else
     echo "❌ ERROR: ldm info --json --meta verification failed. Output: $INFO_META_OUT" | tee -a "$RESULTS_FILE_TMP"
     exit 1
