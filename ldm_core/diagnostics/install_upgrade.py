@@ -351,10 +351,26 @@ def encoded_command(script: str) -> str:
     return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
 
 
-def upgrade_windows(version: str, standalone: Path | None, legacy: Path | None) -> None:
-    """Stage the installer and start it in its own window; this process exits."""
+def _windows_powershell_environment():
+    """The updater's environment, without PSModulePath.
+
+    The updater runs in Windows PowerShell 5.1 (`powershell.exe`). Started from
+    PowerShell 7, LDM inherits a PSModulePath that lists PowerShell 7's module
+    folders first, and 5.1 then loads PowerShell 7's copy of
+    Microsoft.PowerShell.Utility, which lacks the script functions 5.1 keeps
+    there: the upgrade stopped at "The term 'Get-FileHash' is not recognized".
+    With the variable absent, 5.1 builds its own default.
+    """
     from ldm_core.utils import child_process_environment
 
+    env = child_process_environment()
+    for key in [k for k in env if k.upper() == "PSMODULEPATH"]:
+        del env[key]
+    return env
+
+
+def upgrade_windows(version: str, standalone: Path | None, legacy: Path | None) -> None:
+    """Stage the installer and start it in its own window; this process exits."""
     # In <install>\.staging, never %TEMP% (LDM-#2787). Not removed here: the
     # updater window outlives this process and deletes the folder itself.
     prefix = standalone if standalone is not None else default_prefix()
@@ -386,7 +402,7 @@ def upgrade_windows(version: str, standalone: Path | None, legacy: Path | None) 
             encoded_command(script),
         ],
         creationflags=flags,
-        env=child_process_environment(),
+        env=_windows_powershell_environment(),
     )
     UI.success("Upgrade staged. It completes in a separate window once this one exits.")
     sys.exit(0)
