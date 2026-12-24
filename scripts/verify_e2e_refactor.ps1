@@ -2857,6 +2857,21 @@ function Test-BringupTimeoutIsReadByTheBinary {
     $runDir = Join-Path $WorkDir "bringup-work"
     $proj = "ldmbringup"
 
+    # LDM-#2800: the names are the suite's own. A run stopped part-way through
+    # this check leaves ldmbringup-* volumes carrying the old project's UUID,
+    # and the next run's new project is then rightly refused ("Starting now
+    # would boot on that project's data"). Clear them before and after.
+    # -cmatch: Docker names are case-sensitive.
+    $purge = {
+        foreach ($c in @(& docker ps -a --format '{{.Names}}' 2>$null)) {
+            if ($c -cmatch "^$proj(-|$)") { & docker rm -f $c 2>&1 | Out-Null }
+        }
+        foreach ($v in @(& docker volume ls --format '{{.Name}}' 2>$null)) {
+            if ($v -cmatch "^$proj-") { & docker volume rm -f $v 2>&1 | Out-Null }
+        }
+    }
+    & $purge
+
     foreach ($d in @($isoHome, $runDir)) {
         if (Test-Path $d) { Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue }
         New-Item -ItemType Directory -Path $d -Force | Out-Null
@@ -2882,7 +2897,7 @@ function Test-BringupTimeoutIsReadByTheBinary {
         }
     } finally {
         & $LdmCmd rm $proj --delete -y 2>&1 | Out-Null
-        & docker rm -f $proj "$proj-db" 2>&1 | Out-Null
+        & $purge
         Set-Location $startLocation
         if ($null -eq $prevHome) {
             Remove-Item Env:LDM_HOME -ErrorAction SilentlyContinue

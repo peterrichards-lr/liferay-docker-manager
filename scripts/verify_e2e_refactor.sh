@@ -3942,11 +3942,24 @@ verify_bringup_timeout_is_read_by_the_binary() {
     rm -rf "$iso_home" "$run_dir"
     mkdir -p "$iso_home" "$run_dir" || return 1
 
+    # LDM-#2800: the names are the suite's own. A run stopped part-way through
+    # this check leaves ldmbringup-* volumes carrying the old project's UUID,
+    # and the next run's new project is then rightly refused ("Starting now
+    # would boot on that project's data"). Clear them before and after.
+    _bringup_purge() {
+        docker ps -a --format '{{.Names}}' 2>/dev/null | grep -E "^${proj}(-|\$)" \
+            | while read -r c; do docker rm -f "$c" >/dev/null 2>&1; done
+        docker volume ls --format '{{.Name}}' 2>/dev/null | grep -E "^${proj}-" \
+            | while read -r v; do docker volume rm -f "$v" >/dev/null 2>&1; done
+    }
+
     _bringup_teardown() {
         (cd "$run_dir" 2>/dev/null && LDM_HOME="$iso_home" "$ldm_cmd" rm "$proj" --delete -y >/dev/null 2>&1)
-        docker rm -f "$proj" "${proj}-db" >/dev/null 2>&1
+        _bringup_purge
         rm -rf "$iso_home" "$run_dir"
     }
+
+    _bringup_purge
 
     local out code
     out=$(cd "$run_dir" && LDM_HOME="$iso_home" LDM_BRINGUP_TIMEOUT="not-a-number" \
