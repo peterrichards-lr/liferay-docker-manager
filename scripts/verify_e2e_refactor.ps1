@@ -2659,6 +2659,27 @@ function Test-TeardownSparesPrefixedProject {
             }
         }
 
+        # LDM-#2778: a project LDM creates records it, once. 'ldm run --no-up'
+        # is a real creation path, unlike the smoke project's hand-written meta.
+        $createdRaw = $null | & $LdmCmd info $proj --json --meta 2>$null
+        $createdProblem = $null
+        try {
+            $createdMeta = (ConvertFrom-LdmJson -Raw $createdRaw -Label "info --json --meta").meta
+            if ($null -eq $createdMeta) { throw "no meta object" }
+            foreach ($key in @("created_at", "created_by", "created_on")) {
+                if ([string]::IsNullOrEmpty([string]$createdMeta.$key)) { throw "$key missing" }
+            }
+            if ([string]$createdMeta.created_via -cne "run") { throw "created_via is not run: '$($createdMeta.created_via)'" }
+            # The raw string: ConvertFrom-Json on PowerShell 7 turns ISO
+            # strings into DateTime and loses the offset.
+            if (([string]$createdRaw) -cnotmatch '"created_at"\s*:\s*"[^"]*T[^"]*(Z|[+-]\d\d:\d\d)"') { throw "created_at has no timezone" }
+        } catch {
+            $createdProblem = "$_"
+        }
+        if ($createdProblem) {
+            return @{ Ok = $false; Message = "[ERROR] ERROR: a project created by 'ldm run --no-up' carries no creation record (LDM-#2778): ${createdProblem}`n   Output was: ${createdRaw}" }
+        }
+
         $delOut = & $LdmCmd rm $proj --delete -y 2>&1 | ConvertTo-LdmText
         $delCode = $LASTEXITCODE
 
@@ -2696,7 +2717,7 @@ function Test-TeardownSparesPrefixedProject {
         & $cleanup
     }
 
-    return @{ Ok = $true; Message = "[SUCCESS] '--delete' removed '$proj' and left '$sibling' untouched (LDM-#2777)." }
+    return @{ Ok = $true; Message = "[SUCCESS] '--delete' removed '$proj' and left '$sibling' untouched (LDM-#2777); a created project records its creation (LDM-#2778)." }
 }
 
 function Test-NodeDeleteAnnouncesAndDegrades {
@@ -5885,23 +5906,27 @@ zf.close()
         throw "ldm info --json schema verification failed: $_"
     }
 
-    # LDM-#2780/#2778/#2779: parity with the .sh. 'info --json --meta' passes
-    # the project's meta through, filtered. This project was created and
-    # started by this run, so it must carry its creation record and its last
-    # start, with timezone-aware timestamps, and none of the secrets the
-    # filter exists to drop.
+    # LDM-#2780/#2779: parity with the .sh. 'info --json --meta' passes the
+    # project's meta through, filtered. This project was started by this run,
+    # so it must carry its last start, with a timezone-aware timestamp, and
+    # none of the secrets the filter exists to drop.
+    #
+    # Not its creation record: the suite writes this project's meta by hand,
+    # so LDM never created it and rightly stamps no created_* fields.
+    # LDM-#2778 is asserted on a project LDM does create, in
+    # Test-TeardownSparesPrefixedProject.
     $infoMetaRaw = $null | & $LDM_CMD info . --json --meta 2>$null
     try {
         $metaData = ConvertFrom-LdmJson -Raw $infoMetaRaw -Label "info --json --meta"
         $meta = $metaData.meta
         if ($null -eq $meta) { throw "info --json --meta has no meta object" }
         $metaKeys = $meta.PSObject.Properties.Name
-        foreach ($key in @("created_at", "created_via", "created_by", "last_started_at", "last_started_by")) {
+        foreach ($key in @("last_started_at", "last_started_by")) {
             if ($metaKeys -notcontains $key -or [string]::IsNullOrEmpty([string]$meta.$key)) {
                 throw "$key missing from --meta (properties present: $($metaKeys -join ', '))"
             }
         }
-        foreach ($key in @("created_at", "last_started_at")) {
+        foreach ($key in @("last_started_at")) {
             # The raw string, not a parsed date: ConvertFrom-Json turns ISO
             # strings into DateTime on PowerShell 7 and loses the offset.
             if ($infoMetaRaw -cnotmatch ('"' + $key + '"\s*:\s*"[^"]*T[^"]*(Z|[+-]\d\d:\d\d)"')) {
@@ -5915,7 +5940,7 @@ zf.close()
             if ($key -match "password|secret|token") { throw "$key leaked into --meta" }
         }
         if ($infoKeys -contains "meta") { throw "plain --json must not carry meta" }
-        Write-Verdict "[SUCCESS] ldm info --json --meta carries the creation and last-start record, and no secrets (LDM-#2780/#2778/#2779)."
+        Write-Verdict "[SUCCESS] ldm info --json --meta carries the last-start record, and no secrets (LDM-#2780/#2779)."
     } catch {
         throw "ldm info --json --meta verification failed: $_"
     }

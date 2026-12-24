@@ -3726,6 +3726,25 @@ verify_teardown_spares_prefixed_project() {
             alpine:3 true >/dev/null || { _pfx_cleanup; echo "❌ ERROR: could not create container ${name}."; return 1; }
     done
 
+    # LDM-#2778: a project LDM creates records it, once. `ldm run --no-up`
+    # is a real creation path, unlike the smoke project's hand-written meta.
+    local created_out
+    created_out=$(cd "$run_dir" && LDM_HOME="$iso_home" "$ldm_cmd" info "$proj" --json --meta </dev/null 2>/dev/null || true)
+    if ! "$VENV_PYTHON" -c "
+import json, sys
+from datetime import datetime
+meta = json.loads(sys.stdin.read()).get('meta') or {}
+for key in ('created_at', 'created_by', 'created_on'):
+    assert meta.get(key), key + ' missing'
+assert meta.get('created_via') == 'run', 'created_via is not run: ' + repr(meta.get('created_via'))
+assert datetime.fromisoformat(meta['created_at']).tzinfo is not None, 'created_at has no timezone'
+" <<< "$created_out"; then
+        _pfx_cleanup
+        echo "❌ ERROR: a project created by 'ldm run --no-up' carries no creation record (LDM-#2778)."
+        echo "   Output was: $(echo "$created_out" | tail -15)"
+        return 1
+    fi
+
     local del_out del_code
     del_out=$(cd "$run_dir" && LDM_HOME="$iso_home" "$ldm_cmd" rm "$proj" --delete -y 2>&1) && del_code=0 || del_code=$?
 
@@ -3758,7 +3777,7 @@ verify_teardown_spares_prefixed_project() {
         return 1
     fi
 
-    echo "✅ '--delete' removed '${proj}' and left '${sibling}' untouched (LDM-#2777)."
+    echo "✅ '--delete' removed '${proj}' and left '${sibling}' untouched (LDM-#2777); a created project records its creation (LDM-#2778)."
     return 0
 }
 
@@ -5836,10 +5855,15 @@ else
     exit 1
 fi
 
-# LDM-#2780/#2778/#2779: `info --json --meta` passes the project's meta
-# through, filtered. This project was created and started by this run, so
-# it must carry its creation record and its last start, with timezone-aware
-# timestamps, and none of the secrets the filter exists to drop.
+# LDM-#2780/#2779: `info --json --meta` passes the project's meta through,
+# filtered. This project was started by this run, so it must carry its last
+# start, with a timezone-aware timestamp, and none of the secrets the filter
+# exists to drop.
+#
+# Not its creation record: the suite writes this project's meta by hand
+# (see "Provisioning standalone test project"), so LDM never created it and
+# rightly stamps no created_* fields. LDM-#2778 is asserted on a project LDM
+# does create, in verify_teardown_spares_prefixed_project.
 INFO_META_OUT=$("$LDM_CMD" info . --json --meta </dev/null 2>/dev/null || true)
 if "$VENV_PYTHON" -c "
 import json, sys
@@ -5847,10 +5871,9 @@ from datetime import datetime
 data = json.loads(sys.stdin.read())
 meta = data.get('meta')
 assert isinstance(meta, dict), 'info --json --meta has no meta object'
-for key in ('created_at', 'created_via', 'created_by', 'last_started_at', 'last_started_by'):
+for key in ('last_started_at', 'last_started_by'):
     assert meta.get(key), f'{key} missing from --meta'
-for key in ('created_at', 'last_started_at'):
-    assert datetime.fromisoformat(meta[key]).tzinfo is not None, f'{key} has no timezone: {meta[key]!r}'
+assert datetime.fromisoformat(meta['last_started_at']).tzinfo is not None, 'last_started_at has no timezone'
 for key in ('credentials', 'custom_env', 'last_run'):
     assert key not in meta, f'{key} must not be in --meta'
 for key in meta:
@@ -5858,7 +5881,7 @@ for key in meta:
     assert not any(w in low for w in ('password', 'secret', 'token')), f'{key} leaked into --meta'
 assert 'meta' not in json.loads(sys.argv[1]), 'plain --json must not carry meta'
 " "$INFO_JSON_OUT" <<< "$INFO_META_OUT"; then
-    report_ok "✅ ldm info --json --meta carries the creation and last-start record, and no secrets (LDM-#2780/#2778/#2779)."
+    report_ok "✅ ldm info --json --meta carries the last-start record, and no secrets (LDM-#2780/#2779)."
 else
     echo "❌ ERROR: ldm info --json --meta verification failed. Output: $INFO_META_OUT" | tee -a "$RESULTS_FILE_TMP"
     exit 1
