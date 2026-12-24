@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.28.2-pre.3] - 2026-12-24
+
+### Fixed
+
+- **`ldm upgrade` run from PowerShell 7 now also gets past unpacking** (LDM-#2797). pre.2 verified the download and then failed with "Cannot find an overload for ExtractToDirectory and the argument count: 3", because Windows PowerShell 5.1 picked up PowerShell 7's `Expand-Archive`. The installer now unpacks the download without it.
+
 ## [v2.28.2-pre.2] - 2026-12-24
 
 ### Fixed
