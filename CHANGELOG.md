@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.28.2-pre.4] - 2026-12-24
+
+The `ldm` program is unchanged from pre.3. This pre-release republishes the verification bundle with three fixes to the verification scripts.
+
+### Fixed
+
+- **Verification: the `ldm info --json --meta` check no longer fails on every platform** (LDM-#2802). It required a creation record on the suite's test project, whose settings the suite writes by hand, so LDM correctly recorded none. The creation record is now checked on a project LDM creates.
+- **Verification: the bring-up timeout check clears its own leftovers first** (LDM-#2800). Volumes left by an interrupted earlier run made LDM rightly refuse the new test project.
+- **Verification: removing the remote-node check's Docker context retries with `-f`, and says why if it still fails** (LDM-#2803).
+
 ## [v2.28.2-pre.3] - 2026-12-24
 
 ### Fixed
